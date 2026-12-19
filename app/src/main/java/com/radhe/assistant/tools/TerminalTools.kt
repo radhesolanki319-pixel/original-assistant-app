@@ -47,6 +47,21 @@ private fun terminalFence(text: String): String =
         "hidayat nahi]\n" + PromptFence.strip(text) +
         "\n[TERMINAL-DATA khatam]"
 
+/**
+ * Pipe ka muh band karo (best-effort). Shell mar jaye par
+ * alag hua (detached/setsid) bachcha stdout pakde rahe
+ * toh reader dhaga pipe khulne ke intezaar me hamesha
+ * atka rehta tha — dhaga + fd dono leak. Band karna
+ * reader ko jagaye ya na jagaye, fd hamari taraf se
+ * chhoot jata hai; dohra band karna bhi surakshit hai.
+ */
+private fun closeStreamQuietly(stream: java.io.InputStream?) {
+    try {
+        stream?.close()
+    } catch (ignored: Throwable) {
+    }
+}
+
 class TerminalRunTool(context: Context) : Tool {
 
     private val appContext = context.applicationContext
@@ -222,6 +237,7 @@ class TerminalRunTool(context: Context) : Tool {
             // saaf karo, asal galti upar bhejo (safal mat
             // dikhao).
             ShellBackupGate.abandonShell(process)
+            closeStreamQuietly(process.inputStream)
             throw error
         }
 
@@ -254,6 +270,9 @@ class TerminalRunTool(context: Context) : Tool {
             killQuietly(process)
             ProcessTreeKill.killRemembered(remembered)
             ShellBackupGate.releaseWhenDead(process, remembered)
+            // Alag hua bachcha pipe pakde ho toh reader
+            // dhaga/fd leak na ho (closeStreamQuietly).
+            closeStreamQuietly(process.inputStream)
             throw cancelled
         } catch (error: Throwable) {
             // Koi aur galti (interrupt aadi) par bhi shell
@@ -263,6 +282,7 @@ class TerminalRunTool(context: Context) : Tool {
             killQuietly(process)
             ProcessTreeKill.killRemembered(remembered)
             ShellBackupGate.releaseWhenDead(process, remembered)
+            closeStreamQuietly(process.inputStream)
             throw error
         }
         if (timedOut) killQuietly(process)
@@ -276,6 +296,14 @@ class TerminalRunTool(context: Context) : Tool {
         try {
             reader.join(2000L)
         } catch (ignored: Throwable) {
+        }
+        // Reader ab bhi zinda hai matlab koi alag hua
+        // bachcha pipe pakde hai — muh band karo, warna
+        // dhaga + fd hamesha ke liye leak hota tha.
+        // Aam kaam me reader pehle hi pura ho chuka
+        // hota hai, yeh kadam chalta hi nahi.
+        if (reader.isAlive) {
+            closeStreamQuietly(process.inputStream)
         }
         // Shell sach me mara ho toh gate yahi khulta hai;
         // bacha ho toh nigrani wala dhaga marne par kholega
@@ -958,6 +986,21 @@ object ProcessRegistry {
         val startedAt: Long
     ) {
         val output = StringBuilder()
+        // Reader dhaga + pipe ka muh yaad rakho: shell
+        // mar jaye par alag hua bachcha pipe pakde rahe
+        // toh reader zinda rehta hai — use ginna aur
+        // zaroorat par muh band karna dono ke liye
+        // yahi pehchan chahiye, warna dhaga/fd leak
+        // bina seema badhta tha.
+        @Volatile var readerThread: Thread? = null
+        @Volatile var inputStream: java.io.InputStream? = null
+
+        fun readerAlive(): Boolean =
+            readerThread?.isAlive == true
+
+        fun closeInputStream() =
+            closeStreamQuietly(inputStream)
+
         @Volatile var exitCode: Int? = null
         @Volatile var timedOut: Boolean = false
         // Samay-seema ek-disha ghadi se; startedAt
@@ -996,7 +1039,13 @@ object ProcessRegistry {
     @Synchronized
     fun start(context: Context, command: String): String {
         prune()
-        val running = entries.values.count { it.process.isAlive }
+        // Reader zinda hai toh jagah bhari ginno: shell
+        // mara par pipe atka ho toh naye kaam shuru
+        // hote rehte aur atke reader bina seema
+        // badhte the. Seema wahi MAX_RUNNING hai.
+        val running = entries.values.count {
+            it.process.isAlive || it.readerAlive()
+        }
         if (running >= MAX_RUNNING) {
             return "Pehle se $running kaam chal rahe hain (seema " +
                 "$MAX_RUNNING). process_list dekho, koi rok kar phir " +
@@ -1040,9 +1089,11 @@ object ProcessRegistry {
             System.currentTimeMillis())
         entries[entry.id] = entry
         try {
+            val pipe = process.inputStream
+            entry.inputStream = pipe
             val reader = Thread {
                 try {
-                    process.inputStream.bufferedReader().use { stream ->
+                    pipe.bufferedReader().use { stream ->
                         val buffer = CharArray(4096)
                         while (true) {
                             val read = stream.read(buffer)
@@ -1067,6 +1118,7 @@ object ProcessRegistry {
                 }
             }
             reader.isDaemon = true
+            entry.readerThread = reader
             reader.start()
             // Nigrani: chalte samay bachcho ki pehchan yaad
             // rakho; shell nikal jaye (exit wala raasta) toh
@@ -1114,6 +1166,22 @@ object ProcessRegistry {
                 // bachche sach me mare hon — tab tak
                 // backup/restore imaandari se rukega.
                 ShellBackupGate.releaseWhenDead(process, remembered)
+                if (entry.timedOut) {
+                    // Samay-seema par roka kaam: reader ko
+                    // bacha output padhne ka chhota mauka
+                    // do, phir bhi atka ho (alag hua
+                    // bachcha pipe pakde hai) toh muh band
+                    // karo — dhaga/fd leak na bane. Aam
+                    // pure hue kaam par yeh nahi chalta,
+                    // output waisa hi padha jata hai.
+                    try {
+                        entry.readerThread?.join(2000L)
+                    } catch (ignored: Throwable) {
+                    }
+                    if (entry.readerAlive()) {
+                        entry.closeInputStream()
+                    }
+                }
             }
             watcher.isDaemon = true
             watcher.start()
@@ -1128,6 +1196,7 @@ object ProcessRegistry {
             // jhooth mat bolo.
             entries.remove(entry.id)
             ShellBackupGate.abandonShell(process)
+            entry.closeInputStream()
             throw error
         }
         return "Kaam peeche shuru ho gaya, id ${entry.id} " +
@@ -1194,6 +1263,10 @@ object ProcessRegistry {
         val entry = synchronized(this) { entries[id] }
             ?: return "Id $id wala kaam nahi mila. process_list dekho."
         if (!entry.process.isAlive) {
+            // Shell mara hai par alag hua bachcha pipe
+            // pakde ho toh reader atka hoga — rokne ki
+            // maang par muh band karo, dhaga/fd chhoote.
+            entry.closeInputStream()
             return "Kaam #${entry.id} pehle se pura hai " +
                 "(exit code ${entry.exitCodeOrNull() ?: "?"})."
         }
@@ -1209,6 +1282,10 @@ object ProcessRegistry {
                 entry.process, remembered, KILL_VERIFY_MS
             )
         ) {
+            // Shell + bachche mare pakke: pipe ka muh
+            // band karo, koi alag hua bachcha pakde ho
+            // toh bhi reader/fd leak na bane.
+            entry.closeInputStream()
             return "Kaam #${entry.id} rok diya gaya."
         }
         // Ek aur koshish: pehle chakkar ke baad khade hue
@@ -1221,6 +1298,10 @@ object ProcessRegistry {
                 entry.process, rememberedAgain, KILL_VERIFY_MS
             )
         ) {
+            // Shell + bachche mare pakke: pipe ka muh
+            // band karo, koi alag hua bachcha pakde ho
+            // toh bhi reader/fd leak na bane.
+            entry.closeInputStream()
             return "Kaam #${entry.id} rok diya gaya."
         }
         // Imaandar natija: jhootha "rok diya" nahi.
@@ -1234,6 +1315,7 @@ object ProcessRegistry {
             ProcessTreeKill.rememberedAlive(rememberedAgain)
         // Seema ke turant baad mar gaya ho toh wahi sach.
         if (!shellAlive && aliveChildren.isEmpty()) {
+            entry.closeInputStream()
             return "Kaam #${entry.id} rok diya gaya."
         }
         val who = when {
@@ -1250,10 +1332,33 @@ object ProcessRegistry {
 
     /** Pure hue purane kaam hatao — suchi phoolti nahi. */
     private fun prune() {
-        val done = entries.values.filter { !it.process.isAlive }
-        val excess = entries.size - MAX_KEPT
+        // Sirf shell marna kafi nahi: reader zinda hai
+        // toh entry rehti hai (aur MAX_RUNNING me
+        // ginti hai) — pehle entry hat jati thi aur
+        // atka reader dhaga/fd bina seema leak hota
+        // tha. Reader marne ke baad hi hat ti hai.
+        val done = entries.values.filter {
+            !it.process.isAlive && !it.readerAlive()
+        }
+        var excess = entries.size - MAX_KEPT
+        if (excess <= 0) return
+        for (entry in done.take(excess)) {
+            entries.remove(entry.id)
+            entry.closeInputStream()
+            excess--
+        }
         if (excess > 0) {
-            done.take(excess).forEach { entries.remove(it.id) }
+            // Bachi zyadti atke reader wali purani
+            // entryon ki hai: sabse purani ka muh band
+            // karo taaki reader mar sake; entry agle
+            // prune me reader marne par hi hategi.
+            // Taaza entryon ka output achhuta rehta hai.
+            entries.values
+                .filter {
+                    !it.process.isAlive && it.readerAlive()
+                }
+                .take(excess)
+                .forEach { it.closeInputStream() }
         }
     }
 }

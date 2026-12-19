@@ -22281,3 +22281,59 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §429 Runner-up jaal 5 band (2026-12-20 raat, 00:33 run)
+
+§428 ke runner-up pure — design/boli/persona achhuta:
+
+- **Pairing claim leak:** pairingBusy claim ke baad
+  Thread banna/start girta toh flag hamesha true,
+  pairing restart tak mari. Ab claim lock-bandha,
+  start fail par release + onResult(null), aur
+  >120s purani claim naya tap chheen sakta hai
+  (healthy pairing ~35s); purana thread nayi
+  claim saaf nahi karega.
+- **Boolean-false schema ulta:** false schema {}
+  (sab chalega) ban jata tha. Ab {"not":{}}
+  (kuch nahi chalega); allOf/anyOf/oneOf/
+  prefixItems me jagah par rehta hai, akela
+  allOf:false bhi deny suchi banta hai. Gemini
+  allowlist use chhod deta hai — 400 nahi.
+- **Terminal pipe leak:** setsid/double-fork
+  bachcha stdout pipe pakde rahe toh reader
+  thread+fd hamesha leak. Ab foreground
+  timeout/cancel/galti par stream band;
+  background Entry reader+stream rakhta hai,
+  MAX_RUNNING me atka reader bhi gina jata hai,
+  prune reader marne ke baad hi.
+- **ImageActivity back-stack:** global generation
+  B khulne par A ka decode phenk deta tha, wapas
+  A khaali screen. Ab generation per-instance,
+  onDestroy par badhta hai; readBounded presize
+  se pal-bhar memory kam.
+- **Anthropic amplification:** 8M seema thi, par
+  blockTexts/citations ginati bina, aur raw
+  sangrah continuation-asambhav segment me bhi.
+  Ab blockTexts 128, citations 128/block
+  (paar = continuation band), allowPause=false
+  par raw sangrah banta hi nahi. Quadratic copy
+  wala kinara jaan-bujh kar chhoda (risky).
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1476 class. git diff --check saaf, saaf-key
+grep 0. Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§429 agle ek-saath build
+me jayenge.
+Bache jaal: Anthropic quadratic copy, update
+checker versionCode (workflow web UI), Drive
+resumable upload (phone test pehle), user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

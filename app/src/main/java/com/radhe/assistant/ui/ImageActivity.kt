@@ -22,6 +22,22 @@ class ImageActivity : Activity() {
     /** Anumati dabba sirf yeh screen saamne ho tabhi. */
     private val approvalUi = ApprovalUi(this)
 
+    // Peedhi is screen ki apni hai, process-bhar
+    // saajhi nahi: pehle dusri tasveer (B) khulte hi
+    // saajhi peedhi badh jati thi aur peeche wali
+    // screen (A) ka decode natija phenk diya jata
+    // tha — wapas aane par A khaali dikhti thi.
+    // Decode thread ab bhi ek hi saajha hai.
+    private val decodeGeneration =
+        java.util.concurrent.atomic.AtomicLong(0)
+
+    override fun onDestroy() {
+        // Band ho chuki screen ka kataar me pada
+        // decode chhoot jaye, thread na atke.
+        decodeGeneration.incrementAndGet()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         approvalUi.attach()
@@ -107,13 +123,16 @@ class ImageActivity : Activity() {
         }
         // Decode peeche ke thread me — badi/kharab tasveer
         // pehle main thread par screen atka deti thi (ANR
-        // ka khatra). Ek hi decode thread (single-flight)
-        // + peedhi jaal: screen baar-baar bane (ghumana)
-        // toh har baar naya thread nahi khada hoga, aur
-        // purani peedhi ka kaam kataar me hi chhoot
-        // jayega. Natija sirf tab lagta hai jab screen
-        // abhi zinda ho; band ho chuki ho toh bitmap phenk
-        // diya jata hai, mare hue view par kuch nahi lagta.
+        // ka khatra). Ek hi saajha decode thread
+        // (single-flight) + is screen ki apni peedhi
+        // jaal: screen baar-baar bane (ghumana) toh har
+        // baar naya thread nahi khada hoga, aur band ho
+        // chuki screen ka kaam kataar me hi chhoot
+        // jayega. Dusri tasveer khulne se is screen ka
+        // natija nahi girta. Natija sirf tab lagta hai
+        // jab screen abhi zinda ho; band ho chuki ho toh
+        // bitmap phenk diya jata hai, mare hue view par
+        // kuch nahi lagta.
         val generation = decodeGeneration.incrementAndGet()
         try {
             decodeExecutor.execute {
@@ -202,7 +221,14 @@ class ImageActivity : Activity() {
     /** Seema-band snapshot; seema paar ho toh null. */
     private fun readBounded(file: File): ByteArray? {
         if (file.length() > MAX_FILE_BYTES) return null
-        val out = java.io.ByteArrayOutputStream()
+        // Jagah pehle se file ke naap jitni (seema tak)
+        // rakho: badhti hui nakal me beech me purani +
+        // nayi dono jagah ek saath rehti thi, asthaayi
+        // memory lagbhag dugni ho jati thi. File beech
+        // me badhe toh seema jaanch neeche waisi hi hai.
+        val out = java.io.ByteArrayOutputStream(
+            minOf(file.length(), MAX_FILE_BYTES).toInt()
+        )
         val buffer = ByteArray(64 * 1024)
         var total = 0L
         file.inputStream().use { input ->
@@ -223,10 +249,9 @@ class ImageActivity : Activity() {
         private const val MAX_SOURCE_DIMENSION = 32768
         private const val MAX_FILE_BYTES = 32L * 1024L * 1024L
 
-        // Process-bhar ek decode thread + peedhi:
-        // screen dobara banne par thread ka dher nahi.
-        private val decodeGeneration =
-            java.util.concurrent.atomic.AtomicLong(0)
+        // Process-bhar ek decode thread: screen
+        // dobara banne par thread ka dher nahi.
+        // Peedhi har screen ki apni hai (upar dekho).
         private val decodeExecutor =
             java.util.concurrent.Executors
                 .newSingleThreadExecutor { runnable ->

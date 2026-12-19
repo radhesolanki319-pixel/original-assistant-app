@@ -1068,8 +1068,13 @@ object MuseRelayClient {
     // Ek samay ek hi pairing (§377): double-tap par do
     // thread rotation/register ka kram ulta kar dete
     // the aur screen wala code mari chaabi deta tha.
-    private val pairingBusy =
-        java.util.concurrent.atomic.AtomicBoolean(false)
+    // Dono pairingLock ke peeche hain: claim, purani
+    // claim chheenna aur chhodna ek saath pakke hon,
+    // warna chheen-ne wala aur purana thread ek
+    // dusre ki claim saaf kar sakte the.
+    private val pairingLock = Any()
+    private var pairingBusy = false
+    private var pairingStartedAtMs = 0L
 
     // Register fail ho jaye toh wahi code+chaabi yaad
     // rehte hain (§377): agla tap rotation dobara kiye
@@ -1090,155 +1095,209 @@ object MuseRelayClient {
         context: Context,
         onResult: (String?) -> Unit
     ) {
-        if (!pairingBusy.compareAndSet(false, true)) {
+        val appContext = context.applicationContext
+        // Claim ka samay hi pehchan hai. Healthy pairing
+        // ~35 second me khatam hoti hai; 120 second se
+        // purani claim atki hui hai (thread mara/latka)
+        // — naya tap use chheen sakta hai, warna pairing
+        // app restart tak mari rehti thi.
+        val claimStartedAtMs: Long
+        synchronized(pairingLock) {
+            val now = System.currentTimeMillis()
+            if (pairingBusy &&
+                now - pairingStartedAtMs <= 120_000L
+            ) {
+                claimStartedAtMs = -1L
+            } else {
+                pairingBusy = true
+                pairingStartedAtMs = now
+                claimStartedAtMs = now
+            }
+        }
+        if (claimStartedAtMs < 0L) {
             try {
                 onResult(null)
             } catch (ignored: Throwable) {
             }
             return
         }
-        val appContext = context.applicationContext
-        Thread {
-            var code: String? = null
-            try {
-                val settings =
-                    AssistantApp.from(appContext).settings
-                val base = settings.museRelayUrl
-                // Jaanch pehle, rotation baad me (§377):
-                // door band ya pata https na ho toh purani
-                // chaabi marne ka koi matlab nahi — pehle
-                // rotation ho jata tha, fail par Kiwi kat
-                // jati thi aur nayi chaabi kisi ke paas
-                // nahi hoti thi. Chaabi+code saade http
-                // par kabhi nahi jayenge.
-                if (base.startsWith("https://") &&
-                    settings.museDoorEnabled
-                ) {
-                    val pendingCode = pendingPairCode
-                    val pendingToken = pendingPairToken
-                    val reuse = pendingCode != null &&
-                        pendingToken != null &&
-                        pendingToken == settings.museToken() &&
-                        System.currentTimeMillis() -
-                            pendingPairAtMs < 600_000L
-                    val token = if (reuse) {
-                        pendingToken!!
-                    } else {
-                        // §385: revoke rotate se PEHLE —
-                        // chalta kaam purani chaabi par
-                        // nayi chaabi banne ke baad bhi
-                        // pura na ho.
-                        try {
-                            MuseDoorServer.revokeInFlight()
-                        } catch (ignored: Throwable) {
-                        }
-                        // Pairing par chaabi nayi banti
-                        // hai — purani (screenshot/chat me
-                        // gayi ho toh woh bhi) turant
-                        // bekaar, Kiwi ko sirf nayi milti
-                        // hai.
-                        settings.rotateMuseToken()
-                    }
-                    if (token.isNotBlank()) {
-                        if (!reuse) {
-                            stop()
-                            refresh(appContext)
-                        }
-                        val raw = if (reuse) {
-                            pendingCode!!
+        // Thread banna/shuru hona bhi gir sakta hai
+        // (yaad bhar jaye toh) — pehle woh galti claim
+        // chhodti hi nahi thi aur pairing hamesha ke
+        // liye band ho jati thi.
+        val pairingThread = try {
+            Thread {
+                var code: String? = null
+                try {
+                    val settings =
+                        AssistantApp.from(appContext).settings
+                    val base = settings.museRelayUrl
+                    // Jaanch pehle, rotation baad me (§377):
+                    // door band ya pata https na ho toh purani
+                    // chaabi marne ka koi matlab nahi — pehle
+                    // rotation ho jata tha, fail par Kiwi kat
+                    // jati thi aur nayi chaabi kisi ke paas
+                    // nahi hoti thi. Chaabi+code saade http
+                    // par kabhi nahi jayenge.
+                    if (base.startsWith("https://") &&
+                        settings.museDoorEnabled
+                    ) {
+                        val pendingCode = pendingPairCode
+                        val pendingToken = pendingPairToken
+                        val reuse = pendingCode != null &&
+                            pendingToken != null &&
+                            pendingToken == settings.museToken() &&
+                            System.currentTimeMillis() -
+                                pendingPairAtMs < 600_000L
+                        val token = if (reuse) {
+                            pendingToken!!
                         } else {
-                            val alphabet =
-                                "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-                            val random =
-                                java.security.SecureRandom()
-                            buildString {
-                                repeat(12) {
-                                    append(
-                                        alphabet[random.nextInt(
-                                            alphabet.length
-                                        )]
-                                    )
-                                }
+                            // §385: revoke rotate se PEHLE —
+                            // chalta kaam purani chaabi par
+                            // nayi chaabi banne ke baad bhi
+                            // pura na ho.
+                            try {
+                                MuseDoorServer.revokeInFlight()
+                            } catch (ignored: Throwable) {
                             }
+                            // Pairing par chaabi nayi banti
+                            // hai — purani (screenshot/chat me
+                            // gayi ho toh woh bhi) turant
+                            // bekaar, Kiwi ko sirf nayi milti
+                            // hai.
+                            settings.rotateMuseToken()
                         }
-                        // Register se pehle yaad rakho —
-                        // network mare toh agla tap wahi
-                        // code dobara bhejega.
-                        pendingPairCode = raw
-                        pendingPairToken = token
-                        pendingPairAtMs =
-                            System.currentTimeMillis()
-                        val conn = open("$base/pair/register", token)
-                        conn.readTimeout = 30_000
-                        val body = JSONObject()
-                            .put("code", raw).toString()
-                        val status =
-                            withOverallDeadline(conn, 35_000L) {
-                                conn.outputStream.use {
-                                    it.write(
-                                        body.toByteArray(
-                                            StandardCharsets.UTF_8
-                                        )
-                                    )
-                                }
-                                val code = conn.responseCode
-                                try {
-                                    (if (code in 200..299) {
-                                        conn.inputStream
-                                    } else {
-                                        conn.errorStream
-                                    })?.use {
-                                        BoundedRead.drain(
-                                            it, 65_536
+                        if (token.isNotBlank()) {
+                            if (!reuse) {
+                                stop()
+                                refresh(appContext)
+                            }
+                            val raw = if (reuse) {
+                                pendingCode!!
+                            } else {
+                                val alphabet =
+                                    "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+                                val random =
+                                    java.security.SecureRandom()
+                                buildString {
+                                    repeat(12) {
+                                        append(
+                                            alphabet[random.nextInt(
+                                                alphabet.length
+                                            )]
                                         )
                                     }
-                                } catch (ignored: Throwable) {
                                 }
-                                conn.disconnect()
-                                code
                             }
-                        if (status in 200..299 &&
-                            (!settings.museDoorEnabled ||
-                                settings.museToken() != token)
-                        ) {
-                            // §379: register chalte darwaza
-                            // band ho gaya ya chaabi badal
-                            // gayi — code screen par nahi
-                            // milega aur relay par bhi
-                            // turant marega, warna band
-                            // darwaze ke peeche claimable
-                            // code pada rehta.
-                            pendingPairCode = null
-                            pendingPairToken = null
-                            pendingPairAtMs = 0L
-                            cancelPairing(appContext, token)
-                        } else if (status in 200..299) {
-                            // Safal code dobara tap par
-                            // phir nahi milega — agla tap
-                            // nayi chaabi + naya code
-                            // banayega (leak hue code ka
-                            // ilaaj yahi hai).
-                            pendingPairCode = null
-                            pendingPairToken = null
-                            pendingPairAtMs = 0L
-                            code = raw.chunked(4)
-                                .joinToString("-")
+                            // Register se pehle yaad rakho —
+                            // network mare toh agla tap wahi
+                            // code dobara bhejega.
+                            pendingPairCode = raw
+                            pendingPairToken = token
+                            pendingPairAtMs =
+                                System.currentTimeMillis()
+                            val conn = open("$base/pair/register", token)
+                            conn.readTimeout = 30_000
+                            val body = JSONObject()
+                                .put("code", raw).toString()
+                            val status =
+                                withOverallDeadline(conn, 35_000L) {
+                                    conn.outputStream.use {
+                                        it.write(
+                                            body.toByteArray(
+                                                StandardCharsets.UTF_8
+                                            )
+                                        )
+                                    }
+                                    val code = conn.responseCode
+                                    try {
+                                        (if (code in 200..299) {
+                                            conn.inputStream
+                                        } else {
+                                            conn.errorStream
+                                        })?.use {
+                                            BoundedRead.drain(
+                                                it, 65_536
+                                            )
+                                        }
+                                    } catch (ignored: Throwable) {
+                                    }
+                                    conn.disconnect()
+                                    code
+                                }
+                            if (status in 200..299 &&
+                                (!settings.museDoorEnabled ||
+                                    settings.museToken() != token)
+                            ) {
+                                // §379: register chalte darwaza
+                                // band ho gaya ya chaabi badal
+                                // gayi — code screen par nahi
+                                // milega aur relay par bhi
+                                // turant marega, warna band
+                                // darwaze ke peeche claimable
+                                // code pada rehta.
+                                pendingPairCode = null
+                                pendingPairToken = null
+                                pendingPairAtMs = 0L
+                                cancelPairing(appContext, token)
+                            } else if (status in 200..299) {
+                                // Safal code dobara tap par
+                                // phir nahi milega — agla tap
+                                // nayi chaabi + naya code
+                                // banayega (leak hue code ka
+                                // ilaaj yahi hai).
+                                pendingPairCode = null
+                                pendingPairToken = null
+                                pendingPairAtMs = 0L
+                                code = raw.chunked(4)
+                                    .joinToString("-")
+                            }
                         }
                     }
+                } catch (ignored: Throwable) {
+                    code = null
+                } finally {
+                    releasePairing(claimStartedAtMs)
                 }
-            } catch (ignored: Throwable) {
-                code = null
-            } finally {
-                pairingBusy.set(false)
+                try {
+                    onResult(code)
+                } catch (ignored: Throwable) {
+                }
+            }.apply {
+                isDaemon = true
+                name = "jenna-pairing"
             }
+        } catch (ignored: Throwable) {
+            releasePairing(claimStartedAtMs)
             try {
-                onResult(code)
-            } catch (ignored: Throwable) {
+                onResult(null)
+            } catch (ignoredAgain: Throwable) {
             }
-        }.apply {
-            isDaemon = true
-            name = "jenna-pairing"
-            start()
+            return
+        }
+        try {
+            pairingThread.start()
+        } catch (ignored: Throwable) {
+            releasePairing(claimStartedAtMs)
+            try {
+                onResult(null)
+            } catch (ignoredAgain: Throwable) {
+            }
+        }
+    }
+
+    // Sirf apni claim chhodta hai: samay na mile toh
+    // claim kisi naye tap ne chheen li hai — purana
+    // thread use saaf karke teesri pairing ko andar
+    // nahi ghusne dega.
+    private fun releasePairing(claimStartedAtMs: Long) {
+        synchronized(pairingLock) {
+            if (pairingBusy &&
+                pairingStartedAtMs == claimStartedAtMs
+            ) {
+                pairingBusy = false
+                pairingStartedAtMs = 0L
+            }
         }
     }
 

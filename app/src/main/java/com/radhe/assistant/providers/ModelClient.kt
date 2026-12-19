@@ -631,7 +631,15 @@ private fun sanitizeSchemaObject(
                                 value, depth + 1
                             )
                         )
-                        else -> emptyList()
+                        // allOf:false jaisa akela false
+                        // hataya toh matlab ulta; deny
+                        // hisse ke saath suchi banti hai.
+                        else ->
+                            if (boolValue(value) == false) {
+                                listOf(denySchema())
+                            } else {
+                                emptyList()
+                            }
                     }
                     if (entries.isNotEmpty()) {
                         put(key, JsonArray(entries))
@@ -976,12 +984,15 @@ private fun sanitizeSchemaMap(
     }
 }
 
-/** Schema-suchi (anyOf aadi) ki safai: kharab ya
- *  false hisse hat-te hain — false hisse ka matlab
- *  "yeh raasta kabhi nahi" hai, use khaali schema
- *  bana diya toh anyOf ka matlab hi badal jata.
- *  Prakar-naam wala shabd ("string") schema ban
- *  jata hai, true khaali schema. */
+/** Schema-suchi (anyOf aadi) ki safai: kharab hisse
+ *  hat-te hain. false hisse ka matlab "yeh raasta
+ *  kabhi nahi" hai — use hataya toh allOf:[false]
+ *  ya anyOf:[false] khaali hokar "sab chalega" ban
+ *  jata (matlab ulta), aur prefixItems me jagah bhi
+ *  sarak jati. Isliye false deny-schema banta hai,
+ *  jagah par rehta hai. Prakar-naam wala shabd
+ *  ("string") schema ban jata hai, true khaali
+ *  schema. */
 private fun sanitizeSchemaList(
     value: JsonArray,
     depth: Int
@@ -992,6 +1003,8 @@ private fun sanitizeSchemaList(
                 sanitizeSchemaObject(entry, depth + 1)
             boolValue(entry) == true ->
                 buildJsonObject { }
+            boolValue(entry) == false ->
+                denySchema()
             entry is JsonPrimitive && entry.isString ->
                 schemaTypeNames(entry)?.firstOrNull()
                     ?.let { typeName ->
@@ -1003,14 +1016,27 @@ private fun sanitizeSchemaList(
         }
     }
 
+/** "Kuch nahi chalega" wala schema, object aakar
+ *  me: bool false kuch provider nahi lete, par
+ *  {"not":{}} har jagah wahi matlab deta hai.
+ *  Gemini ki safai not/allOf/anyOf aadi allowlist
+ *  se bahar rakh kar hata deti hai, isliye waha
+ *  isse 400 nahi banta. */
+private fun denySchema(): JsonObject =
+    buildJsonObject {
+        put("not", buildJsonObject { })
+    }
+
 /** Ek schema jagah (items, contains aadi) ki safai;
  *  aakar bilkul kharab ho toh null — bulane wala
- *  khana hata dega. Bool schema khaali schema ban
- *  jata hai (additionalProperties wala bool upar
- *  alag se bacha rehta hai, wahi pakka andaaz hai;
- *  baaki jagah bool schema kuch provider nahi
- *  lete). Prakar-naam wala shabd schema ban jata
- *  hai. */
+ *  khana hata dega. Bool schema object ban jata hai
+ *  (additionalProperties wala bool upar alag se
+ *  bacha rehta hai, wahi pakka andaaz hai; baaki
+ *  jagah bool schema kuch provider nahi lete):
+ *  true khaali schema ("sab chalega"), false
+ *  deny-schema ("kuch nahi chalega") — dono ko
+ *  khaali banana false ka matlab ulta kar deta tha.
+ *  Prakar-naam wala shabd schema ban jata hai. */
 private fun schemaOrNull(
     value: kotlinx.serialization.json.JsonElement,
     depth: Int
@@ -1018,8 +1044,10 @@ private fun schemaOrNull(
     return when {
         value is JsonObject ->
             sanitizeSchemaObject(value, depth + 1)
-        boolValue(value) != null ->
+        boolValue(value) == true ->
             buildJsonObject { }
+        boolValue(value) == false ->
+            denySchema()
         value is JsonPrimitive && value.isString ->
             schemaTypeNames(value)?.firstOrNull()
                 ?.let { typeName ->

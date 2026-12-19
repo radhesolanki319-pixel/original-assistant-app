@@ -524,17 +524,32 @@ class AnthropicClient : ModelClient {
             val visible = StringBuilder()
             var visibleCapped = false
         }
+        // Block-text pehchan ki seema raw blockon
+        // jitni hi: kharab proxy hazaaron alag index
+        // bhej kar har ek ka text yaad rakhwa sakta
+        // tha (8M seema ke andar bhi map + nakalein
+        // phoolti thi). Seema ke baad text bina
+        // pehchan ke seedha judta hai — jawab nahi
+        // rukta, sirf dohra-pehchan us block par
+        // nahi lagti.
         val blockTexts = mutableMapOf<Int, BlockTextState>()
-        fun blockText(index: Int): BlockTextState =
-            blockTexts.getOrPut(index) { BlockTextState() }
+        fun blockText(index: Int): BlockTextState? {
+            blockTexts[index]?.let { return it }
+            if (blockTexts.size >= MAX_RAW_BLOCKS) {
+                return null
+            }
+            val state = BlockTextState()
+            blockTexts[index] = state
+            return state
+        }
         fun emitBlockPiece(
-            state: BlockTextState,
+            state: BlockTextState?,
             piece: String
         ) {
             if (piece.isEmpty()) return
             text.append(piece)
             onDelta(piece)
-            if (!state.visibleCapped) {
+            if (state != null && !state.visibleCapped) {
                 if (state.visible.length + piece.length >
                     MAX_BLOCK_TEXT_TRACK
                 ) {
@@ -559,6 +574,12 @@ class AnthropicClient : ModelClient {
             piece: String
         ): String {
             val state = blockText(index)
+            if (state == null) {
+                // Seema ke baad wala block: bina
+                // pehchan ke seedha jodo.
+                emitBlockPiece(null, piece)
+                return piece
+            }
             val pending = state.pendingStart
             if (pending != null) {
                 val candidate =
@@ -619,6 +640,15 @@ class AnthropicClient : ModelClient {
         // thinking (signature samet) aur ajnabi block
         // bhi, warna wapas bheja content adhura hoga
         // aur server ya toh 400 dega ya kaam dohraega.
+        // Continuation band ho (allowPauseContinuation
+        // false) toh yeh nakal jama hi nahi hoti —
+        // text/thinking/tool-json/citation/base ki
+        // dusri copy 8M seema ke andar bhi memory
+        // dugni karti thi, aur uska ekmatra istemal
+        // continuation hi hai. Khana phir bhi banta
+        // hai (seema MAX_RAW_BLOCKS) taaki band hue
+        // block ki pehchan (stopped) aur index-dohra
+        // wala jaal waisa hi chale.
         val rawBlocks = linkedMapOf<Int, RawBlockBuilder>()
         var rawOverflow = false
         // Ek hi index dobara istemal ho (block band hone
@@ -668,7 +698,11 @@ class AnthropicClient : ModelClient {
             // use dohra maan kar shuru hissa kaat
             // deti thi. Pending pehle flush, phir saaf.
             flushPendingStart(index)
-            blockTexts[index] = BlockTextState()
+            // Sirf pehle se yaad wala khana taaza karo;
+            // naya khana seema ke bahar nahi banege.
+            if (blockTexts.containsKey(index)) {
+                blockTexts[index] = BlockTextState()
+            }
             activeRawKey[index] =
                 if (rawBlocks.size < MAX_RAW_BLOCKS) {
                     (rawBlocks.keys.maxOrNull() ?: -1) + 1
@@ -809,8 +843,15 @@ class AnthropicClient : ModelClient {
                         val block = element as? JsonObject
                             ?: continue
                         beginBlock(blockIndex, block)
-                        rawBlock(blockIndex)
-                            ?.mergeBase(block)
+                        // Continuation band ho toh kachchi
+                        // nakal jama hi mat karo (neeche
+                        // rawBlocks wali tippani dekho).
+                        if (allowPauseContinuation) {
+                            rawBlock(blockIndex)
+                                ?.mergeBase(block)
+                        } else {
+                            rawBlock(blockIndex)
+                        }
                         if (block["type"].primitiveContent() == "text"
                         ) {
                             val piece = block["text"]
@@ -855,7 +896,11 @@ class AnthropicClient : ModelClient {
                     val block = root["content_block"] as? JsonObject
                     beginBlock(index, block)
                     if (block != null) {
-                        rawBlock(index)?.mergeBase(block)
+                        if (allowPauseContinuation) {
+                            rawBlock(index)?.mergeBase(block)
+                        } else {
+                            rawBlock(index)
+                        }
                     }
                     // Kuch proxy shuru wale block me hi text
                     // bhej dete hain, delta aata hi nahi.
@@ -872,9 +917,17 @@ class AnthropicClient : ModelClient {
                             // Pending rakho: delta
                             // wahi dohra de toh dohra
                             // nahi judega (acceptTextDelta).
+                            // Seema ke baad wala block
+                            // yaad nahi rakha ja sakta —
+                            // text abhi dikha do, gayab
+                            // na ho.
                             flushPendingStart(index)
-                            blockText(index).pendingStart =
-                                piece
+                            val state = blockText(index)
+                            if (state != null) {
+                                state.pendingStart = piece
+                            } else {
+                                emitBlockPiece(null, piece)
+                            }
                         }
                     }
                     if (block?.get("type").primitiveContent() == "tool_use"
@@ -915,7 +968,10 @@ class AnthropicClient : ModelClient {
                                     if (it.type.isEmpty()) {
                                         it.type = "text"
                                     }
-                                    it.deltaText.append(accepted)
+                                    if (allowPauseContinuation) {
+                                        it.deltaText
+                                            .append(accepted)
+                                    }
                                 }
                             }
                         }
@@ -928,7 +984,9 @@ class AnthropicClient : ModelClient {
                                     if (it.type.isEmpty()) {
                                         it.type = "thinking"
                                     }
-                                    it.deltaText.append(piece)
+                                    if (allowPauseContinuation) {
+                                        it.deltaText.append(piece)
+                                    }
                                 }
                             }
                         }
@@ -945,7 +1003,9 @@ class AnthropicClient : ModelClient {
                                     if (it.type.isEmpty()) {
                                         it.type = "thinking"
                                     }
-                                    it.signature = piece
+                                    if (allowPauseContinuation) {
+                                        it.signature = piece
+                                    }
                                 }
                             }
                         }
@@ -956,9 +1016,31 @@ class AnthropicClient : ModelClient {
                                 citation !is JsonNull
                             ) {
                                 stallGuard.progressed()
-                                rawBlock(index)
-                                    ?.citations
-                                    ?.add(citation)
+                                if (allowPauseContinuation) {
+                                    rawBlock(index)?.let { raw ->
+                                        // Citation ginati
+                                        // seema-band: chhote
+                                        // citation lakhon
+                                        // bhej kar suchi
+                                        // phulayi ja sakti
+                                        // thi. Seema paar
+                                        // ho toh kachcha
+                                        // content adhura —
+                                        // continuation band,
+                                        // kata-note raasta.
+                                        if (raw.citations.size >=
+                                            MAX_CITATIONS_PER_BLOCK
+                                        ) {
+                                            raw.deltaInvalid =
+                                                true
+                                        } else {
+                                            raw.citations
+                                                .add(citation)
+                                        }
+                                    }
+                                } else {
+                                    rawBlock(index)
+                                }
                             }
                         }
                         "input_json_delta" -> {
@@ -991,13 +1073,16 @@ class AnthropicClient : ModelClient {
                                 malformed
                             ) {
                                 rawBlock(index)?.let { raw ->
-                                    if (malformed) {
-                                        raw.deltaInvalid = true
-                                    } else if (piece != null) {
-                                        raw.hasPartialJson =
-                                            true
-                                        raw.partialJson
-                                            .append(piece)
+                                    if (allowPauseContinuation) {
+                                        if (malformed) {
+                                            raw.deltaInvalid =
+                                                true
+                                        } else if (piece != null) {
+                                            raw.hasPartialJson =
+                                                true
+                                            raw.partialJson
+                                                .append(piece)
+                                        }
                                     }
                                 }
                             }
@@ -1034,8 +1119,12 @@ class AnthropicClient : ModelClient {
                             // isliye is turn par
                             // continuation nahi hoga —
                             // purana kata-note raasta.
-                            rawBlock(index)
-                                ?.deltaInvalid = true
+                            if (allowPauseContinuation) {
+                                rawBlock(index)
+                                    ?.deltaInvalid = true
+                            } else {
+                                rawBlock(index)
+                            }
                         }
                     }
                 }
@@ -1160,7 +1249,11 @@ class AnthropicClient : ModelClient {
                     val block = element as? JsonObject
                         ?: continue
                     beginBlock(index, block)
-                    rawBlock(index)?.mergeBase(block)
+                    if (allowPauseContinuation) {
+                        rawBlock(index)?.mergeBase(block)
+                    } else {
+                        rawBlock(index)
+                    }
                     when (block["type"].primitiveContent()) {
                         "text" -> {
                             val piece = block["text"]
@@ -1964,6 +2057,9 @@ class AnthropicClient : ModelClient {
         // aayein toh continuation nahi hoga (memory
         // bandhi rahe, purana kata-note raasta).
         private const val MAX_RAW_BLOCKS = 128
+        // Ek block par citation ki seema: paar ho
+        // toh continuation nahi hoga (upar dekho).
+        private const val MAX_CITATIONS_PER_BLOCK = 128
         // Cumulative-delta pehchan ke liye block
         // text yaad rakhne ki seema; paar ho toh
         // pehchan band, aam jod chalta rahega.
