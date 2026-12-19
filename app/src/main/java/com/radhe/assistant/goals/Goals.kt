@@ -264,8 +264,26 @@ object GoalStore {
         val cleanTitle = title.trim().take(200)
         if (cleanTitle.isBlank()) return null
         val goals = (loadForChange(context) ?: return null).toMutableList()
-        if (goals.any { !it.done && it.title.equals(cleanTitle, true) }) {
-            return goals.first { !it.done && it.title.equals(cleanTitle, true) }
+        val existing = goals.firstOrNull {
+            !it.done && it.title.equals(cleanTitle, true)
+        }
+        if (existing != null) {
+            // §436: wahi goal dobara aaye toh naya
+            // vivaran chup-chaap kho jata tha aur
+            // jawab "rakha gaya" purane vivaran ke
+            // saath aata tha. Naya vivaran ho toh
+            // wahi goal sudhar kar rakho; khaali
+            // vivaran purana kabhi nahi mitayega.
+            val cleanDetail = detail.trim().take(1000)
+            if (cleanDetail.isBlank() ||
+                cleanDetail == existing.detail
+            ) {
+                return existing
+            }
+            val updated = existing.copy(detail = cleanDetail)
+            val idx = goals.indexOf(existing)
+            goals[idx] = updated
+            return if (save(context, goals)) updated else null
         }
         // Seema par chup-chaap kho jana band: pehle sabse purana
         // pura goal hatakar jagah banao; saare chalu hon toh

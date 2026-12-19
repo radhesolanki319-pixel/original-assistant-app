@@ -151,6 +151,12 @@ def one():
         if not first: raise OSError("khaali")
         sshd = socket.create_connection(
             ("127.0.0.1", 8022), timeout=10)
+        # §436: connect timeout socket par reh jata
+        # tha — sshd 10s chup rahe (idle shell) toh
+        # pipe timeout ko band samajh kar SSH
+        # session kaat deta tha. Timeout sirf
+        # judne ke liye tha.
+        sshd.settimeout(None)
         sshd.sendall(first)
         threading.Thread(
             target=pipe, args=(ws, sshd),

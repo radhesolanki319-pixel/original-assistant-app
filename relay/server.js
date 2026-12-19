@@ -486,6 +486,19 @@ function roomPeek(auth) {
   return { room };
 }
 
+// §436: sirf dekho, chhuo mat — rate jaanch se
+// pehle sthapit kamra pehchanne ke liye. roomPeek
+// lastTouch badha deta hai, flood me wahi nakli
+// kamre ko taaza bana deta.
+function roomPeekPure(auth) {
+  const m = /^Bearer\s+(.+)$/i.exec(auth || "");
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 256) return null;
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  return rooms.get(hash) || null;
+}
+
 // Khaali kamra yaad se hatao — warna har ajnabi chaabi
 // ek kamra hamesha ke liye chhod jati thi. pending > 0
 // matlab koi handler body padh raha hai (await ke beech
@@ -652,7 +665,7 @@ function enforceCommandCap() {
     cleanupRoom(room);
   }
 }
-function pruneCommands(room) {
+function pruneCommands(room, reserve) {
   if (!room.commands) room.commands = new Map();
   const now = Date.now();
   for (const [id, c] of room.commands) {
@@ -678,11 +691,27 @@ function pruneCommands(room) {
   for (const c of room.commands.values()) {
     bytes += cmdBodyBytes(c);
   }
-  for (const [id, c] of room.commands) {
-    if (room.commands.size <= 64 && bytes <= 4_000_000) break;
-    if (c.state !== "done") continue;
-    bytes -= cmdBodyBytes(c);
-    deleteCommand(room, id);
+  // §436: eviction Map kram se hota tha — sabse
+  // pehle bana par sabse der se pura hua command
+  // (taaza natija) pehle ud jata tha, lookup 404
+  // = "kabhi shuru nahi" samajh kar retry wahi
+  // kaam dohra deta tha. Ab sabse purani expiry
+  // wala done pehle jayega. reserve=1 naye
+  // command ke liye jagah banata hai: 64 chhote
+  // done bhare hon toh naya 15 minute 429 khata
+  // tha jabki done surakshit hata sakte the.
+  const cap = 64 - (reserve || 0);
+  while (room.commands.size > cap || bytes > 4_000_000) {
+    let victimId = null, victimExp = Infinity;
+    for (const [id, c] of room.commands) {
+      if (c.state !== "done") continue;
+      if (c.expiresAt < victimExp) {
+        victimExp = c.expiresAt; victimId = id;
+      }
+    }
+    if (victimId === null) break;
+    bytes -= cmdBodyBytes(room.commands.get(victimId));
+    deleteCommand(room, victimId);
   }
 }
 function commandId(room, key) {
@@ -719,6 +748,14 @@ function sendStored(res, code, body) {
 function flushCancelled(room) {
   pruneCancelled(room);
   if (!room.poller || room.cancelled.size === 0) {
+    return false;
+  }
+  // §436: mara poller (close handler baaki) —
+  // ids saaf karke mare socket ko bhejne se
+  // cancel khabar kho jati thi, close handler
+  // baad me judne se wapas bhi nahi aati thi.
+  if (room.poller.destroyed || room.poller.writableEnded) {
+    clearPoller(room);
     return false;
   }
   const ids = [...room.cancelled.keys()];
@@ -885,6 +922,16 @@ function pump(room) {
   // chalta kaam ruke toh jagah khaali hogi.
   if (flushCancelled(room)) return;
   if (!room.poller || room.queue.length === 0) return;
+  // §436: poller socket mar chuka ho par close
+  // handler abhi na chala ho toh maang kataar se
+  // nikal kar mare socket ko chali jati thi —
+  // ack-capable par 20s redelivery, bina-ack par
+  // caller ke 280s tak khoi. Mara poller saaf
+  // karo, maang kataar me hi rahegi.
+  if (room.poller.destroyed || room.poller.writableEnded) {
+    clearPoller(room);
+    return;
+  }
   const item = room.queue.shift();
   const res = room.poller;
   clearPoller(room);
@@ -1388,8 +1435,17 @@ function handleCommandLookup(req, res, key) {
   // §426: lookup flood prune/scan se pehle ruke.
   // Asal caller kuch second me ek baar dekhta hai;
   // 120/min kaafi margin hai.
+  // §436: sthapit kamra (command/intezaar/poller)
+  // kul bucket se bahar — kai-IP nakli flood kul
+  // 6000 bhar kar asal caller ka lookup band kar
+  // deta tha (§435 wala hi jaal, bache raaste).
+  const peekRoom = roomPeekPure(req.headers.authorization);
   if (!rateAllow(commandLookupTimes, clientIp(req),
-      120, 6000)) {
+      120, 6000,
+      !!(peekRoom && (peekRoom.poller ||
+        peekRoom.waiting.size > 0 ||
+        (peekRoom.commands &&
+          peekRoom.commands.size > 0))))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -1503,6 +1559,7 @@ async function handleDoor(req, res, url) {
         error: "Kaam chal raha hai — GET /commands/<key> se natija lo.",
       });
     }
+    pruneCommands(room, 1);
     if (room.commands.size >= 64) {
       cleanupRoom(room);
       return sendJson(res, 429, {
@@ -2019,6 +2076,19 @@ function bridgeRoomProtected(room, now) {
     m.storedAt > now - BRIDGE_TTL_MS &&
     m.seq > (room.readUpTo[m.to] || 0));
 }
+// §436: bridge ka sthapit kamra (kabhi asal
+// message gaya ho) bina chhue pehchano — rate
+// jaanch me kul bucket se chhoot ke liye.
+function bridgeRoomEstablished(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(
+    req.headers.authorization || "");
+  if (!m || m[1].trim().length < 32 ||
+      m[1].trim().length > 256) return false;
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  const room = bridgeRooms.get(hash);
+  return !!(room && room.everMsg);
+}
 function bridgeRoom(req, create) {
   const m = /^Bearer\s+(.+)$/i.exec(
     req.headers.authorization || "");
@@ -2107,7 +2177,8 @@ async function handleBridgeSend(req, res) {
   // ban chuke hote the aur ghante bhar surakshit
   // rehte the; asal kamra band ho jata tha.
   const ip = clientIp(req);
-  if (!rateAllow(bridgeSendTimes, ip, 60, 6000)) {
+  if (!rateAllow(bridgeSendTimes, ip, 60, 6000,
+      bridgeRoomEstablished(req))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -2225,7 +2296,7 @@ function handleBridgeInbox(req, res, url) {
   // chhoti GET har baar ~400KB JSON dobara bana
   // kar bhejti thi, bina kisi seema ke.
   if (!rateAllow(bridgeReadTimes, clientIp(req),
-      120, 6000)) {
+      120, 6000, bridgeRoomEstablished(req))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -2278,7 +2349,7 @@ function handleBridgeInbox(req, res, url) {
 }
 function handleBridgeMessage(req, res, msgId) {
   if (!rateAllow(bridgeReadTimes, clientIp(req),
-      120, 6000)) {
+      120, 6000, bridgeRoomEstablished(req))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }

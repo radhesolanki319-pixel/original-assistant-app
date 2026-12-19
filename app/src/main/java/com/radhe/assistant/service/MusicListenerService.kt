@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import com.radhe.assistant.core.BoundedRead
 
 /**
  * Music control ki chaabi. Android dusre app ka chal raha
@@ -89,7 +90,15 @@ class MusicListenerService : NotificationListenerService() {
                     cs: CharSequence?, max: Int
                 ): String {
                     if (cs == null) return ""
-                    val end = minOf(cs.length, max)
+                    // §436: kataav emoji jodi beech me
+                    // na tode — aadha akshar JSON me
+                    // bigda hua jata tha.
+                    var end = minOf(cs.length, max)
+                    if (end in 1 until cs.length &&
+                        cs[end - 1].isHighSurrogate()
+                    ) {
+                        end -= 1
+                    }
                     return cs.subSequence(0, end)
                         .toString().trim()
                 }
@@ -175,8 +184,8 @@ class MusicListenerService : NotificationListenerService() {
                         }
                         NotificationItem(
                             app,
-                            title.take(200),
-                            text.take(500),
+                            BoundedRead.takeSafe(title, 200),
+                            BoundedRead.takeSafe(text, 500),
                             // Kata nishan kaatne se pehle
                             // ki lambai se — baad me pata
                             // hi nahi chalta tha.

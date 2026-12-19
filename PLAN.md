@@ -22813,3 +22813,90 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §436 Do-agent audit jaal 10 (2026-12-20 raat, 04:03 run)
+
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Tunnel SSH 10s maut:** sshd connect timeout
+  socket par reh jata tha — 10s chup (idle
+  shell) par pipe session kaat deta tha. Ab
+  judne ke baad timeout hata.
+- **Bridge/command kul bucket:** kai-IP nakli
+  flood kul 6000/min bucket bhar kar asal
+  bridge send/inbox/message aur command lookup
+  band kar deta tha. Sthapit kamra (bridge me
+  asal message gaya ho, door me command/
+  intezaar/poller) kul seema se bahar, per-IP
+  seema sab par (§435 wala hi niyam). Peek
+  bina chhue — flood nakli kamra taaza nahi
+  karega.
+- **Command eviction kram:** sabse pehle bana
+  par sabse der se pura hua command Map-kram
+  se pehle ud jata tha — lookup 404 = "kabhi
+  shuru nahi" samajh kar retry dohra kaam.
+  Ab sabse purani expiry wala done pehle.
+- **64 done = naya band:** 64 chhote done
+  bhare hon toh naya idempotent command TTL
+  bhar 429 khata tha. Ab naye ke liye jagah
+  banane ko sabse purana done hat-ta hai;
+  429 sirf pending/unknown bhare hon tab.
+- **Mara poller maang kha jata tha:** socket
+  mar chuka, close handler baaki — pump maang
+  kataar se nikaal mare socket ko deta tha
+  (bina-ack par caller ke 280s tak khoi).
+  Cancel khabar wala raasta bhi wahi tha.
+  Ab mara poller saaf, maang/khabar kataar me.
+
+Android:
+- **AtomicWrite user .tmp mitata tha:** target
+  ke naam wali ek-ghanta-purani .tmp file bina
+  jaanche mit jati thi — user ki notes.json.tmp
+  export par ud sakti thi. Ab tmp aarakshit
+  andaza-na-lage naam (.jenna-tmp-<uuid>.tmp),
+  safai sirf usi naam ki purani file ki.
+- **Feed kata link:** 600 se lamba RSS pata
+  kat kar dusra pata ban jata tha (signature
+  kho, 403/dusri jagah). Ab lamba pata khaali,
+  headline rahegi (NewsStore niyam).
+- **Cron budget ghadi-peeche:** din badalte hi
+  192/day ginati taaza — ghadi/timezone
+  aage-peeche karke cap baar-baar khulta tha.
+  Asal din stored se peeche kabhi nahi
+  (§434 RateBudget wala jaal), refund bhi wahi.
+- **Goal vivaran kho jata tha:** wahi goal
+  dobara aaye toh naya vivaran chup-chaap
+  gir jata, jawab purane ke saath "rakha
+  gaya". Ab naya vivaran wahi goal me sudhar
+  kar rakha jata hai; khaali purana nahi mitata.
+- **Notification aadha akshar:** title/text
+  kataav emoji jodi beech me tod deta tha,
+  JSON me bigda akshar jata tha. Ab takeSafe.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1479 class. Relay node
+--check + tunnel py_compile saaf; local
+smoke door→poll→ack→reply→lookup 200,
+bridge send/inbox 200 pass. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§436 agle ek-saath
+build me jayenge.
+Bache jaal: door/reply byte-rate bucket,
+ack/reply reader pool alag, evictRoom scan
+counter, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

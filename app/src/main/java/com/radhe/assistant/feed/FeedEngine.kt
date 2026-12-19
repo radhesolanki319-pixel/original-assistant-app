@@ -583,9 +583,14 @@ object FeedEngine {
             // cache se dobara padhne par rukta tha. DNS
             // nahi (NewsStore load wala hi niyam): asal
             // judav par UrlGuard ki poori jaanch hai.
-            val link = BoundedRead.takeSafe(
-                clean(tagText(block, "link")), 600
-            ).takeIf {
+            // §436: 600 se lamba pata kaato mat —
+            // kata pata dusri jagah ja sakta tha ya
+            // signature kho kar 403 khata tha
+            // (NewsStore wala hi niyam). Lamba ho toh
+            // pata khaali, headline phir bhi rahegi.
+            val rawLink = clean(tagText(block, "link"))
+            val link = rawLink.takeIf { it.length <= 600 }
+                ?.takeIf {
                 val uri = UrlGuard.parseHttp(it)
                 uri != null && !UrlGuard.isLiteralPrivateHost(
                     uri.host.orEmpty()

@@ -2132,8 +2132,17 @@ class CronWorker(
                     val day = java.text.SimpleDateFormat(
                         "yyyy-MM-dd", java.util.Locale.US
                     ).format(java.util.Date(now))
-                    val sameDay =
-                        prefs.getString("day", "") == day
+                    // §436: ghadi/timezone peeche jaye toh
+                    // din alag dikh kar budget taaza ho
+                    // jata tha, aage-peeche karke cap
+                    // baar-baar khul sakta tha (RateBudget
+                    // §434 wala hi jaal, yaha chhoota tha).
+                    // Asal din stored se peeche kabhi nahi.
+                    val storedDay =
+                        prefs.getString("day", "") ?: ""
+                    val effDay = maxOf(day, storedDay)
+                    val sameDay = storedDay == effDay &&
+                        storedDay.isNotEmpty()
                     val runs = if (sameDay) {
                         prefs.getInt("runs", 0)
                     } else {
@@ -2146,7 +2155,7 @@ class CronWorker(
                             )
                         if (!notified) {
                             prefs.edit()
-                                .putString("day", day)
+                                .putString("day", effDay)
                                 .putInt("runs", runs)
                                 .putBoolean("notified", true)
                                 .commit()
@@ -2156,7 +2165,7 @@ class CronWorker(
                         }
                     } else {
                         prefs.edit()
-                            .putString("day", day)
+                            .putString("day", effDay)
                             .putInt("runs", runs + 1)
                             .putBoolean("notified", false)
                             .commit()
@@ -2186,7 +2195,15 @@ class CronWorker(
                     val day = java.text.SimpleDateFormat(
                         "yyyy-MM-dd", java.util.Locale.US
                     ).format(java.util.Date(now))
-                    if (prefs.getString("day", "") == day) {
+                    // §436: ghadi peeche ho toh katauti
+                    // stored (asal) din ki hi hai — wapas
+                    // wahi kategi. Naya din aa gaya ho
+                    // (stored peeche) toh nahi.
+                    val storedDay =
+                        prefs.getString("day", "") ?: ""
+                    if (storedDay.isNotEmpty() &&
+                        storedDay >= day
+                    ) {
                         val runs = prefs.getInt("runs", 0)
                         if (runs > 0) {
                             prefs.edit()
