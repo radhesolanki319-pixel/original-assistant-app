@@ -2028,8 +2028,33 @@ class BackupRestoreTool(private val context: Context) : Tool {
         if (StoreGuard.isSymlink(zipFile) || !zipFile.isFile) {
             return ""
         }
+        // §408: pin me SHA-256 bhi — sirf aakar+
+        // samay par wahi aakar/samay wali dusri
+        // zip dabbe ki haan par lag sakti thi.
+        if (zipFile.length() >
+            MAX_BACKUP_BYTES + 16L * 1024 * 1024
+        ) {
+            return ""
+        }
+        val digest = try {
+            val md = java.security.MessageDigest
+                .getInstance("SHA-256")
+            zipFile.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    md.update(buffer, 0, read)
+                }
+            }
+            md.digest().joinToString("") {
+                "%02x".format(it)
+            }
+        } catch (ignored: Throwable) {
+            return ""
+        }
         return raw + "\n" + zipFile.length() + ":" +
-            zipFile.lastModified()
+            zipFile.lastModified() + ":" + digest
     }
 
     override suspend fun prepareApproval(
@@ -2131,6 +2156,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
         ) {
             return ""
         }
+        var duplicatePath = false
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
         val presentTops = HashSet<String>()
@@ -2159,6 +2185,18 @@ class BackupRestoreTool(private val context: Context) : Tool {
                     clean == top
                 } else {
                     '/' in clean
+                }
+                // §408: dohra raasta = dabba band.
+                // Peek central directory padhta hai,
+                // restore sequential local header —
+                // banayi zip dono ko alag sach dikha
+                // sakti thi (dabbe me masoom copy,
+                // restore me pehli buri copy).
+                if (!entry.isDirectory &&
+                    top in BACKUP_ITEMS && shapeOk &&
+                    clean in seenPaths
+                ) {
+                    duplicatePath = true
                 }
                 val allowed = !entry.isDirectory &&
                     top in BACKUP_ITEMS && shapeOk &&
@@ -2200,7 +2238,8 @@ class BackupRestoreTool(private val context: Context) : Tool {
         // (Pehle "(padh nahi paye)" dikha kar
         // haan mil jati thi aur asal suchi
         // bina dekhe lag jati thi.)
-        if (cronJobs === PEEK_TOO_BIG_LIST ||
+        if (duplicatePath ||
+            cronJobs === PEEK_TOO_BIG_LIST ||
             mcpServers === PEEK_TOO_BIG_LIST
         ) {
             return PEEK_TOO_BIG
@@ -2549,6 +2588,21 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             clean == top
                         } else {
                             '/' in clean
+                        }
+                        // §408: dohra raasta aate hi poora
+                        // restore roko — peek (central)
+                        // aur restore (sequential) alag
+                        // copy dekh sakte the, dabbe ki
+                        // haan buri copy par lag jati.
+                        if (!entry.isDirectory &&
+                            top in BACKUP_ITEMS && shapeOk &&
+                            clean in seenPaths
+                        ) {
+                            throw IllegalStateException(
+                                "backup me ek hi file do " +
+                                    "baar hai — restore roka " +
+                                    "gaya, purana data achhuta hai"
+                            )
                         }
                         // Ek hi raasta do baar aaye toh dusri
                         // copy pehli ko chup-chaap nahi badlegi.

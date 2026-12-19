@@ -1454,7 +1454,7 @@ class CronWorker(
             // stagger ke saath dobara lagegi.
             queueTimeout = answer == null &&
                 signalKnown && !turnStarted
-            resultText = answer?.first ?: "Kaam samay par pura nahi hua (10 minute seema)."
+            resultText = answer?.first ?: "Kaam samay par pura nahi hua (8 minute seema)."
         } catch (error: CancellationException) {
             // Worker khud roka gaya ho (system) toh wahi
             // aage jaye. Par chat turn ne peeche wala kaam
@@ -1831,7 +1831,12 @@ class CronWorker(
 
         const val KEY_JOB_ID = "job_id"
         private const val CHANNEL_ID = "assistant_cron"
-        private const val TURN_TIMEOUT_MS = 10 * 60_000L
+        // §408: 8 minute — WorkManager ki ~10
+        // minute worker seema ke andar claim/
+        // setup + antim save/notify ki jagah
+        // bache, warna system worker rok deta
+        // tha aur natija/queue-retry kho jata tha.
+        private const val TURN_TIMEOUT_MS = 8 * 60_000L
         // Kataar-timeout par dobara lagne ki seema:
         // har chakkar 10 minute kataar + stagger,
         // isse zyada matlab kataar kabhi khaali

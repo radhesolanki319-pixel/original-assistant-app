@@ -127,6 +127,25 @@ class WebTools {
             untrustedContentSeen = true
         }
 
+        // §408: web ke alawa wala ajnabi content
+        // (file/screen/browser/attachment/terminal
+        // aadi) aa chuka hai kya. Uske baad web
+        // khoj/fetch par poori query/pata dikha kar
+        // anumati dabba lagega — andar ki ghusi
+        // hidayat private baat query me bhar kar
+        // bahar na bhej de. Khud web natija isme
+        // nahi ginna: khoj ke baad usi natije ka
+        // page kholna aam kaam hai, har baar dabba
+        // woh raasta tod dega.
+        @Volatile
+        var nonWebUntrustedSeen: Boolean = false
+            private set
+
+        fun markNonWebUntrusted() {
+            nonWebUntrustedSeen = true
+            untrustedContentSeen = true
+        }
+
         @Synchronized
         fun allowSearchResults(urls: List<String>) {
             for (u in urls) {
@@ -341,7 +360,8 @@ class WebTools {
         override suspend fun run(argsJson: String): String = withContext(Dispatchers.IO) {
             val scope = currentCoroutineContext()[TurnScope]
             if (scope != null && scope.background &&
-                scope.personalReadSeen
+                (scope.personalReadSeen ||
+                    scope.nonWebUntrustedSeen)
             ) {
                 return@withContext "Is kaam me pehle " +
                     "personal jaankari padhi gayi hai, " +
@@ -372,12 +392,13 @@ class WebTools {
             // jati — har query alag hai. Dabba na
             // khul sake toh khoj band.
             if (scope != null && !scope.background &&
-                scope.personalReadSeen
+                (scope.personalReadSeen ||
+                    scope.nonWebUntrustedSeen)
             ) {
                 if (!ApprovalGate.canRequest() ||
                     !ApprovalGate.request(
                         "Permission needed",
-                        "Personal jaankari padhne ke " +
+                        "Personal/ajnabi content ke " +
                             "baad web khoj:\n" + query,
                         toolKey = null
                     )
@@ -466,7 +487,8 @@ class WebTools {
             // prompt/khoj-natije wala exact pata.
             val scope = currentCoroutineContext()[TurnScope]
             if (scope != null && scope.background &&
-                scope.personalReadSeen
+                (scope.personalReadSeen ||
+                    scope.nonWebUntrustedSeen)
             ) {
                 return@withContext "Is kaam me pehle " +
                     "personal jaankari padhi gayi hai, " +
@@ -489,12 +511,13 @@ class WebTools {
             // raasta hai). Haan yaad nahi rakhi
             // jati. Dabba na khul sake toh band.
             if (scope != null && !scope.background &&
-                scope.personalReadSeen
+                (scope.personalReadSeen ||
+                    scope.nonWebUntrustedSeen)
             ) {
                 if (!ApprovalGate.canRequest() ||
                     !ApprovalGate.request(
                         "Permission needed",
-                        "Personal jaankari padhne ke " +
+                        "Personal/ajnabi content ke " +
                             "baad web page:\n" + url,
                         toolKey = null
                     )

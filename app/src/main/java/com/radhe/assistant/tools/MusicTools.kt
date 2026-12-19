@@ -195,17 +195,24 @@ class MusicControlTool(
             """"required":["action"]}"""
     override val needsApproval = true
 
-    // Yaad wali haan BAND: yaad ki chaabi sirf tool
-    // ke naam ("music_control") par banti hai
-    // (AssistantAgent/Subagent me), action par nahi —
-    // "chal raha gaana dekho" (read) ki ek haan par
-    // open_lark/request_permission bhi bina dabbe
-    // chal jate the. Asal sudhaar chaabi action-class
-    // par hai (read alag, transport alag, open_lark/
-    // request_permission kabhi yaad nahi), par woh
-    // chaabi is file ke bahar banti hai; tab tak
-    // yahan se yaad band hi surakshit raasta hai.
+    // §408: yaad wali haan action-class par hai.
+    // Padhna (now_playing) alag chaabi, chalana/
+    // rokna/badlana (transport) alag — ek ki haan
+    // dusre par nahi lagegi. Lark ya anumati
+    // Settings kholna saamne wala badlav hai, uspar
+    // yaad kabhi nahi (har baar dabba). Ajnabi
+    // action par bhi null. rememberApproval false
+    // rehta hai taaki koi purana raasta naam-chaabi
+    // na bana le; asal chaabi approvalKey deta hai.
     override val rememberApproval = false
+
+    override fun approvalKey(argsJson: String): String? =
+        when (actionOf(argsJson)) {
+            "now_playing" -> "music_control:read"
+            "play", "pause", "toggle", "next",
+            "previous" -> "music_control:transport"
+            else -> null
+        }
 
     override fun approvalSummary(argsJson: String): String =
         when (actionOf(argsJson)) {

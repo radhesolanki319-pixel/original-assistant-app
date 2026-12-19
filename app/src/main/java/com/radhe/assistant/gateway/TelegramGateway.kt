@@ -140,6 +140,9 @@ object TelegramGateway {
     private fun pollLoop(context: Context, gen: Long) {
         val settings = AssistantApp.from(context).settings
         val http = OkHttpClient.Builder()
+            // §408: bhejna POST khud dobara nahi jayega
+            // (dohra reply chunk); loop-level retry hai.
+            .retryOnConnectionFailure(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             // Kul seema: slow-drip server har tukde par

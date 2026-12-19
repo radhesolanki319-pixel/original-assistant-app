@@ -883,11 +883,13 @@ class BrowserOpenTool(private val context: Context) : Tool {
                 UrlShown.shown(raw).take(2048)
         } else {
             val host = UrlGuard.parseHttp(url)?.host.orEmpty()
-            // Dabbe me dikhane wala roop hi: query/raaste
-            // ka token screen par kachcha nahi (open_url
-            // wala hi niyam); asal page asal pate par
-            // hi khulta hai.
-            "Browser me yeh page kholu?\n\n" + UrlShown.shown(url) +
+            // §408: dabbe me poora pata (query
+            // samet, open_url wala hi niyam) —
+            // mita roop par haan payload chhupa
+            // deti thi. Natije me shown() hi jata
+            // hai.
+            "Browser me yeh page kholu?\n\n" +
+                UrlShown.dialogUrl(url) +
                 if (UrlGuard.isLiteralPrivateHost(host)) {
                     "\n\nYeh LOCAL / ghar ke network ka pata hai."
                 } else {

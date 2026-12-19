@@ -776,6 +776,9 @@ object WhatsAppGateway {
     // Redirect band: token wala header ghuma kar dusre
     // host par nahi jayega.
     private val http: OkHttpClient = OkHttpClient.Builder()
+        // §408: bhejna POST khud dobara nahi jayega
+        // (dohra reply chunk); loop-level retry hai.
+        .retryOnConnectionFailure(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)

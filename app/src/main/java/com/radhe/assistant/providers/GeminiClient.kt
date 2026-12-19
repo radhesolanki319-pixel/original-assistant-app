@@ -377,6 +377,14 @@ class GeminiClient(
                                 call = call
                             )
                         }
+                    } catch (error: CancellationException) {
+                        // §408: rukna galti-preview me
+                        // ghul kar HTTP galti nahi
+                        // banega (ChatGptClient wala
+                        // jaal) — ruka turn fallback/
+                        // pause-continuation me safal
+                        // bankar tool nahi chalayega.
+                        throw error
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -414,6 +422,9 @@ class GeminiClient(
                     // ja chuka ho tab bhi yeh saaf lazmi
                     // hai, warna agli call wahi mara
                     // token/stale project phir ghumayegi.
+                    // §408: ruka turn cache saaf karke
+                    // taaza-token kataar me nahi ghusega.
+                    currentCoroutineContext().ensureActive()
                     if (loginMode && refreshToken != null) {
                         if (response.code == 401) {
                             GoogleLogin.clearCachesForRefresh(

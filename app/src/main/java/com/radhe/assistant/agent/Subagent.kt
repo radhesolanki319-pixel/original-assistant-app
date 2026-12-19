@@ -93,7 +93,13 @@ private val SUBAGENT_PERSONAL_READS = setOf(
     "list_files", "device_info", "backup_list",
     "checkpoint_list", "usage_report",
     "self_test", "list_models", "clipboard",
-    "mcp_list", "plugin_list", "bridge_check"
+    "mcp_list", "plugin_list", "bridge_check",
+    // §408: browser/screen/transcribe/terminal
+    // natija personal baat la sakta hai.
+    "browser_read", "screen_read",
+    "transcribe_file", "terminal_run",
+    "process_output", "cloud_run",
+    "javascript_run"
 )
 
 /** Subagent ke andar ka taint nishan (turn-scope se
@@ -575,7 +581,11 @@ class DelegateTaskTool(
                     "web band hai (padha data bahar na " +
                     "jaye). Jo mila hai usi se natija do."
             }
-            if (name in SUBAGENT_PERSONAL_READS) {
+            if (name in SUBAGENT_PERSONAL_READS ||
+                name.startsWith("browser_") ||
+                name.startsWith("mcp__") ||
+                name.startsWith("plugin__")
+            ) {
                 subScope.markPersonalRead()
                 // Natija asal turn ko jayega: waha
                 // bhi personal padhai ka nishan
@@ -639,11 +649,8 @@ class DelegateTaskTool(
                         // asal agent ki haan subagent par
                         // aur subagent ki haan asal par
                         // nahi lagegi.
-                        toolKey = if (tool.rememberApproval) {
-                            "subagent:$name"
-                        } else {
-                            null
-                        }
+                        toolKey = tool.approvalKey(argsJson)
+                            ?.let { "subagent:$it" }
                     )
                 ) {
                     discardQuietly()

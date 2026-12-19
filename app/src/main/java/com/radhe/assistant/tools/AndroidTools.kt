@@ -160,7 +160,11 @@ class OpenUrlTool(private val context: Context) : Tool {
             "Browser me link kholna hai (sahi http/https pata nahi lagta):\n\n" +
                 shownUrl(url).take(2048)
         } else {
-            "Browser me link kholna hai:\n\n" + shownUrl(url) +
+            // §408: dabbe me poora pata (query
+            // samet) — mita roop dikha kar haan
+            // lena payload chhupana tha.
+            "Browser me link kholna hai:\n\n" +
+                UrlShown.dialogUrl(url) +
                 if (UrlGuard.isLiteralPrivateHost(
                         parsed.host.orEmpty()
                     )

@@ -19,10 +19,22 @@
              nahi: kota bharne par pura backup hi ruk jata
              tha, chat/yaad bhi nahi bachti thi. Phone-se-
              phone transfer me media jayegi (neeche). -->
-        <exclude domain="file" path="workspace/videos/" />
-        <exclude domain="file" path="workspace/images/" />
-        <exclude domain="file" path="workspace/backups/" />
         <exclude domain="file" path="checkpoints/" />
+        <!-- §408: workspace poora cloud se bahar —
+             usme .env/token-naam wali file, exports,
+             plugins/mcp ho sakte hain aur Android
+             rules me naam-pattern exclusion hota hi
+             nahi. Workspace ki asal copy Drive
+             backup hai (secret-scan ke saath).
+             Staging/rollback snapshot (purani copy,
+             secret samet) aur seen-fingerprint bhi
+             kabhi cloud nahi. -->
+        <exclude domain="file" path="workspace/" />
+        <exclude domain="file" path="backup-staging/" />
+        <exclude domain="file" path="restore-staging/" />
+        <exclude domain="file" path="restore-rollback/" />
+        <exclude domain="file" path="relay-seen.json" />
+        <exclude domain="file" path="door-seen.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="assistant_vault.xml" />
@@ -34,5 +46,14 @@
         <exclude domain="sharedpref" path="jenna_drive_sync.xml" />
         <exclude domain="sharedpref" path="pairing_guard.xml" />
         <exclude domain="file" path="news.json" />
+        <!-- §408: staging/rollback snapshot aur
+             seen-fingerprint transfer me bhi nahi;
+             exports (baatcheet copy) bhi nahi. -->
+        <exclude domain="file" path="backup-staging/" />
+        <exclude domain="file" path="restore-staging/" />
+        <exclude domain="file" path="restore-rollback/" />
+        <exclude domain="file" path="workspace/exports/" />
+        <exclude domain="file" path="relay-seen.json" />
+        <exclude domain="file" path="door-seen.json" />
     </device-transfer>
 </data-extraction-rules>

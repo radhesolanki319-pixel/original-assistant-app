@@ -270,6 +270,9 @@ private fun validSlackTs(ts: String): Boolean =
     ts.matches(Regex("[0-9]{1,20}(\\.[0-9]{1,20})?"))
 
 private fun newHttp(): OkHttpClient = OkHttpClient.Builder()
+    // §408: bhejna POST khud dobara nahi jayega
+    // (dohra reply chunk); loop-level retry hai.
+    .retryOnConnectionFailure(false)
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     // Kul seema: slow-drip server har tukde par

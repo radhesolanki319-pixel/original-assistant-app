@@ -314,6 +314,39 @@ class ScreenVisionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * §408: startForegroundService se uthi service
+     * ko samay par startForeground bulana lazmi
+     * hai — bina bulaye stopSelf Android 12+ par
+     * ForegroundServiceDidNotStartInTimeException
+     * se app gira deta tha (notification band
+     * wala raasta bilkul yahi karta tha). Band
+     * hone se pehle bhi pehle foreground, fir band.
+     */
+    private fun ensureForeground() {
+        try {
+            createChannel()
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.Q
+            ) {
+                startForeground(
+                    NOTIFICATION_ID, notification,
+                    ServiceInfo
+                        .FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(
+                    NOTIFICATION_ID, notification
+                )
+            }
+        } catch (ignored: Throwable) {
+            // Foreground na bane toh bhi band hona
+            // aage badhega; asal wajah upar wala
+            // raasta note karega.
+        }
+    }
+
     override fun onStartCommand(
         intent: Intent?, flags: Int, startId: Int
     ): Int {
@@ -331,6 +364,7 @@ class ScreenVisionService : Service() {
                 // na mare: chal rahi ho toh chup-chaap
                 // chhodo, warna sirf is start ko roko.
                 if (!ScreenVision.running) {
+                    ensureForeground()
                     stopSelf(startId)
                 }
                 return START_NOT_STICKY
@@ -390,23 +424,11 @@ class ScreenVisionService : Service() {
                             "notification chalu karke phir " +
                             "bolo."
                     )
+                    ensureForeground()
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                val notification = buildNotification()
-                if (Build.VERSION.SDK_INT >=
-                    Build.VERSION_CODES.Q
-                ) {
-                    startForeground(
-                        NOTIFICATION_ID, notification,
-                        ServiceInfo
-                            .FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    )
-                } else {
-                    startForeground(
-                        NOTIFICATION_ID, notification
-                    )
-                }
+                ensureForeground()
                 startProjection(resultCode, data)
                 // Shuruaat ke beech band manga gaya tha
                 // toh ab band karo (taala reentrant hai).

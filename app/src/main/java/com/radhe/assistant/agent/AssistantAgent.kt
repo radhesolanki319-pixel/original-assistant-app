@@ -944,12 +944,25 @@ class AssistantAgent(
                     // peeche wale turn me web_fetch sirf
                     // prompt/khoj wala exact pata, ek web
                     // dekhne ke baad dusri khoj band.
-                    withContext(
-                        WebTools.TurnScope(
-                            background, isolated, userText,
-                            origin == TurnOrigin.CRON
-                        )
+                    // §408: bheji file/tasveer ka
+                    // content ajnabi data hai — usi
+                    // turn me pakki likhai anumati
+                    // dabbe se hi hogi, peeche wala
+                    // review nahi chalega, aur web
+                    // par poori query/pata dikhega.
+                    // Pehle sirf prompt me chetaavni
+                    // thi, taint nishan lagta hi
+                    // nahi tha.
+                    val turnScope = WebTools.TurnScope(
+                        background, isolated, userText,
+                        origin == TurnOrigin.CRON
+                    )
+                    if (!attachmentText.isNullOrBlank() ||
+                        imageBase64 != null
                     ) {
+                        turnScope.markNonWebUntrusted()
+                    }
+                    withContext(turnScope) {
                     withTimeoutOrNull(TURN_TIMEOUT_MS) {
                         runTurn(
                             userText, onDelta, onStatus,
@@ -2020,12 +2033,29 @@ class AssistantAgent(
             ) {
                 roundToolSpecs = toolSpecs
             }
+            // §408: ek hi round me bilkul wahi
+            // maang (naam + args) dohrana ek hi
+            // baar chalega — model 32 wahi
+            // todo/goal/khoj bhej de toh 32 dohre
+            // entry/kharcha nahi hoga. Agle round
+            // ki jaanch (polling) isse achhuti hai.
+            val seenThisRound = HashSet<String>()
             for (toolCall in result.toolCalls) {
+                val dedupKey = toolCall.name + "\u0000" +
+                    toolCall.argumentsJson
+                val duplicateCall = toolCall.argumentsValid &&
+                    !seenThisRound.add(dedupKey)
                 // Kharab JSON args wali maang chalti nahi aur
                 // anumati bhi nahi maangti — model ko wajah
                 // milti hai, woh sahi JSON se dobara bulata hai.
                 val metaCount = metaToolCounts[toolCall.name] ?: 0
-                val toolResult = if (toolCall.argumentsValid &&
+                val toolResult = if (duplicateCall) {
+                    onStatus("ruk, dekh rahi hu…")
+                    "Yeh wahi maang is round me pehle " +
+                        "hi chal chuki hai — dobara nahi " +
+                        "chalayi. Pehle wale natije se " +
+                        "kaam karo."
+                } else if (toolCall.argumentsValid &&
                     toolCall.name !in offeredToolNames
                 ) {
                     onStatus("ruk, dekh rahi hu…")
@@ -3434,7 +3464,10 @@ class AssistantAgent(
             // cronRead nishan hate toh taint na hate.
             if (turnScope != null &&
                 (tool.cronReadAllowed ||
-                    name in PERSONAL_READS)
+                    name in PERSONAL_READS ||
+                    name.startsWith("browser_") ||
+                    name.startsWith("mcp__") ||
+                    name.startsWith("plugin__"))
             ) {
                 turnScope.markPersonalRead()
             }
@@ -3460,13 +3493,25 @@ class AssistantAgent(
                         "yeh kaam nahi hua."
                 }
                 onStatus("tumhari haan ka intezaar hai…")
+                // §408: dabbe me kata hissa chhupa
+                // na rahe — cap bada, aur kata ho
+                // toh kul lambai saaf dikhegi, warna
+                // 600 ke baad ka zeher bina dekhe
+                // haan pa jata tha.
+                val cleanArgs = PromptFence.strip(
+                    SecretGuard.scrub(argsJson)
+                )
                 val detail = "Bahari content ke " +
                     "baad pakki likhai:\n" + name +
                     "\n" + BoundedRead.takeSafe(
-                        PromptFence.strip(
-                            SecretGuard.scrub(argsJson)
-                        ), 600
-                    )
+                        cleanArgs, 2_000
+                    ) + if (cleanArgs.length > 2_000) {
+                        "\n... [kata gaya — kul " +
+                            cleanArgs.length +
+                            " akshar, poora nahi dikha]"
+                    } else {
+                        ""
+                    }
                 if (!ApprovalGate.request(
                         "Permission needed", detail,
                         toolKey = null
@@ -3518,7 +3563,7 @@ class AssistantAgent(
                 }
                 onStatus("tumhari haan ka intezaar hai…")
                 val allowed = ApprovalGate.request(
-                        "Permission needed", prep.dialogDetail, toolKey = if (tool.rememberApproval) name else null
+                        "Permission needed", prep.dialogDetail, toolKey = tool.approvalKey(argsJson)
                     )
                 if (!allowed) {
                     discardQuietly()
@@ -3541,7 +3586,13 @@ class AssistantAgent(
                 name.startsWith("mcp__") ||
                 name.startsWith("plugin__")
             ) {
-                turnScope?.markUntrustedContent()
+                if (name == "web_search" ||
+                    name == "web_fetch"
+                ) {
+                    turnScope?.markUntrustedContent()
+                } else {
+                    turnScope?.markNonWebUntrusted()
+                }
             }
             onStatus(statusLine(name))
             onStarted()
@@ -3718,7 +3769,7 @@ class AssistantAgent(
             "goal_add", "goal_progress",
             "goal_complete", "kanban_add",
             "kanban_move", "todo_add", "todo_done",
-            "skill_save"
+            "skill_save", "make_plan"
         )
         /** Personal padhai: inke baad is turn ki
          *  web khoj/fetch peeche band, saamne
@@ -3733,7 +3784,16 @@ class AssistantAgent(
             "usage_report", "skill_list",
             "self_test", "list_models",
             "clipboard", "mcp_list",
-            "plugin_list", "bridge_check"
+            "plugin_list", "bridge_check",
+            // §408: screen/browser/transcribe/
+            // terminal/cloud ka natija bhi personal
+            // baat la sakta hai — inke baad web
+            // query/pata anumati dabbe se hi jayega.
+            // browser_/mcp__/plugin__ upnaam se
+            // alag ginne jate hain (runToolQuietly).
+            "screen_read", "transcribe_file",
+            "terminal_run", "process_output",
+            "cloud_run", "javascript_run"
         )
         /** Ajnabi content laane wale auzaar: inke
          *  natije ke baad pakki likhai anumati
@@ -3749,7 +3809,7 @@ class AssistantAgent(
             "cloud_run", "terminal_run",
             "process_output", "javascript_run",
             "transcribe_file", "clipboard",
-            "delegate_task", "ask_models"
+            "delegate_task", "ask_models", "make_plan"
         )
         private const val MAX_META_TOOL_PER_TURN = 2
         /** Poore turn ki kul samay-seema (reply dekho). */

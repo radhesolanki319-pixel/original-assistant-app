@@ -67,6 +67,23 @@ interface Tool {
     val rememberApproval: Boolean
         get() = true
 
+    /**
+     * §408: yaad wali haan ki chaabi. Default tool
+     * ka naam hai (rememberApproval false ho toh
+     * null = har baar dabba). Ek tool ke andar
+     * alag-alag khatre wale action hon (music:
+     * padhna vs chalana vs app/Settings kholna)
+     * toh tool action-class chaabi dega — ek
+     * class ki haan dusri class par nahi lagegi,
+     * aur jin action par yaad kabhi nahi chahiye
+     * wahan null. Chaabi me model ka diya kachcha
+     * text kabhi nahi — sirf pakki class-naam,
+     * warna har alag spelling nayi chaabi bana
+     * kar yaad-bhandar bhar degi.
+     */
+    fun approvalKey(argsJson: String): String? =
+        if (rememberApproval) name else null
+
     /** Anumati dabbe me dikhne wali saaf ek-line baat. */
     fun approvalSummary(argsJson: String): String = name
 

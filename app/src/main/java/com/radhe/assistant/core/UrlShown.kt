@@ -41,6 +41,51 @@ object UrlShown {
         "share", "unsubscribe", "login", "password"
     )
 
+    /**
+     * §408: anumati dabbe ke liye POORA pata.
+     * shown() query/raaste ke mulya mita deta hai
+     * — dabbe me woh roop dikha kar haan lena
+     * jhoothi anumati thi: ?x=<rahasya> wala
+     * pata masoom dikhta, browser poora bhej
+     * deta. Dabba user ke saamne ka pal hai,
+     * wahi asal payload dikhega (web_fetch wale
+     * jaal jaisa); natija/itihaas me shown() hi
+     * jayega. Sirf userinfo (password) mita
+     * rehta hai — woh manzil ki pehchan nahi.
+     * Ajnabi-akshar host (homograph) ka punycode
+     * roop saath dikhega, warna nakli naam asal
+     * jaisa padha jata tha.
+     */
+    fun dialogUrl(url: String): String {
+        val noUserInfo = url.replace(
+            Regex("(?i)^(https?://)[^/\\s?#]+@"),
+            "$1***@"
+        )
+        val host = try {
+            java.net.URI(url.trim()).host
+        } catch (ignored: Throwable) {
+            null
+        }
+        val puny = if (host != null &&
+            host.any { it.code > 127 }
+        ) {
+            try {
+                java.net.IDN.toASCII(host)
+            } catch (ignored: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        return noUserInfo + if (puny != null &&
+            !puny.equals(host, ignoreCase = true)
+        ) {
+            "\nAsal host (punycode): " + puny
+        } else {
+            ""
+        }
+    }
+
     fun shown(url: String): String {
         // Password me @ ho toh userinfo aakhri @ par
         // khatam hota hai — pehle @ par rukne se baaki

@@ -20956,3 +20956,81 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §408 Music chaabi + taint/exfil + backup/FGS audit jaal (2026-12-19 dopahar, 15:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Music anumati chaabi:** Tool.approvalKey —
+  yaad wali haan action-class par (music read
+  alag, transport alag, open_lark/request_
+  permission par yaad kabhi nahi). Subagent
+  chaabi alag khane me waisi hi.
+- **Taint/exfil:** bheji file/tasveer turn ki
+  shuruaat se ajnabi-content taint (pakki
+  likhai dabbe se, review band). Screen/
+  browser/transcribe/terminal/cloud/mcp/plugin
+  natija personal padhai ginna; web ke alawa
+  wala ajnabi content aane ke baad web khoj/
+  fetch par poori query/pata dikha kar dabba
+  (peeche band). make_plan pakki likhai +
+  ajnabi-content dono suchi me. Taint dabbe
+  me kata args kul lambai ke saath dikhega.
+  Ek round me wahi tool maang (naam+args)
+  dohra nahi chalegi.
+- **Bandhi/dabba:** read_file/search_files
+  natija FILE-DATA bandhi me. open_url/
+  browser_open dabbe me poora pata (query
+  samet, userinfo mita) + ajnabi-akshar host
+  ka punycode roop; natije me mita roop hi.
+- **Provider cancel:** OpenAI/Anthropic/Gemini
+  galti-preview me rukna HTTP galti nahi
+  banega (ensureActive, ChatGPT wala jaal) —
+  ruka turn pause-continuation/fallback me
+  safal bankar tool nahi chalayega, Gemini
+  cache saaf karke kataar me nahi ghusega.
+- **Backup:** cloud backup se workspace poora
+  bahar (secret-naam file/exports/plugins;
+  naam-pattern exclusion Android me hota
+  nahi), staging/rollback snapshot aur
+  seen-fingerprint cloud+transfer dono se
+  bahar. Restore pin me SHA-256; dohra zip
+  raasta peek par dabba band aur restore par
+  poora roka (central vs sequential parser
+  alag sach nahi dikhayenge).
+- **Service/gateway/cron:** ScreenVision
+  notification band ho toh pehle foreground
+  fir band (FGS contract crash band).
+  Telegram/Discord/Slack/WhatsApp bhejne
+  wale client par retryOnConnectionFailure
+  band (dohra reply chunk nahi). Cron turn
+  seema 10 se 8 minute — WorkManager worker
+  seema ke andar antim save/notify ki jagah.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1433 class. git diff --check saaf, saaf key
+grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§408 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: relay cancel/ack 410 + Termux byte-
+rate, Drive manual-backup warning haan + dialog
+relock recheck, cloud_run worker authentication
+(user faisla), Drive force-overwrite pin +
+resumable upload, diagnostic cron-read kataar
+(user faisla), Muse door LAN HTTP chaabi (user
+faisla), FLAG_SECURE (user faisla), signing
+keystore repo me tracked + password build file
+me (user faisla), cf-connecting-ip live jaanch
+(push ke baad), JS sandbox WebView seema, Jenna
+bridge concurrent audio/feed seema, Anthropic
+live-bubble proxy-dohraav seema, widget
+Settings-task phone jaanch.
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

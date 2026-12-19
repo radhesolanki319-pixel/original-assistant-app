@@ -15,8 +15,20 @@
     <!-- Badi media/backup file cloud ke 25MB kota me nahi:
          kota bharne par pura backup hi ruk jata tha,
          chat/yaad bhi nahi bachti thi. -->
-    <exclude domain="file" path="workspace/videos/" />
-    <exclude domain="file" path="workspace/images/" />
-    <exclude domain="file" path="workspace/backups/" />
     <exclude domain="file" path="checkpoints/" />
+    <!-- §408: workspace poora cloud se bahar —
+         usme .env/token-naam wali file, exports,
+         plugins/mcp ho sakte hain aur Android
+         rules me naam-pattern exclusion hota hi
+         nahi. Workspace ki asal copy Drive
+         backup hai (secret-scan ke saath).
+         Staging/rollback snapshot (purani copy,
+         secret samet) aur seen-fingerprint bhi
+         kabhi cloud nahi. -->
+    <exclude domain="file" path="workspace/" />
+    <exclude domain="file" path="backup-staging/" />
+    <exclude domain="file" path="restore-staging/" />
+    <exclude domain="file" path="restore-rollback/" />
+    <exclude domain="file" path="relay-seen.json" />
+    <exclude domain="file" path="door-seen.json" />
 </full-backup-content>

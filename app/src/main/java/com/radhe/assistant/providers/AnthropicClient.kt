@@ -352,6 +352,14 @@ class AnthropicClient : ModelClient {
                                 call = call
                             )
                         }
+                    } catch (error: CancellationException) {
+                        // §408: rukna galti-preview me
+                        // ghul kar HTTP galti nahi
+                        // banega (ChatGptClient wala
+                        // jaal) — ruka turn fallback/
+                        // pause-continuation me safal
+                        // bankar tool nahi chalayega.
+                        throw error
                     } catch (ignored: Throwable) {
                         ""
                     }
@@ -383,6 +391,7 @@ class AnthropicClient : ModelClient {
                         // Usage padhai fail ho toh bhi
                         // asal HTTP galti hi aage jayegi.
                     }
+                    currentCoroutineContext().ensureActive()
                     throw ModelCallException(
                         httpErrorMessage(
                             response.code, preview,
