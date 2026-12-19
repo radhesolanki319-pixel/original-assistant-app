@@ -58,6 +58,16 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- open_url: default browser handler resolve
+             karke anumati dabbe me dikhana + pin karna -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
         <!-- attach Camera: phone ki camera app dikhe -->
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -244,7 +254,8 @@
             android:authorities="com.radhe.assistant.stickercontentprovider"
             android:enabled="true"
             android:exported="true"
-            android:readPermission="com.whatsapp.sticker.READ" />
+            android:readPermission="com.whatsapp.sticker.READ"
+            android:writePermission="com.whatsapp.sticker.READ" />
 
         <provider
             android:name=".service.CaptureProvider"

@@ -7,6 +7,7 @@ import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
+import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.serialization.json.Json
@@ -498,13 +499,109 @@ class KanbanDeleteTool(context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
+    private fun summaryOf(id: Long, card: KanbanCard?): String =
+        if (card == null) {
+            "Card id $id hata du? " +
+                "(is id ka koi card nahi mila)"
+        } else {
+            "Yeh card board se hatana hai:\n\n" +
+                card.title +
+                (if (card.note.isBlank()) {
+                    ""
+                } else {
+                    "\n" + card.note
+                }) +
+                "\nKhana: " +
+                KanbanStore.columnLabel(card.column)
+        }
+
     override fun approvalSummary(argsJson: String): String {
         val id = ToolArgs.long(ToolArgs.parse(argsJson), "id", 0L)
-        val card = KanbanStore.load(appContext).firstOrNull { it.id == id }
-        return if (card == null) {
-            "Card id $id hata du?"
-        } else {
-            "Card '${card.title}' board se hata du?"
+        val card = KanbanStore.load(appContext)
+            .firstOrNull { it.id == id }
+        return summaryOf(id, card)
+    }
+
+    // Dabbe me dikha card hi hatega (cron_delete wala
+    // hi jaal): pehle haan sirf id par thi — dabba
+    // khula rehte wahi id dusre card ki ho jaye
+    // (restore swap, hata kar wahi id dobara) ya
+    // title/note/khana badal jaye toh purani haan
+    // naye card ko hata deti thi. Pin dikhe hue
+    // title+note+khane ka hash hai.
+    private fun pinOf(card: KanbanCard): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(
+                listOf(
+                    card.id.toString(), card.title,
+                    card.note, card.column
+                ).joinToString("\n")
+                    .toByteArray(Charsets.UTF_8)
+            )
+            .joinToString("") { "%02x".format(it) }
+
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval = try {
+        val id = ToolArgs.long(
+            ToolArgs.parse(argsJson), "id", 0L
+        )
+        val card = KanbanStore.load(appContext)
+            .firstOrNull { it.id == id }
+        PreparedApproval(
+            // Dabba aur pin ek hi khoj se.
+            dialogDetail = summaryOf(id, card),
+            token = card?.let {
+                it.id.toString() + "\n" + pinOf(it)
+            } ?: ""
+        )
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (ignored: Throwable) {
+        PreparedApproval(
+            dialogDetail = name,
+            abortResult = "Kaam ki asal baat anumati dabbe " +
+                "ke liye taiyaar nahi ho payi, isliye yeh " +
+                "kaam nahi hua. Dobara koshish karo."
+        )
+    }
+
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        val id = token.substringBefore("\n").toLongOrNull()
+        val pin = token.substringAfter("\n", "")
+        if (id == null || pin.isEmpty()) {
+            return "Anumati ke beech card badal gaya, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara bolo, nayi anumati lagegi."
+        }
+        // Khoj + pin jaanch + mitana ek hi store-taale
+        // me (cron_delete wala hi tareeka): jaanch aur
+        // mitane ke beech card badal nahi sakta.
+        var pinMismatch = false
+        val removed = KanbanStore.locked {
+            val card = KanbanStore.load(appContext)
+                .firstOrNull { it.id == id }
+            if (card == null || pinOf(card) != pin) {
+                pinMismatch = true
+                false
+            } else {
+                KanbanStore.delete(appContext, id)
+            }
+        }
+        return when {
+            pinMismatch ->
+                "Anumati ke beech card badal gaya, " +
+                    "isliye purani haan yahan nahi " +
+                    "chalegi. Dobara bolo, nayi anumati " +
+                    "lagegi."
+            removed -> "Card id $id hat gaya."
+            else ->
+                "Card nahi hata — id $id wala card nahi mila " +
+                    "ya likhai fail hui."
         }
     }
 

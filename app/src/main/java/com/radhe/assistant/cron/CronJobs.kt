@@ -847,7 +847,31 @@ object CronScheduler {
                             if (current != null &&
                                 current.enabled
                             ) {
-                                continue
+                                // Seema (MAX_JOBS) se bahar
+                                // wala chalu kaam bhi nahi
+                                // chalega: pehle sweep use
+                                // chalu dekh kar chhod deta
+                                // tha aur cancel() bhi
+                                // chalu par ruk jata tha —
+                                // restore/crafted suchi ke
+                                // 51ve+ kaam ka bacha alarm
+                                // fire hokar chal padta tha.
+                                // Taaza suchi par rank
+                                // jaancho (scheduleAll wala
+                                // hi kram: suchi ke pehle
+                                // MAX_JOBS chalu). Samay
+                                // paas wala alarm yaha nahi
+                                // katega (shouldCancelAlarm)
+                                // — woh fire hokar worker ke
+                                // rank-gate par rukega.
+                                val allowed = store
+                                    .allOrNull()
+                                    ?.filter { it.enabled }
+                                    ?.take(MAX_JOBS)
+                                    ?.any { it.id == jobId }
+                                if (allowed != false) {
+                                    continue
+                                }
                             }
                             cancelInfoSafely(manager, info, now)
                         }
@@ -1105,7 +1129,13 @@ object CronScheduler {
             var scheduledCount = 0
             for (job in jobs) {
                 if (!job.enabled) continue
-                if (scheduledCount >= MAX_JOBS) continue
+                if (scheduledCount >= MAX_JOBS) {
+                    // Seema se bahar: bacha alarm kataar
+                    // se saaf ho (sweepOrphans neeche wahi
+                    // rank-jaanch se kaatega; samay-paas
+                    // wala worker rank-gate par rukega).
+                    continue
+                }
                 // Samay nikal gaya ho (phone band tha) toh jald
                 // chalao (schedule() overdue par 1 second deta
                 // hai), par asal nextRunAt file me MAT badlo:
@@ -1202,7 +1232,32 @@ class CronWorker(
         // toh woh baari chhoot sakti hai, dohari nahi chalegi.
         val claimNow = System.currentTimeMillis()
         var scheduledFor = 0L
-        val job = store.updateIfPresent(jobId) { current ->
+        // Rank-gate: seema (MAX_JOBS) se bahar wala
+        // chalu kaam kabhi nahi chalega, bacha alarm
+        // fire ho tab bhi. Jaanch + daawa ek hi
+        // store-taale me, warna beech me suchi badal
+        // kar rank badal sakta tha. Suchi kharab ho
+        // (null) toh purana raasta hi chalega — daawa
+        // kharab file kinare rakh kar rukega.
+        var beyondCap = false
+        val job = store.locked {
+            val all = store.allOrNull()
+            if (all != null) {
+                val current = all.firstOrNull {
+                    it.id == jobId
+                }
+                if (current != null && current.enabled &&
+                    all.filter { it.enabled }
+                        .take(CronScheduler.MAX_JOBS)
+                        .none { it.id == jobId }
+                ) {
+                    beyondCap = true
+                }
+            }
+            if (beyondCap) {
+                null
+            } else {
+                store.updateIfPresent(jobId) { current ->
             scheduledFor = current.nextRunAt
             when {
                 !current.enabled -> null
@@ -1243,7 +1298,16 @@ class CronWorker(
                     claimedFor = current.nextRunAt,
                     claimAt = claimNow
                 )
+                }
             }
+            }
+        }
+        if (beyondCap) {
+            // Seema se bahar wala kaam: na chalega, na
+            // agla alarm lagega. Pehle MAX_JOBS chalu
+            // kaam hatne/band hone par scheduleAll use
+            // jagah dega.
+            return Result.success()
         }
         if (job == null) {
             // Band/hata hua kaam: kuch nahi. Samay aage ka

@@ -149,6 +149,9 @@ class StickerContentProvider : ContentProvider() {
     override fun openAssetFile(
         uri: Uri, mode: String
     ): AssetFileDescriptor? {
+        // Sirf padhna: likhne wala mode cache file
+        // kuchal sakta tha.
+        if (mode != "r") return null
         val code = matcher.match(uri)
         if (code != CODE_ASSET && code != CODE_TRAY) return null
         val ctx = context ?: return null
@@ -163,11 +166,33 @@ class StickerContentProvider : ContentProvider() {
             pack.stickers.any { it.file == fileName }
         if (!allowed) return null
         return try {
-            val bytes = ctx.assets.open("$packId/$fileName")
-                .use { it.readBytes() }
             val dir = File(ctx.cacheDir, "stickers/$packId")
             dir.mkdirs()
             val out = File(dir, fileName)
+            // Cache-hit: sahi aakar ki file pehle se
+            // hai toh dobara likhai nahi (har maang
+            // par poori file likhna bekaar tha aur
+            // kataav ka mauka bhi). Aakar asset se
+            // pakka mile tabhi hit; na mile toh aam
+            // raasta.
+            val assetSize = try {
+                ctx.assets.openFd("$packId/$fileName")
+                    .use { it.length }
+            } catch (ignored: Throwable) {
+                -1L
+            }
+            if (assetSize > 0L && out.isFile &&
+                out.length() == assetSize
+            ) {
+                return AssetFileDescriptor(
+                    ParcelFileDescriptor.open(
+                        out, ParcelFileDescriptor.MODE_READ_ONLY
+                    ),
+                    0, AssetFileDescriptor.UNKNOWN_LENGTH
+                )
+            }
+            val bytes = ctx.assets.open("$packId/$fileName")
+                .use { it.readBytes() }
             // Do maang ek saath aaye toh seedha out par
             // likhne se dusri maang pehli ke padhte hue
             // file kaat deti thi (aadha sticker). Pehle

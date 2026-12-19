@@ -385,48 +385,19 @@ class SessionImportTool(
         }
         val token = importBytes
             ?.let { sha256Hex(it) + "\n" + file.path } ?: ""
-        // Asal ginati dabbe me: header ke number par
-        // bharosa nahi, wahi bytes gin kar (seema-band).
+        // Asal ginati dabbe me: wahi taiyaari jo asal
+        // import chalata hai (SessionStore.preview-
+        // Import) — seema/validity ek hi, isliye dabbe
+        // ki ginati import se kabhi zyada nahi bolegi
+        // aur chhoota hissa bhi dabbe me dikhega.
+        // Pehle preview saare message gin deta tha,
+        // import seema par chup-chaap kaat deta tha.
         val preview = try {
             val text = String(
                 importBytes ?: throw IllegalStateException(),
                 Charsets.UTF_8
             )
-            val root = org.json.JSONObject(text)
-            if (root.optString("format") !=
-                "original-assistant-chat-v1"
-            ) {
-                null
-            } else {
-                val arr = root.optJSONArray("sessions")
-                var messages = 0
-                val titles = mutableListOf<String>()
-                if (arr != null) {
-                    for (i in 0 until minOf(arr.length(), 100)) {
-                        val session = arr.optJSONObject(i)
-                            ?: continue
-                        val title = session.optString("title")
-                            .trim().take(60)
-                        if (title.isNotBlank() && titles.size < 3) {
-                            titles.add(title)
-                        }
-                        val msgs = session.optJSONArray("messages")
-                        if (msgs != null) {
-                            for (j in 0 until msgs.length()) {
-                                val role = msgs.optJSONObject(j)
-                                    ?.optString("role")
-                                if (role == "user" ||
-                                    role == "assistant" ||
-                                    role == "note"
-                                ) {
-                                    messages++
-                                }
-                            }
-                        }
-                    }
-                }
-                Triple(arr?.length() ?: 0, messages, titles)
-            }
+            sessions.previewImport(text)
         } catch (ignored: Throwable) {
             null
         }
@@ -437,10 +408,21 @@ class SessionImportTool(
                 " nahi lagti — haan par bhi import nahi hoga."
         } else {
             "Is file se purani baatcheet laani hai: $shown" +
-                " ($sizeKb KB)\n\n${preview.first} session, " +
-                "lagbhag ${preview.second} message aayenge." +
-                (if (preview.third.isEmpty()) "" else
-                    "\nNaam: " + preview.third.joinToString(", ")) +
+                " ($sizeKb KB)\n\n${preview.sessions} session, " +
+                "${preview.messages} message aayenge." +
+                (if (preview.droppedSessions > 0 ||
+                    preview.droppedMessages > 0
+                ) {
+                    "\nSeema/validity ki wajah se " +
+                        "${preview.droppedSessions} session aur " +
+                        "${preview.droppedMessages} message " +
+                        "nahi aayenge."
+                } else {
+                    ""
+                }) +
+                (if (preview.titles.isEmpty()) "" else
+                    "\nNaam: " +
+                        preview.titles.joinToString(", ")) +
                 "\nNaye session banenge; chalu chat nahi mitegi."
         }
         return detail to token
@@ -561,12 +543,23 @@ class SessionImportTool(
         } ?: return "File nahi padhi gayi: ${PromptFence.strip(path)}"
         val result = sessions.importJson(text)
             ?: return "Yeh is app ki baatcheet copy nahi lagti — import nahi hua."
-        val (sessionCount, messageCount) = result
+        val (sessionCount, messageCount, dropped) = result
+        val droppedNote = if (dropped.first > 0 ||
+            dropped.second > 0
+        ) {
+            " Seema/validity ki wajah se ${dropped.first} " +
+                "session aur ${dropped.second} message " +
+                "nahi aaye."
+        } else {
+            ""
+        }
         return if (sessionCount == 0) {
-            "File me laane layak baatcheet nahi mili."
+            "File me laane layak baatcheet nahi mili." +
+                droppedNote
         } else {
             "Baatcheet la di: $sessionCount session, " +
-                "$messageCount message. Chalu chat waisi ki waisi hai."
+                "$messageCount message." + droppedNote +
+                " Chalu chat waisi ki waisi hai."
         }
     }
 }

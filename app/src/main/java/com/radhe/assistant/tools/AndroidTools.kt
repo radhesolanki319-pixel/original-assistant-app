@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -94,7 +95,60 @@ class OpenUrlTool(private val context: Context) : Tool {
     private fun shownUrl(url: String): String =
         UrlShown.shown(url)
 
-    override fun approvalSummary(argsJson: String): String {
+    // Dabbe me jo handler dikha, wahi khulega:
+    // pehle ACTION_VIEW bina pin ke jata tha — haan
+    // ke baad default badal jaye / chooser me koi
+    // aur app chune toh link waha khulta tha jiska
+    // naam dabbe me tha hi nahi.
+    private class BrowserHandler(
+        val label: String,
+        val packageName: String,
+        val component: String
+    )
+
+    private fun resolveBrowser(url: String): BrowserHandler? =
+        try {
+            val manager = context.packageManager
+            fun resolve(intent: Intent): BrowserHandler? {
+                val info = manager.resolveActivity(
+                    intent, PackageManager.MATCH_DEFAULT_ONLY
+                ) ?: return null
+                val activity = info.activityInfo ?: return null
+                // Resolver/chooser = default tay nahi
+                // hai; use pin karna jhooth hoga.
+                if (activity.packageName == "android" ||
+                    activity.name.contains("ResolverActivity")
+                ) {
+                    return null
+                }
+                return BrowserHandler(
+                    info.loadLabel(manager).toString(),
+                    activity.packageName,
+                    activity.name
+                )
+            }
+            resolve(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+            ) ?: resolve(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            )
+        } catch (ignored: Throwable) {
+            null
+        }
+
+    private fun handlerLine(handler: BrowserHandler?): String =
+        if (handler != null) {
+            "\n\nBrowser: " +
+                PromptFence.strip(handler.label) +
+                " (" + handler.packageName + ")"
+        } else {
+            "\n\nDefault browser nahi mila — haan " +
+                "dabane par bhi link nahi khulega. " +
+                "Phone setting me default browser chuno."
+        }
+
+    private fun baseSummary(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
         val parsed = UrlGuard.parseHttp(url)
         return if (url.length > 2048 || parsed == null ||
@@ -118,10 +172,26 @@ class OpenUrlTool(private val context: Context) : Tool {
         }
     }
 
+    override fun approvalSummary(argsJson: String): String {
+        val url = ToolArgs.string(
+            ToolArgs.parse(argsJson), "url"
+        ).trim()
+        val parsed = UrlGuard.parseHttp(url)
+        val base = baseSummary(argsJson)
+        return if (url.length > 2048 || parsed == null ||
+            UrlGuard.isObfuscatedNumericHost(
+                parsed.host.orEmpty()
+            )
+        ) {
+            base
+        } else {
+            base + handlerLine(resolveBrowser(url))
+        }
+    }
+
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval {
-        val detail = approvalSummary(argsJson)
         val url = ToolArgs.string(
             ToolArgs.parse(argsJson), "url"
         ).trim()
@@ -131,8 +201,23 @@ class OpenUrlTool(private val context: Context) : Tool {
                 parsed.host.orEmpty()
             )
         ) {
-            return PreparedApproval(dialogDetail = detail)
+            return PreparedApproval(
+                dialogDetail = baseSummary(argsJson)
+            )
         }
+        // Handler ek hi baar resolve: dabbe me dikha
+        // naam aur token me bandha component ek hi
+        // honge.
+        val handler = withContext(Dispatchers.IO) {
+            resolveBrowser(url)
+        }
+        val detail = baseSummary(argsJson) + handlerLine(handler)
+        // Khaali token = handler mila hi nahi tha;
+        // haan par bhi kuch nahi khulega.
+        val token = handler?.let {
+            it.packageName + "\n" + it.component +
+                "\n" + it.label.replace("\n", " ")
+        } ?: ""
         val host = parsed.host.orEmpty()
         // §388: browser_open wala DNS-rebinding jaal
         // yaha bhi — public-dikhne wala naam ghar ke
@@ -155,11 +240,46 @@ class OpenUrlTool(private val context: Context) : Tool {
                     "page chahiye toh seedha local pata do."
             )
         } else {
-            PreparedApproval(dialogDetail = detail)
+            PreparedApproval(
+                dialogDetail = detail, token = token
+            )
         }
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
+    override suspend fun runPrepared(
+        argsJson: String,
+        prepared: PreparedApproval
+    ): String {
+        val token = prepared.token ?: return run(argsJson)
+        if (token.isEmpty()) {
+            return "Default browser nahi mila, isliye " +
+                "link nahi khola. Phone setting me " +
+                "default browser chuno, phir bolo."
+        }
+        val parts = token.split("\n", limit = 3)
+        val packageName = parts.getOrNull(0).orEmpty()
+        val component = parts.getOrNull(1).orEmpty()
+        if (packageName.isBlank() || component.isBlank()) {
+            return "Browser handler pakka nahi mila, " +
+                "isliye link nahi khola."
+        }
+        return openUrl(
+            argsJson,
+            BrowserHandler(
+                label = parts.getOrNull(2).orEmpty(),
+                packageName = packageName,
+                component = component
+            )
+        )
+    }
+
+    override suspend fun run(argsJson: String): String =
+        openUrl(argsJson, null)
+
+    private suspend fun openUrl(
+        argsJson: String,
+        pinned: BrowserHandler?
+    ): String = withContext(Dispatchers.Main) {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()
         // Host lazmi, userinfo wala jaal mana, seema-band —
         // dabbe me jo dikha wahi khulega.
@@ -190,13 +310,28 @@ class OpenUrlTool(private val context: Context) : Tool {
                 "jata hai, isliye nahi khola. Local " +
                 "page chahiye toh seedha local pata do."
         }
+        // Dabbe bina chale (auto mode) tabhi taaza
+        // resolve; dabbe wala raasta pinned hai.
+        // Handler na mile toh chooser/andaza nahi.
+        val handler = pinned ?: withContext(Dispatchers.IO) {
+            resolveBrowser(url)
+        } ?: return@withContext "Default browser " +
+            "nahi mila, isliye link nahi khola. " +
+            "Phone setting me default browser chuno, " +
+            "phir bolo."
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setClassName(
+                    handler.packageName, handler.component
+                )
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             // Natija model/itihaas ko jata hai — query
             // mulya waha kabhi nahi (dabbe wala hi roop).
-            "Link khol diya: ${PromptFence.strip(shownUrl(url))}"
+            "Link khol diya: ${PromptFence.strip(shownUrl(url))}" +
+                " (Browser: " +
+                PromptFence.strip(handler.label) + ")"
         } catch (error: Throwable) {
             "Link nahi khula: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }

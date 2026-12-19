@@ -134,6 +134,8 @@ class BrowserActivity : Activity() {
                 textSize = 13f
                 setTextColor(Theme.textPrimary)
                 maxLines = 1
+                ellipsize = android.text.TextUtils
+                    .TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             bar.addView(addressView)
@@ -184,8 +186,20 @@ class BrowserActivity : Activity() {
                     override fun onReceivedTitle(view: WebView?, title: String?) {
                         try {
                             val url = view?.url ?: ""
-                            addressView.text = listOf(title ?: "", url)
-                                .filter { it.isNotBlank() }.joinToString(" — ")
+                            // Host pehle: lamba title host
+                            // ko patti se bahar dhakel deta
+                            // tha — asal manzil dikhni
+                            // chahiye, title baad me kate.
+                            val host = try {
+                                Uri.parse(url).host.orEmpty()
+                            } catch (ignored: Throwable) {
+                                ""
+                            }
+                            addressView.text = listOf(
+                                host.ifBlank { url },
+                                title ?: ""
+                            ).filter { it.isNotBlank() }
+                                .joinToString(" — ")
                             // Naam load pura hone se pehle bhi aa
                             // jata hai — use load-pura manne se
                             // browser_open aadhe page par laut

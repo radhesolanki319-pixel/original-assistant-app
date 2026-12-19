@@ -476,7 +476,11 @@ object SmartMemoryBackup {
 
     fun buildDriveBackupZip(
         context: Context,
-        mirror: Boolean = true
+        // Mirror default band: bulane wala upload
+        // safal + poora backup pakka karke hi mirror
+        // karega, warna adhuri/na-chadhi zip achhi
+        // Downloads copy kuchal deti thi.
+        mirror: Boolean = false
     ): File? =
         synchronized(sBuildLock) {
             buildDriveBackupZipLocked(context, mirror)
@@ -484,7 +488,7 @@ object SmartMemoryBackup {
 
     private fun buildDriveBackupZipLocked(
         context: Context,
-        mirror: Boolean = true
+        mirror: Boolean = false
     ): File? {
         lastDriveBuildProblem = null
         lastDriveBuildWarning = null
@@ -1010,6 +1014,7 @@ object SmartMemoryBackup {
             // wapas jod kar mirror/Drive bhej deta tha.
             val existing = HashSet<String>()
             val badContent = HashSet<String>()
+            var capturedSettings: ByteArray? = null
             var hasSecretEntry = false
             var hasDuplicateEntry = false
             // §386: chhodi entry ka inflate bhi ginati me.
@@ -1020,11 +1025,21 @@ object SmartMemoryBackup {
                     var entry = zip.nextEntry
                     while (entry != null) {
                         val norm = normalizeRelPath(entry.name)
-                        if (norm == null ||
-                            isSecretRelPath(norm)
+                        if (norm == null || entry.isDirectory ||
+                            !isRestorableBackupEntry(norm)
                         ) {
+                            // Allowlist se bahar wali entry
+                            // (shared_prefs/, databases/,
+                            // ajnabi file) Downloads/Drive
+                            // nahi jayegi — restore use
+                            // lagata hi nahi. Folder-entry
+                            // ginati me rahasya nahi hai,
+                            // par zip dobara ban kar woh
+                            // bhi hat jayegi.
                             hasSecretEntry = true
-                            secretRemoved++
+                            if (!entry.isDirectory) {
+                                secretRemoved++
+                            }
                             if (!drainZipEntry(
                                     zip, scanBudget
                                 )
@@ -1061,6 +1076,16 @@ object SmartMemoryBackup {
                                 } else {
                                     null
                                 }
+                            // settings_safe sakht dobara
+                            // chhanne ke liye bytes rakho
+                            // (restore wali 256k seema).
+                            val settingsCapture = if (
+                                norm == "settings_safe.json"
+                            ) {
+                                ByteArrayOutputStream()
+                            } else {
+                                null
+                            }
                             // Chat entry ki seema restore
                             // wali (128MB): pehle 64MB
                             // se badi asal chat "kharab"
@@ -1070,16 +1095,16 @@ object SmartMemoryBackup {
                             // kuchal deti thi. Scan
                             // tukdo me hai, RAM nahi
                             // badhti.
-                            val scanCap = if (
+                            val scanCap = when {
                                 norm == "workspace/exports/" +
                                     "sessions_full_backup" +
                                     ".json" ||
-                                norm ==
-                                "CHAT_TIMELINE_READABLE.txt"
-                            ) {
-                                MAX_CHAT_RESTORE_BYTES
-                            } else {
-                                64L * 1024 * 1024
+                                    norm ==
+                                    "CHAT_TIMELINE_READABLE.txt" ->
+                                    MAX_CHAT_RESTORE_BYTES
+                                norm == "settings_safe.json" ->
+                                    256L * 1024L
+                                else -> 64L * 1024 * 1024
                             }
                             while (true) {
                                 val read = zip.read(scanBuf)
@@ -1097,6 +1122,9 @@ object SmartMemoryBackup {
                                     bad = true
                                     break
                                 }
+                                settingsCapture?.write(
+                                    scanBuf, 0, read
+                                )
                                 if (archiveBytes != null) {
                                     if (total >
                                         MAX_ARCHIVE_ENTRY_BYTES
@@ -1118,11 +1146,11 @@ object SmartMemoryBackup {
                                 )
                                 val noNul =
                                     chunk.replace("\u0000", "")
-                                if (SecretGuard.scrub(chunk) !=
+                                if (scrubWithLabels(chunk) !=
                                         chunk ||
                                     (noNul.length !=
                                         chunk.length &&
-                                        SecretGuard.scrub(noNul) !=
+                                        scrubWithLabels(noNul) !=
                                             noNul)
                                 ) {
                                     bad = true
@@ -1139,6 +1167,13 @@ object SmartMemoryBackup {
                                 ) != ARCHIVE_CLEAN
                             ) {
                                 bad = true
+                            }
+                            if (!bad &&
+                                settingsCapture != null
+                            ) {
+                                capturedSettings =
+                                    settingsCapture
+                                        .toByteArray()
                             }
                             if (bad) {
                                 badContent.add(norm)
@@ -1160,12 +1195,42 @@ object SmartMemoryBackup {
                         entry = zip.nextEntry
                     }
                 }
+            // Maujooda settings_safe sakht dobara
+            // chhano: kuch gira toh saaf roop uski
+            // jagah jayega; kharab ho toh entry gir
+            // kar taazi safe settings banegi. Jaisi
+            // hai waisi Downloads/Drive kabhi nahi.
+            var settingsReplacement: ByteArray? = null
+            if ("settings_safe.json" in existing) {
+                val refiltered = capturedSettings
+                    ?.let { refilterSafeSettingsJson(it) }
+                if (refiltered == null ||
+                    capturedSettings == null ||
+                    !refiltered.contentEquals(
+                        capturedSettings
+                    )
+                ) {
+                    existing.remove("settings_safe.json")
+                    badContent.add("settings_safe.json")
+                    hasSecretEntry = true
+                    if (refiltered != null) {
+                        settingsReplacement = refiltered
+                    } else {
+                        secretRemoved++
+                    }
+                }
+            }
             val wanted = linkedMapOf<String, ByteArray>()
+            if (settingsReplacement != null) {
+                wanted["settings_safe.json"] =
+                    settingsReplacement
+            }
             val needMemory =
                 "memory/MEMORY.md" !in existing
             val needUser = "memory/USER.md" !in existing
             val needSettings =
-                "settings_safe.json" !in existing
+                "settings_safe.json" !in existing &&
+                    settingsReplacement == null
             var rawChat: RawChat? = null
             if (needMemory || needUser || needSettings) {
                 // Yaad + safe settings ek hi pal ki
@@ -1320,9 +1385,9 @@ object SmartMemoryBackup {
                 val bad = bytes.size > sizeCap ||
                     archiveScanResult(name, bytes) !=
                     ARCHIVE_CLEAN ||
-                    SecretGuard.scrub(text) != text ||
+                    scrubWithLabels(text) != text ||
                     (noNul.length != text.length &&
-                        SecretGuard.scrub(noNul) != noNul)
+                        scrubWithLabels(noNul) != noNul)
                 if (bad) {
                     hasSecretEntry = true
                     secretRemoved++
@@ -1371,7 +1436,10 @@ object SmartMemoryBackup {
                                 val norm =
                                     normalizeRelPath(entry.name)
                                 if (norm == null ||
-                                    isSecretRelPath(norm) ||
+                                    entry.isDirectory ||
+                                    !isRestorableBackupEntry(
+                                        norm
+                                    ) ||
                                     norm in badContent ||
                                     !written.add(norm)
                                 ) {
@@ -1487,40 +1555,16 @@ object SmartMemoryBackup {
                     )
                 }
             }
-            val mirrorOk = allowMirrorAndDrive &&
-                mirrorToDownloads(
-                    context, "Jenna-Latest-Backup.zip",
-                    "application/zip"
-                ) { out ->
-                    zipFile.inputStream().buffered()
-                        .use { input ->
-                            input.copyTo(out)
-                        }
-                }
-            if (allowMirrorAndDrive && !chat.failed &&
-                utf8Bytes(chat.json) <=
-                MAX_CHAT_RESTORE_BYTES
-            ) {
-                // Restore seema se badi chat copy
-                // achhi mirror copy ko nahi kuchlegi.
-                mirrorToDownloads(
-                    context, "Jenna-Chats-Latest.json",
-                    "application/json"
-                ) { out ->
-                    out.write(
-                        chat.json.toByteArray(Charsets.UTF_8)
-                    )
-                }
-            }
-            // Adhuri zip Drive nahi jayegi: kata/
-            // giri/ghayab chat, chhuti yaad/
-            // settings, ya scan se hati asal file
-            // (jo taazi se badli na ho) — aisi zip
-            // poori cloud copy kuchal deti thi aur
-            // pehle sirf aadhe-aakar wala jaal tha.
-            // Local/Downloads mirror phir bhi hoga
-            // (upar ho chuka), sirf Drive rukega;
-            // Backup Now ki haan se chadh sakti hai.
+            // Adhura-pan pehle pakka karo, mirror
+            // baad me: pehle Downloads mirror upload/
+            // adhura-jaanch se pehle ho jata tha —
+            // adhuri ya Drive par na chadhi zip achhi
+            // mirror copy kuchal deti thi. Ab kram:
+            // adhura-jaanch, Drive upload, phir mirror
+            // sirf poori zip par aur upload safal ho
+            // (ya Drive juda hi na ho — local backup
+            // ka mirror wahi hai) tabhi. Adhuri zip
+            // par dono mirror (zip + chats) rukenge.
             val chatRel = "workspace/exports/" +
                 "sessions_full_backup.json"
             val chatInZip = chatRel in existing ||
@@ -1568,23 +1612,21 @@ object SmartMemoryBackup {
                         "wajah se hati"
                 )
             }
-            // Drive juda ho toh wahi zip wahan bhi
-            // chadhe (account/message/restore-check
-            // wali shartein DriveSyncManager dekhta
-            // hai). Natija khabar me jayega — pehle
-            // phenk diya jata tha.
-            val driveNote = if (!allowMirrorAndDrive) {
-                "adhura backup Download/Drive par " +
-                    "nahi bheja gaya — purani achhi " +
-                    "copy waisi hi hai"
-            } else when (
+            val driveOutcome = if (!allowMirrorAndDrive) {
+                null
+            } else {
                 DriveSyncManager.syncBackupIfReady(
                     context, zipFile, chat.messageCount,
                     incompleteReasons
                         .joinToString("; ")
                         .ifBlank { null }
                 )
-            ) {
+            }
+            val driveNote = if (!allowMirrorAndDrive) {
+                "adhura backup Download/Drive par " +
+                    "nahi bheja gaya — purani achhi " +
+                    "copy waisi hi hai"
+            } else when (driveOutcome) {
                 DriveSyncManager.SyncOutcome.UPLOADED ->
                     "Drive par bhi chadh gaya hai"
                 DriveSyncManager.SyncOutcome
@@ -1597,6 +1639,38 @@ object SmartMemoryBackup {
                     "Drive par is baar nahi chadha"
                 DriveSyncManager.SyncOutcome
                     .SKIPPED_IDLE -> null
+                null -> null
+            }
+            val canMirror = allowMirrorAndDrive &&
+                incompleteReasons.isEmpty() &&
+                (driveOutcome ==
+                    DriveSyncManager.SyncOutcome.UPLOADED ||
+                    driveOutcome ==
+                    DriveSyncManager.SyncOutcome.SKIPPED_IDLE)
+            val mirrorOk = canMirror &&
+                mirrorToDownloads(
+                    context, "Jenna-Latest-Backup.zip",
+                    "application/zip"
+                ) { out ->
+                    zipFile.inputStream().buffered()
+                        .use { input ->
+                            input.copyTo(out)
+                        }
+                }
+            if (canMirror && !chat.failed &&
+                utf8Bytes(chat.json) <=
+                MAX_CHAT_RESTORE_BYTES
+            ) {
+                // Restore seema se badi chat copy
+                // achhi mirror copy ko nahi kuchlegi.
+                mirrorToDownloads(
+                    context, "Jenna-Chats-Latest.json",
+                    "application/json"
+                ) { out ->
+                    out.write(
+                        chat.json.toByteArray(Charsets.UTF_8)
+                    )
+                }
             }
             return EnrichResult(
                 true,
@@ -1941,7 +2015,9 @@ object SmartMemoryBackup {
                     return
                 }
             }
-            if (hasSecretContent(canonical)) {
+            if (hasSecretContent(canonical) ||
+                hasLabeledSecretContent(canonical)
+            ) {
                 stats.secretSkipped++
                 return
             }
@@ -2031,6 +2107,130 @@ object SmartMemoryBackup {
         ).any { it in lower }
     }
 
+    /** Drive/Downloads jaane wali zip ki entry wahi
+     *  hogi jo restore lagata hai: allowlist +
+     *  rahasya-naam nahi + blocked raasta nahi.
+     *  Pehle enrich/restore-mirror sirf rahasya-naam
+     *  dekhte the — shared_prefs/, databases/ ya koi
+     *  bhi ajnabi entry masoom naam/content ke saath
+     *  Downloads/Drive chali jati thi, restore use
+     *  lagata bhi nahi tha. */
+    private fun isRestorableBackupEntry(rel: String): Boolean =
+        isAllowedTopItem(rel) && !isSecretRelPath(rel) &&
+            !isBlockedRestoreRel(rel)
+
+    // Naam-wala rahasya jo SecretGuard.scrub ke jaal
+    // me nahi tha: pwd/pass/key/session_id/cookie
+    // label ke saath aam mulya (pwd: hunter2) scrub
+    // se bach kar backup/chat-export me chala jata
+    // tha. Backup-bound har scan/export yahi chalega.
+    private val LABELED_SECRET = Regex(
+        "(?i)\\b(pwd|pass|key|session[ _-]?id|cookie)" +
+            "[\"']?\\s*[:=]\\s*" +
+            "(?:\"[^\"]*\"|'[^']*'|[^\\s\"',}]+)"
+    )
+
+    private fun scrubWithLabels(text: String): String =
+        LABELED_SECRET.replace(SecretGuard.scrub(text)) {
+            it.groupValues[1] + "=***"
+        }
+
+    /** File me naam-wala rahasya (pwd/pass/key/
+     *  session_id/cookie label) — hasSecretContent
+     *  sirf scrub chalata hai, woh in label ko nahi
+     *  pakadta tha, isliye workspace file Drive zip
+     *  me chali jati thi. Tukdo me, overlap ke saath. */
+    private fun hasLabeledSecretContent(file: File): Boolean =
+        try {
+            var found = false
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(256 * 1024)
+                var tail = ""
+                while (!found) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    val chunk = tail + String(
+                        buffer, 0, read,
+                        Charsets.ISO_8859_1
+                    )
+                    val noNul = chunk.replace("\u0000", "")
+                    if (LABELED_SECRET.containsMatchIn(chunk) ||
+                        (noNul.length != chunk.length &&
+                            LABELED_SECRET
+                                .containsMatchIn(noNul))
+                    ) {
+                        found = true
+                    }
+                    tail = chunk.takeLast(8192)
+                }
+            }
+            found
+        } catch (ignored: Throwable) {
+            true
+        }
+
+    /** settings_safe.json sakht dobara chhano: sirf
+     *  allowlist key, rahasya-naam kabhi nahi, type/
+     *  mulya wahi jaanch jo export/restore lagate
+     *  hain. Kharab JSON/prefs na ho toh null —
+     *  bulane wala entry gira kar taazi banayega ya
+     *  mirror se hatayega. Pehle maujooda entry jaisi
+     *  thi waisi Downloads/Drive chali jati thi,
+     *  usme api_key wali key ho tab bhi (scrub aam
+     *  mulya par rukta nahi tha). */
+    private fun refilterSafeSettingsJson(
+        bytes: ByteArray
+    ): ByteArray? = try {
+        val root = JSONObject(
+            String(bytes, Charsets.UTF_8)
+        )
+        val prefJson = root.optJSONObject("prefs")
+            ?: throw IllegalStateException("prefs nahi")
+        val out = JSONObject()
+        out.put("schema", "jenna-safe-settings-v1")
+        val exportedAt = root.optLong("exportedAt", 0L)
+        out.put(
+            "exportedAt",
+            if (exportedAt > 0L) {
+                exportedAt
+            } else {
+                System.currentTimeMillis()
+            }
+        )
+        val cleanPrefs = JSONObject()
+        var dropped = 0
+        val keys = prefJson.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val allowed = key in SAFE_PREF_KEYS ||
+                key.startsWith("power_on_")
+            if (!allowed || isSecretKeyName(key)) {
+                dropped++
+                continue
+            }
+            val value = prefJson.opt(key)
+            if (!isSafePrefValue(key, value)) {
+                dropped++
+                continue
+            }
+            when (value) {
+                is String, is Boolean, is Number ->
+                    cleanPrefs.put(key, value)
+                else -> dropped++
+            }
+        }
+        // Kuch gira hi nahi toh asal bytes waisi hi —
+        // har baar bekaar zip dobara nahi banegi.
+        if (dropped == 0) {
+            bytes
+        } else {
+            out.put("prefs", cleanPrefs)
+            out.toString(2).toByteArray(Charsets.UTF_8)
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
     /**
      * Safe key ki value ka type wahi ho jo
      * SettingsStore padhta hai: power_on_/Boolean key
@@ -2080,7 +2280,7 @@ object SmartMemoryBackup {
             // rukegi, aadhi saaf karke nahi jayegi.
             // URL jaal har string par (bridge_repo
             // jaisi jagah token wala pata ho sakta hai).
-            if (SecretGuard.scrub(value) != value ||
+            if (scrubWithLabels(value) != value ||
                 urlHasSecret(value)
             ) {
                 return false
@@ -2460,7 +2660,7 @@ object SmartMemoryBackup {
         )
         for (session in raw.sessions) {
             if (stopExport) break
-            val title = SecretGuard.scrub(session.title)
+            val title = scrubWithLabels(session.title)
             val sessionBytes =
                 estimatedJsonBytes(title) + 256L
             if (totalJsonBytes + sessionBytes >
@@ -2480,9 +2680,9 @@ object SmartMemoryBackup {
                 .append(title).append(" ===\n")
             val messagesJson = JSONArray()
             for (message in session.messages) {
-                val role = SecretGuard.scrub(message.role)
+                val role = scrubWithLabels(message.role)
                 var content =
-                    SecretGuard.scrub(message.content)
+                    scrubWithLabels(message.content)
                 if (content.length >
                     MAX_JSON_CONTENT_CHARS
                 ) {
@@ -4757,6 +4957,19 @@ object SmartMemoryBackup {
                 restoredTarget(filesDir, rel)
             if (canonical == null) {
                 false
+            } else if (canonical.exists() &&
+                !canonical.isFile
+            ) {
+                // Nishana folder (ya file-na-hone wali
+                // cheez) hai, backup me waha file hai:
+                // journal se PEHLE ruko. Pehle yeh
+                // "file thi hi nahi" (0) journal ho
+                // jata tha, likhai folder par fail,
+                // rollback ka delete bhare folder par
+                // fail — journal kabhi resolved nahi,
+                // recovery har baar wahi atak kar
+                // backup/restore hamesha rok deti thi.
+                false
             } else if (canonical.isFile) {
                 val copy = File(rollbackDir, rel)
                 // Atomic+fsync: aadhi copy rollback ke
@@ -4827,9 +5040,23 @@ object SmartMemoryBackup {
                             File(rollbackDir, rel),
                             canonical
                         )
+                    } else if (!canonical.exists()) {
+                        true
+                    } else if (canonical.isDirectory) {
+                        // Pehle se pada bhara folder
+                        // restore ne badla hi nahi tha
+                        // (purana journal use "thi hi
+                        // nahi" bolta tha): khaali ho toh
+                        // hatao, bhara ho toh waisa hi
+                        // chhodo — rollback safal mana
+                        // jayega, warna recovery usi
+                        // journal par hamesha atki
+                        // rehti thi. Andar ki filein
+                        // kabhi zor se nahi mitengi.
+                        canonical.delete()
+                        true
                     } else {
-                        !canonical.exists() ||
-                            canonical.delete()
+                        canonical.delete()
                     }
                 }
                 if (!oneOk) allOk = false
@@ -5383,9 +5610,9 @@ object SmartMemoryBackup {
                 chunkBytes, Charsets.ISO_8859_1
             )
             val noNul = chunk.replace("\u0000", "")
-            if (SecretGuard.scrub(chunk) != chunk ||
+            if (scrubWithLabels(chunk) != chunk ||
                 (noNul.length != chunk.length &&
-                    SecretGuard.scrub(noNul) != noNul)
+                    scrubWithLabels(noNul) != noNul)
             ) {
                 return ARCHIVE_SECRET
             }
@@ -5526,9 +5753,9 @@ object SmartMemoryBackup {
                 Charsets.ISO_8859_1
             )
             val noNul = chunk.replace("\u0000", "")
-            if (SecretGuard.scrub(chunk) != chunk ||
+            if (scrubWithLabels(chunk) != chunk ||
                 (noNul.length != chunk.length &&
-                    SecretGuard.scrub(noNul) != noNul)
+                    scrubWithLabels(noNul) != noNul)
             ) {
                 return true
             }
@@ -5576,41 +5803,57 @@ object SmartMemoryBackup {
         zipFile: File
     ): Boolean {
         return try {
-            // §386: naam ke saath andar ka aakar bhi —
-            // masoom naam wali file ke andar key ho toh
-            // kachchi copy Downloads nahi jayegi. Har
-            // entry ginati se padhi jati hai (zip-bomb).
-            var hasSecret = false
-            val badNames = HashSet<String>()
+            // Naam ke saath andar ka aakar bhi, aur
+            // entry wahi jo restore lagata hai
+            // (allowlist): shared_prefs/, databases/
+            // ya ajnabi entry masoom content ke saath
+            // bhi Downloads nahi jayegi. Dohri entry
+            // me pehli hi bachegi (restore wala hi
+            // niyam), settings_safe sakht dobara
+            // chhan kar hi jayegi. Har entry ginati
+            // se padhi jati hai (zip-bomb).
+            var needsCleanCopy = false
+            val badNorms = HashSet<String>()
+            val seenNorms = HashSet<String>()
+            var settingsReplacement: ByteArray? = null
             val scanBudget = longArrayOf(0L)
+            var scanEntries = 0
             ZipInputStream(
                 zipFile.inputStream().buffered()
             ).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
-                    if (isSecretRelPath(entry.name)) {
-                        hasSecret = true
-                        badNames.add(entry.name)
+                    scanEntries++
+                    if (scanEntries > MAX_RESTORE_ENTRIES) {
+                        return false
+                    }
+                    val norm = normalizeRelPath(entry.name)
+                    if (norm == null || entry.isDirectory ||
+                        !isRestorableBackupEntry(norm) ||
+                        !seenNorms.add(norm)
+                    ) {
+                        needsCleanCopy = true
                         if (!drainZipEntry(zip, scanBudget)) {
                             return false
                         }
                     } else {
                         val bytes = readZipEntryBytes(
                             zip,
-                            if (entry.name ==
+                            when (norm) {
                                 "workspace/exports/" +
-                                "sessions_full_backup.json"
-                            ) {
-                                MAX_CHAT_RESTORE_BYTES
-                            } else {
-                                MAX_RESTORE_ENTRY_BYTES
+                                    "sessions_full_backup.json" ->
+                                    MAX_CHAT_RESTORE_BYTES
+                                "settings_safe.json" ->
+                                    256L * 1024L
+                                else ->
+                                    MAX_RESTORE_ENTRY_BYTES
                             }
                         )
                         if (bytes == null) {
                             // Seema se badi entry: saaf
                             // copy me bhi nahi jayegi.
-                            hasSecret = true
-                            badNames.add(entry.name)
+                            needsCleanCopy = true
+                            badNorms.add(norm)
                             if (!drainZipEntry(
                                     zip, scanBudget
                                 )
@@ -5618,22 +5861,38 @@ object SmartMemoryBackup {
                                 return false
                             }
                         } else {
-                            scanBudget[0] = scanBudget[0] + bytes.size
+                            scanBudget[0] =
+                                scanBudget[0] + bytes.size
                             if (scanBudget[0] >
                                 MAX_RESTORE_TOTAL_BYTES
                             ) {
                                 return false
                             }
-                            if (hasSecretBytes(bytes)) {
-                                hasSecret = true
-                                badNames.add(entry.name)
+                            if (norm == "settings_safe.json") {
+                                val refiltered =
+                                    refilterSafeSettingsJson(
+                                        bytes
+                                    )
+                                if (refiltered == null) {
+                                    needsCleanCopy = true
+                                    badNorms.add(norm)
+                                } else if (!refiltered
+                                        .contentEquals(bytes)
+                                ) {
+                                    needsCleanCopy = true
+                                    settingsReplacement =
+                                        refiltered
+                                }
+                            } else if (hasSecretBytes(bytes)) {
+                                needsCleanCopy = true
+                                badNorms.add(norm)
                             }
                         }
                     }
                     entry = zip.nextEntry
                 }
             }
-            if (!hasSecret) {
+            if (!needsCleanCopy) {
                 return mirrorToDownloads(
                     context, "Jenna-Latest-Backup.zip",
                     "application/zip"
@@ -5649,6 +5908,7 @@ object SmartMemoryBackup {
             try {
                 var entries = 0
                 var total = 0L
+                val written = HashSet<String>()
                 ZipOutputStream(
                     tmp.outputStream().buffered()
                 ).use { out ->
@@ -5666,12 +5926,58 @@ object SmartMemoryBackup {
                                     "bahut zyada filein"
                                 )
                             }
-                            if (!isSecretRelPath(
-                                    entry.name
-                                ) && entry.name !in badNames
+                            val norm =
+                                normalizeRelPath(entry.name)
+                            if (norm == null ||
+                                entry.isDirectory ||
+                                !isRestorableBackupEntry(
+                                    norm
+                                ) ||
+                                norm in badNorms ||
+                                !written.add(norm)
                             ) {
+                                val drainBudget =
+                                    longArrayOf(total)
+                                if (!drainZipEntry(
+                                        zip, drainBudget
+                                    )
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada"
+                                    )
+                                }
+                                total = drainBudget[0]
+                            } else if (norm ==
+                                "settings_safe.json" &&
+                                settingsReplacement != null
+                            ) {
+                                val drainBudget =
+                                    longArrayOf(total)
+                                if (!drainZipEntry(
+                                        zip, drainBudget
+                                    )
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada"
+                                    )
+                                }
+                                total = drainBudget[0] +
+                                    (settingsReplacement?.size ?: 0)
+                                if (total >
+                                    MAX_RESTORE_TOTAL_BYTES
+                                ) {
+                                    throw IllegalStateException(
+                                        "backup bahut bada"
+                                    )
+                                }
                                 out.putNextEntry(
-                                    ZipEntry(entry.name)
+                                    ZipEntry(norm)
+                                )
+                                settingsReplacement?.let { out.write(it) }
+                                out.closeEntry()
+                            } else {
+                                out.putNextEntry(
+                                    ZipEntry(norm)
                                 )
                                 while (true) {
                                     val read =
@@ -5690,18 +5996,6 @@ object SmartMemoryBackup {
                                     )
                                 }
                                 out.closeEntry()
-                            } else {
-                                val drainBudget =
-                                    longArrayOf(total)
-                                if (!drainZipEntry(
-                                        zip, drainBudget
-                                    )
-                                ) {
-                                    throw IllegalStateException(
-                                        "backup bahut bada"
-                                    )
-                                }
-                                total = drainBudget[0]
                             }
                             entry = zip.nextEntry
                         }

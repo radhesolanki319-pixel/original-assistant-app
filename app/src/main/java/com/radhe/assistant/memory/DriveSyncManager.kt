@@ -774,11 +774,22 @@ object DriveSyncManager {
                                                 gateRefusal
                                         )
                                     } else try {
+                                        // Mirror upload ke baad,
+                                        // sirf poore backup par:
+                                        // pehle build ke andar
+                                        // mirror ho jata tha,
+                                        // upload fail/adhura ho
+                                        // tab bhi achhi Downloads
+                                        // copy kuchal jati thi.
                                         val zip =
                                             SmartMemoryBackup
                                                 .buildDriveBackupZip(
-                                                    activity
+                                                    activity,
+                                                    mirror = false
                                                 )
+                                        val buildWarning =
+                                            SmartMemoryBackup
+                                                .lastDriveBuildWarning
                                         if (zip == null) {
                                             setStatus(
                                                 activity,
@@ -803,6 +814,14 @@ object DriveSyncManager {
                                                     false
                                                 )
                                                 .commit()
+                                            if (buildWarning
+                                                    .isNullOrBlank()
+                                            ) {
+                                                SmartMemoryBackup
+                                                    .mirrorLatestBackup(
+                                                        activity, zip
+                                                    )
+                                            }
                                         }
                                     } finally {
                                         ShellBackupGate
@@ -1065,14 +1084,24 @@ object DriveSyncManager {
         )
         val started = runInThread {
             try {
+                // Mirror build ke andar nahi: upload
+                // safal + poora backup pakka hone par
+                // hi Downloads copy badlegi. Adhura
+                // backup user ki haan se Drive chadh
+                // sakta hai, par achhi mirror copy
+                // use nahi kuchlegi.
                 val zip = SmartMemoryBackup
-                    .buildDriveBackupZip(activity)
+                    .buildDriveBackupZip(
+                        activity, mirror = false
+                    )
                     ?: throw IllegalStateException(
                         SmartMemoryBackup
                             .lastDriveBuildProblem
                             ?: "Local backup zip nahi " +
                             "ban payi."
                     )
+                val warning = SmartMemoryBackup
+                    .lastDriveBuildWarning
                 checkDeadline()
                 uploadOrUpdateSingleFile(
                     activity, email, zip, generation,
@@ -1084,8 +1113,11 @@ object DriveSyncManager {
                 prefs(activity).edit()
                     .putBoolean(KEY_NEEDS_RESTORE_CHECK, false)
                     .commit()
-                val warning = SmartMemoryBackup
-                    .lastDriveBuildWarning
+                if (warning.isNullOrBlank()) {
+                    SmartMemoryBackup.mirrorLatestBackup(
+                        activity, zip
+                    )
+                }
                 toast(
                     activity,
                     if (warning.isNullOrBlank()) {

@@ -90,10 +90,15 @@ object LearningStore {
         } else {
             // Seema-band scan + field (restore/haath se bani badi
             // file ke liye); seema wahi jo add() lagata hai.
-            // Aakhri seekhein taaza hoti hain, isliye takeLast.
-            val parsed = json.parseToJsonElement(
+            // Pehle sahi seekhein chhano, phir aakhri
+            // MAX rakho: pehle takeLast pehle tha, isliye
+            // aakhir me pade kharab/khaali element sahi
+            // purani seekhon ko seema se bahar dhakel
+            // dete the aur woh chup-chaap gayab ho jati
+            // thi (kanban/goals wala hi jaal).
+            val parsedAll = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.takeLast(MAX_LEARNINGS).mapNotNull { el ->
+            ).jsonArray.mapNotNull { el ->
               // Ek kharab element poori seekh-suchi nahi girayega.
               try {
                 val obj = el.jsonObject
@@ -147,6 +152,7 @@ object LearningStore {
                 null
               }
             }
+            val parsed = parsedAll.takeLast(MAX_LEARNINGS)
             var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
             parsed.map { item ->

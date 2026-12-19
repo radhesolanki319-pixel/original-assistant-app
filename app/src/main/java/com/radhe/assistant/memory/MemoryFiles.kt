@@ -67,7 +67,15 @@ class MemoryFiles(context: Context) {
      * (goals/cron wala hi tareeka, §270-271). True matlab
      * asal jagah khaali hai, taazi yaad shuru ho sakti hai.
      */
-    private fun kinareRakho(file: File): Boolean {
+    private fun kinareRakho(
+        file: File,
+        title: String = "Yaad wali file sahi nahi thi",
+        body: String = "Purani yaad wali file kinare " +
+            "rakh di hai, isliye purani " +
+            "baatein ab yaad me nahi " +
+            "dikhenge. Zaroori baat " +
+            "dobara bata do."
+    ): Boolean {
         if (!StoreGuard.quarantine(file)) return false
         try {
             com.radhe.assistant.core.NewsStore
@@ -75,12 +83,8 @@ class MemoryFiles(context: Context) {
                     appContext,
                     "memory_store_quarantined",
                     "🔔",
-                    "Yaad wali file sahi nahi thi",
-                    "Purani yaad wali file kinare " +
-                        "rakh di hai, isliye purani " +
-                        "baatein ab yaad me nahi " +
-                        "dikhenge. Zaroori baat " +
-                        "dobara bata do."
+                    title,
+                    body
                 )
         } catch (ignored: Throwable) {
         }
@@ -177,7 +181,7 @@ class MemoryFiles(context: Context) {
             // shuru (goals/cron wala hi tareeka, §272-273);
             // kinare na jaye toh imaandar mana, kuch
             // badla nahi.
-            val existing: String = when {
+            var existing: String = when {
                 !file.exists() -> ""
                 !file.isFile -> {
                     if (!kinareRakho(file)) {
@@ -213,6 +217,38 @@ class MemoryFiles(context: Context) {
                     ""
                 }
             }
+            // Restore wali file seema (64k) se badi ho
+            // toh pehla append neeche wala kataav purana
+            // hissa chup-chaap kaat deta tha — 512k se
+            // badi par kinare+bell pehle se tha, 64k-
+            // 512k ke beech wali bachi thi. Ab wahi
+            // tareeka: purani file kinare (mit-ti nahi)
+            // + bell, taazi yaad se shuru, natija sach
+            // bolega. Aam badhti file jo append se hi
+            // seema paar kare uska purana kataav waisa
+            // hi hai (woh restore wali haalat nahi).
+            var oversizedAside = false
+            if (existing.length > MAX_FILE_CHARS) {
+                if (!kinareRakho(
+                        file,
+                        "Yaad wali file bahut badi thi",
+                        "Purani yaad wali file seema se " +
+                            "bahut badi thi, isliye use " +
+                            "kinare rakh diya hai — purani " +
+                            "baatein ab yaad me nahi " +
+                            "dikhenge. Woh file miti nahi " +
+                            "hai. Zaroori baat dobara " +
+                            "bata do."
+                    )
+                ) {
+                    return@synchronized "Yaad me nahi " +
+                        "rakh paya: yaad wali file " +
+                        "bahut badi hai, kuch badla " +
+                        "nahi gaya."
+                }
+                existing = ""
+                oversizedAside = true
+            }
             if (existing.lineSequence().any { it.trim() == "- $clean" }) {
                 return@synchronized "Yeh baat pehle se yaad me hai."
             }
@@ -237,7 +273,15 @@ class MemoryFiles(context: Context) {
                 return@synchronized "Yaad me nahi rakh paya: " +
                     "file nahi likhi gayi, purani yaad surakshit hai."
             }
-            "Yaad me rakh liya."
+            if (oversizedAside) {
+                "Yaad me rakh liya. Purani yaad-file " +
+                    "seema se bahut badi thi, isliye use " +
+                    "kinare rakh diya hai — purani " +
+                    "baatein ab yaad me nahi dikhengi, " +
+                    "woh file miti nahi hai."
+            } else {
+                "Yaad me rakh liya."
+            }
         } catch (error: Throwable) {
             "Yaad me nahi rakh paya: " +
                     PromptFence.strip(CrashRecorder.cleanMessage(error.message))

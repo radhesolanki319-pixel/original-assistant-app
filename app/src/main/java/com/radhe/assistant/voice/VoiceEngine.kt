@@ -118,8 +118,14 @@ object VoiceEngine {
             if (AppLock.isLocked(context)) {
                 return "Pehle tala kholo na, phir bolungi."
             }
+            // Seema sabse pehle: lakhon akshar par
+            // scrub/regex pass chalana hi mehenga tha,
+            // bolna toh $MAX_SPEAK_CHARS tak hi hai.
+            val cappedRaw =
+                com.radhe.assistant.core.BoundedRead
+                    .takeSafe(rawText, MAX_SPEAK_CHARS)
             // Rahasya-aakar awaaz me kabhi nahi padha jayega.
-            val rawText = SecretGuard.scrub(rawText)
+            val rawText = SecretGuard.scrub(cappedRaw)
             try {
                 val settings = AssistantApp.from(context).settings
                 voiceStyle = settings.voiceStyle
@@ -857,7 +863,11 @@ object VoiceEngine {
 
     /** Chat ke nishan awaaz me nahi: code block, link, markdown saaf. */
     fun cleanForSpeech(raw: String): String {
-        var text = raw
+        // Regex passon se pehle seema (speak wala hi
+        // niyam) — seedha bulane wala bhi mehenga
+        // pass nahi chalwayega.
+        var text = com.radhe.assistant.core.BoundedRead
+            .takeSafe(raw, MAX_SPEAK_CHARS)
         // Mood tag awaaz me kabhi nahi padha jayega.
         text = text.replace(Regex("""\[mood:[^\]]{0,40}\]""", RegexOption.IGNORE_CASE), " ")
         text = text.replace(Regex("```[\\s\\S]*?```"), " ")

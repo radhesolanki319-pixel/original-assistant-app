@@ -70,11 +70,21 @@ object UsageRecorder {
             ) return
             UsageStore.add(
                 context,
-                BoundedRead.takeSafe(
-                    SecretGuard.scrub(
-                        model.ifBlank { "unknown" }
-                    ), 80
-                ),
+                // Model khane me galti se key chipki ho
+                // toh woh hisaab file me pakki nahi
+                // bachegi (Diagnostics.safeModel wala
+                // hi jaal): scrub sirf pakke aakar
+                // kaat-ta hai, aam key-aakar naam
+                // looksSecret se pehle hi chhup jayega.
+                if (SecretGuard.looksSecret(model)) {
+                    "(chhupa hua)"
+                } else {
+                    BoundedRead.takeSafe(
+                        SecretGuard.scrub(
+                            model.ifBlank { "unknown" }
+                        ), 80
+                    )
+                },
                 prompt,
                 completion,
                 totalOnly
@@ -448,8 +458,23 @@ object UsageStore {
                         val modelTotalOnly = entry
                             .optLong("total_only")
                             .coerceAtLeast(0L)
+                        // Purani/restore file me rahasya-
+                        // aakar model-naam pada ho toh
+                        // report (tool natija) me nahi
+                        // jayega — record wala hi jaal.
+                        val shownModel = if (
+                            SecretGuard.looksSecret(model)
+                        ) {
+                            "(chhupa hua)"
+                        } else {
+                            BoundedRead.takeSafe(
+                                PromptFence.strip(
+                                    SecretGuard.scrub(model)
+                                ), 80
+                            )
+                        }
                         models.add(
-                            "${BoundedRead.takeSafe(PromptFence.strip(SecretGuard.scrub(model)), 80)}: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
+                            "$shownModel: ${entry.optInt("calls").coerceAtLeast(0)} call, " +
                                 "${entry.optLong("prompt").coerceAtLeast(0L)} bheje + " +
                                 "${entry.optLong("completion").coerceAtLeast(0L)} aaye token" +
                                 if (modelTotalOnly > 0) {

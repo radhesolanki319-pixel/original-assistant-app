@@ -54,7 +54,8 @@ class VideoActivity : Activity() {
         approvalUi.attach()
         try {
             if (prepared && resumeWhenReady &&
-                videoView?.isPlaying == false
+                videoView?.isPlaying == false &&
+                !AppLock.isLocked(this)
             ) {
                 videoView?.start()
             }

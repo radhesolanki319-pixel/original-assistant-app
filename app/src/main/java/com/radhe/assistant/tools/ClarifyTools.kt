@@ -40,13 +40,33 @@ class AskUserTool : Tool {
             "\"true = kai jawab tick kar sakta hai, false = ek hi\"}}," +
             "\"required\":[\"question\",\"options\"]}"
 
+    // Sawaal-dabba sirf saamne wale turn me: peeche
+    // wala kaam user ke saamne card/dabba nahi
+    // kholega (ApprovalUi handler na ho toh jawab
+    // null milta tha, par peeche wala raasta yahi
+    // band hai).
+    override val backgroundAllowed = false
+
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val question = BoundedRead.takeSafe(
-            ToolArgs.string(args, "question").trim(),
-            MAX_QUESTION_CHARS
-        )
+        val questionRaw =
+            ToolArgs.string(args, "question").trim()
+        // Kata hua sawaal/option user ko dikhana
+        // galat chunav kara sakta hai — seema paar
+        // ho toh saaf galti, chup-chaap kataav nahi.
+        if (questionRaw.length > MAX_QUESTION_CHARS) {
+            return "Sawaal bahut lamba hai " +
+                "($MAX_QUESTION_CHARS akshar seema) — " +
+                "chhota karke phir pucho. Kata hua " +
+                "sawaal user ko nahi dikhaya."
+        }
+        val question = questionRaw
         val options = parseOptions(args["options"])
+            ?: return "Jawab ke option bahut lambe " +
+                "ya $MAX_OPTIONS se zyada hain — har " +
+                "option $MAX_OPTION_CHARS akshar ke " +
+                "andar aur kul $MAX_OPTIONS tak rakho. " +
+                "Kate hue option user ko nahi dikhaye."
         if (question.isBlank() || options.size < 2) {
             return "Sawaal adhoora hai — sawaal aur kam se kam " +
                 "2 jawab chahiye. Andaza lagane ke bajaye chat " +
@@ -71,16 +91,28 @@ class AskUserTool : Tool {
      * nahi girayega, pehle jsonPrimitive ki galti par saare
      * options khaali ho jate the.
      */
-    private fun parseOptions(raw: JsonElement?): List<String> {
+    /**
+     * null = option seema se bahar (bahut lamba /
+     * $MAX_OPTIONS se zyada) — kataav ke bajaye
+     * upar saaf galti jayegi. Khaali suchi = asal
+     * me option mile hi nahi.
+     */
+    private fun parseOptions(
+        raw: JsonElement?
+    ): List<String>? {
+        // JSON-text roop seema se bada ho toh woh
+        // kataav nahi, galti hai.
+        if (raw is JsonPrimitive) {
+            val text = raw.contentOrNull?.trim().orEmpty()
+            if (text.startsWith("[") && text.length > 10_000) {
+                return null
+            }
+        }
         val array = try {
             when (raw) {
                 is JsonArray -> raw
                 is JsonPrimitive -> raw.contentOrNull?.trim()
-                    // 4 chhote jawab ke liye isse bada text
-                    // parse karna sirf memory/time khata hai.
-                    ?.takeIf {
-                        it.startsWith("[") && it.length <= 10_000
-                    }
+                    ?.takeIf { it.startsWith("[") }
                     ?.let { Json.parseToJsonElement(it) as? JsonArray }
                 else -> null
             }
@@ -89,17 +121,24 @@ class AskUserTool : Tool {
         } ?: return emptyList()
         // Sirf pehle 100 hisse jaancho — lakhon hisso wali
         // suchi poori ghumana memory/time ki barbaadi hai,
-        // chahiye sirf 4 jawab hain.
-        return array.take(100).mapNotNull { element ->
+        // chahiye sirf 4 jawab hain. 100 se zyada hisse
+        // matlab $MAX_OPTIONS se zyada option pakke —
+        // kataav ke bajaye galti.
+        if (array.size > 100) return null
+        val cleaned = array.mapNotNull { element ->
             try {
                 (element as? JsonPrimitive)?.contentOrNull?.trim()
-                    ?.let { BoundedRead.takeSafe(it, MAX_OPTION_CHARS) }
             } catch (ignored: Throwable) {
                 null
             }
         }.filter { it.isNotBlank() }
             .distinct()
-            .take(MAX_OPTIONS)
+        if (cleaned.size > MAX_OPTIONS ||
+            cleaned.any { it.length > MAX_OPTION_CHARS }
+        ) {
+            return null
+        }
+        return cleaned
     }
 
     companion object {

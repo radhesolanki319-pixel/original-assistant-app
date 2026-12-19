@@ -20587,3 +20587,69 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §402 AppLock/approval + backup/Drive audit jaal (2026-12-19 dopahar, 11:03 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **AppLock/approval:** khula anumati dabba lock lagte hi
+  band (poll jaanch), Yes/Submit par lock dobara jaanch,
+  ask-card par 800ms tap-through jaal. Settings
+  onResume/onActivityResult lock parde ke peeche — pairing
+  code/Drive natija PIN se pehle nahi; Drive card par wahi
+  dispatch jaal; Video autoplay sirf unlocked par.
+  Chat awaaz jawab sirf resumed+unlocked, pause/lock par
+  band.
+- **Backup/Drive rahasya:** enrich/restore-mirror sirf
+  allowlist entry (shared_prefs/databases gira diye),
+  settings_safe.json sakht dobara chhanta, labeled-secret
+  jaanch pwd/pass/key/session_id/cookie tak. Downloads
+  mirror sirf safal upload + pura backup hone par —
+  adhura backup achhi copy nahi kuchalta. Nakli/khaali
+  backup-*.zip (zip magic jaanch) na due-jaanch rokega,
+  na prune me asal backup mitwayega.
+- **Restore jaal:** file ki jagah non-empty folder ho toh
+  journal zeher nahi banega (pehle abort / purana journal
+  no-op se suljhega). 64k se badi restored yaad append par
+  chup-chaap nahi kategi — kinare + bell. Learning load
+  valid pehle, cap baad me. Session import preview asal
+  cap ginati, gira hua hissa natije me saaf.
+- **Pin/seema:** Kanban/Goal delete anumati hash-pin
+  (dabbe me dikha wahi mitega), cron MAX_JOBS se bahar
+  wala kaam worker rank-gate par kabhi nahi chalega,
+  Usage me rahasya-aakar model naam chhupa, CrashRecorder
+  AtomicWrite (symlink nahi chalega).
+- **Baaki:** wake word bare-naam sirf bare phrase par +
+  sirf pehli hypothesis; open_url handler naam dabbe me
+  + component pin (default browser na ho toh imaandar
+  nakami); sticker provider writePermission + mode jaanch
+  + cache-hit; Settings login unsaved edit nahi kuchalta,
+  jhootha "Saved" band; Chat message/stream cap + turn
+  timeout + Clear seema-band; subah-haal cron/goal title
+  bandhi me; stop_speaking/ask_user background band,
+  ask_user kataav par imaandar galti; VoiceEngine cap
+  entry par; Browser pata me host pehle; CaptureProvider
+  mode w/wt + 32MB seema (fd par pakki guarantee nahi,
+  imaandar seema).
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1408 class, sirf purani warnings. git diff --check
+saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§402 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo me
+tracked + password build file me (user faisla),
+cf-connecting-ip live jaanch (push ke baad), JS
+sandbox WebView seema (dabbe me imaandar likha hai),
+Jenna bridge concurrent audio/feed seema.
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

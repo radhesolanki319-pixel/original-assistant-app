@@ -829,50 +829,128 @@ class SessionStore(context: Context) {
         val messages: List<MessageEntity>
     )
 
-    /**
-     * Export ki gayi baatcheet wapas lao. Hamesha NAYE session
-     * bante hain — maujooda baatcheet kabhi upar se nahi likhi
-     * jati. Sirf user/assistant message aate hain; ajnabi role,
-     * khaali ya hadd se lamba content chhod diya jata hai.
-     * Import ki gayi baatcheet chalu chat ko nahi chhinti
-     * (updatedAt abhi ke samay se peeche rakha jata hai).
-     * Natija: (session ginati, message ginati) ya null.
-     */
-    suspend fun importJson(text: String): Pair<Int, Int>? = quietly {
+    /** Import ki taiyaari ka natija: laane layak
+     *  session + chhoote session/message ki ginati.
+     *  Preview aur asal import dono yahi taiyaari
+     *  chalate hain, isliye dabbe ki ginati aur asal
+     *  import ki seema/validity kabhi alag nahi hogi
+     *  (pehle preview saare message gin deta tha,
+     *  import seema par chup-chaap kaat deta tha). */
+    private class ImportPlan(
+        val prepared: List<ImportSession>,
+        val droppedSessions: Int,
+        val droppedMessages: Int
+    )
+
+    /** Dabbe ke liye asal ginati — bina kuch laaye. */
+    class ImportPreview(
+        val sessions: Int,
+        val messages: Int,
+        val droppedSessions: Int,
+        val droppedMessages: Int,
+        val titles: List<String>
+    )
+
+    fun previewImport(text: String): ImportPreview? = try {
+        val plan = prepareImport(text) ?: throw IllegalStateException("kharab import")
+        ImportPreview(
+            sessions = plan.prepared.size,
+            messages = plan.prepared.sumOf { it.messages.size },
+            droppedSessions = plan.droppedSessions,
+            droppedMessages = plan.droppedMessages,
+            titles = plan.prepared
+                .map { it.entity.title.trim() }
+                .filter { it.isNotBlank() }
+                .take(3)
+        )
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    private fun prepareImport(text: String): ImportPlan? {
         val root = JSONObject(text)
         if (root.optString("format") != EXPORT_FORMAT) {
-            return@quietly null
+            return null
         }
-        val sessions = root.optJSONArray("sessions") ?: return@quietly null
+        val sessions = root.optJSONArray("sessions")
+            ?: return null
         val now = System.currentTimeMillis()
-        val sessionLimit = minOf(sessions.length(), MAX_EXPORT_SESSIONS)
+        val sessionLimit = minOf(
+            sessions.length(), MAX_EXPORT_SESSIONS
+        )
+        var droppedSessions = 0
+        var droppedMessages = 0
+        var countedRest = false
+        // Seema se bahar wale session/message ginati
+        // me sach bolenge, chup-chaap nahi girenge.
+        fun countDroppedFrom(fromIndex: Int) {
+            countedRest = true
+            for (i in fromIndex until sessions.length()) {
+                droppedSessions++
+                droppedMessages += sessions
+                    .optJSONObject(i)
+                    ?.optJSONArray("messages")?.length() ?: 0
+            }
+        }
         // Pehle poori file padh/saaf kar lo, DB baad me:
         // parse beech me gire toh kuch bana hi nahi hoga,
         // aadha import saaf karne ka jaal hi nahi bachega.
         val prepared = mutableListOf<ImportSession>()
         var preparedMessages = 0
-        for (index in 0 until sessionLimit) {
-            if (preparedMessages >= MAX_IMPORT_MESSAGES) break
-            val session = sessions.optJSONObject(index) ?: continue
-            val messages = session.optJSONArray("messages") ?: continue
+        var index = 0
+        while (index < sessionLimit) {
+            if (preparedMessages >= MAX_IMPORT_MESSAGES) {
+                countDroppedFrom(index)
+                index = sessionLimit
+                break
+            }
+            val session = sessions.optJSONObject(index)
+            if (session == null) {
+                droppedSessions++
+                index++
+                continue
+            }
+            val messages = session.optJSONArray("messages")
+            if (messages == null) {
+                droppedSessions++
+                index++
+                continue
+            }
             val clean = mutableListOf<MessageEntity>()
             // Session seema se bada ho toh TAAZA message aayein,
             // purane nahi (export ka kram purane-se-naye hai).
             val messageStart = maxOf(
-                0, messages.length() - MAX_EXPORT_MESSAGES_PER_SESSION
+                0, messages.length() -
+                    MAX_EXPORT_MESSAGES_PER_SESSION
             )
+            droppedMessages += messageStart
+            var capHit = false
             for (m in messageStart until messages.length()) {
                 if (preparedMessages + clean.size >=
                     MAX_IMPORT_MESSAGES
-                ) break
-                val item = messages.optJSONObject(m) ?: continue
+                ) {
+                    droppedMessages += messages.length() - m
+                    capHit = true
+                    break
+                }
+                val item = messages.optJSONObject(m)
+                if (item == null) {
+                    droppedMessages++
+                    continue
+                }
                 val role = item.optString("role")
                 if (role != "user" && role != "assistant" &&
-                    role != "note") continue
+                    role != "note"
+                ) {
+                    droppedMessages++
+                    continue
+                }
                 val rawContent = item.optString("content")
                 if (rawContent.isBlank() ||
-                    rawContent.length > MAX_IMPORT_CONTENT_CHARS
+                    rawContent.length >
+                    MAX_IMPORT_CONTENT_CHARS
                 ) {
+                    droppedMessages++
                     continue
                 }
                 // Bahar ki file se aayi baatcheet me
@@ -901,7 +979,10 @@ class SessionStore(context: Context) {
                         MAX_IMPORT_CONTENT_CHARS
                     )
                 }
-                if (content.isBlank()) continue
+                if (content.isBlank()) {
+                    droppedMessages++
+                    continue
+                }
                 val createdAt = item.optLong("createdAt", now)
                     .takeIf { it in 1..now } ?: now
                 clean.add(
@@ -917,7 +998,15 @@ class SessionStore(context: Context) {
             // use rakhta hai); message the par ek bhi
             // laane layak nahi, toh khaali khol nahi
             // banega.
-            if (clean.isEmpty() && messages.length() > 0) continue
+            if (clean.isEmpty() && messages.length() > 0) {
+                droppedSessions++
+                index++
+                if (capHit) {
+                    countDroppedFrom(index)
+                    index = sessionLimit
+                }
+                continue
+            }
             val createdAt = session.optLong("createdAt", now)
                 .takeIf { it in 1..now } ?: now
             val updatedAt = minOf(
@@ -943,7 +1032,41 @@ class SessionStore(context: Context) {
                 )
             )
             preparedMessages += clean.size
+            index++
+            if (capHit) {
+                countDroppedFrom(index)
+                index = sessionLimit
+            }
         }
+        if (!countedRest &&
+            sessions.length() > sessionLimit
+        ) {
+            // 100-session seema se bahar wale (capHit/
+            // kul-seema wala raasta upar countDroppedFrom
+            // se inhe gin chuka hota hai — dohra nahi).
+            countDroppedFrom(sessionLimit)
+        }
+        return ImportPlan(
+            prepared, droppedSessions, droppedMessages
+        )
+    }
+
+    /**
+     * Export ki gayi baatcheet wapas lao. Hamesha NAYE session
+     * bante hain — maujooda baatcheet kabhi upar se nahi likhi
+     * jati. Sirf user/assistant message aate hain; ajnabi role,
+     * khaali ya hadd se lamba content chhod diya jata hai.
+     * Import ki gayi baatcheet chalu chat ko nahi chhinti
+     * (updatedAt abhi ke samay se peeche rakha jata hai).
+     * Natija: (session, message, (chhoote session,
+     * chhoote message)) ya null — chhoot ginati imaandar
+     * hai, seema par kata hissa chup nahi rehta.
+     */
+    suspend fun importJson(
+        text: String
+    ): Triple<Int, Int, Pair<Int, Int>>? = quietly {
+        val plan = prepareImport(text) ?: return@quietly null
+        val prepared = plan.prepared
         // Aadha import = dohra import ka jaal: beech me galti
         // ya cancel ho toh is baar bane saare session saaf
         // honge, warna "import nahi hua" sunkar dobara chalane
@@ -992,7 +1115,10 @@ class SessionStore(context: Context) {
             }
             throw error
         }
-        sessionCount to messageCount
+        Triple(
+            sessionCount, messageCount,
+            plan.droppedSessions to plan.droppedMessages
+        )
     }
 
     private fun searchFts(

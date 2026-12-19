@@ -91,6 +91,9 @@ class SpeakTool(context: Context) : Tool {
 class StopSpeakingTool : Tool {
     override val name = "stop_speaking"
     override val description = "Stop any speech currently being spoken aloud."
+    // Peeche wala kaam (cron/Telegram) saamne chalti
+    // boli band nahi karega — speak wala hi niyam.
+    override val backgroundAllowed = false
 
     override suspend fun run(argsJson: String): String {
         VoiceEngine.stop()

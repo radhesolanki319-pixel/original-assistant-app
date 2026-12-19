@@ -61,6 +61,45 @@ class ApprovalUi(private val activity: Activity) {
         (suspend (String, List<String>, Boolean) -> String?)? =
         null
 
+    private fun lockedNow(): Boolean = try {
+        AppLock.isLocked(activity)
+    } catch (ignored: Throwable) {
+        true
+    }
+
+    /**
+     * Khula dabba tala lagte hi band: tala peeche
+     * jaane ki chhoot beetne / PIN haalat badalne
+     * se lag sakta hai, dabba khula rehte hue bhi.
+     * Detach (onPause) pehle se band karta hai, par
+     * screen saamne rehte tala lage toh yahi pahra
+     * dabba band karke jawab na dega. Handler wapas
+     * milta hai taaki finally me pahra hate.
+     */
+    private fun watchLock(
+        gen: Long,
+        cancel: () -> Unit
+    ): android.os.Handler {
+        val handler = android.os.Handler(
+            android.os.Looper.getMainLooper()
+        )
+        lateinit var poll: Runnable
+        poll = Runnable {
+            try {
+                if (!attached || gen != generation ||
+                    lockedNow()
+                ) {
+                    cancel()
+                } else {
+                    handler.postDelayed(poll, 500L)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+        handler.postDelayed(poll, 500L)
+        return handler
+    }
+
     private fun newAskHandler(
         gen: Long
     ): suspend (String, List<String>, Boolean) -> String? =
@@ -198,7 +237,9 @@ class ApprovalUi(private val activity: Activity) {
                 }
             }
             builder.setPositiveButton("Submit") { _, _ ->
-                if (tooSoon()) {
+                if (tooSoon() || !attached ||
+                    gen != generation || lockedNow()
+                ) {
                     answer.complete(null)
                     return@setPositiveButton
                 }
@@ -215,8 +256,13 @@ class ApprovalUi(private val activity: Activity) {
                 // (agent phir pooch sakta hai), warna
                 // intezaar atka rehta.
                 answer.complete(
-                    if (tooSoon()) null
-                    else options.getOrNull(which)
+                    if (tooSoon() || !attached ||
+                        gen != generation || lockedNow()
+                    ) {
+                        null
+                    } else {
+                        options.getOrNull(which)
+                    }
                 )
             }
         }
@@ -235,10 +281,12 @@ class ApprovalUi(private val activity: Activity) {
             Unit
         }
         activeCancels.add(cancel)
+        var lockWatch: android.os.Handler? = null
         try {
             shownAtMs = android.os.SystemClock
                 .elapsedRealtime()
             dialog.show()
+            lockWatch = watchLock(gen, cancel)
             try {
                 dialog.window?.decorView
                     ?.filterTouchesWhenObscured = true
@@ -246,6 +294,10 @@ class ApprovalUi(private val activity: Activity) {
             }
             answer.await()
         } finally {
+            try {
+                lockWatch?.removeCallbacksAndMessages(null)
+            } catch (ignored: Throwable) {
+            }
             activeCancels.remove(cancel)
             try {
                 if (dialog.isShowing) dialog.dismiss()
@@ -278,7 +330,15 @@ class ApprovalUi(private val activity: Activity) {
                 .setTitle(title)
                 .setMessage(detail)
                 .setPositiveButton("Yes, do it") { _, _ ->
-                    answer.complete(true)
+                    // Dabba khulne ke baad tala lag gaya
+                    // ho toh haan nahi lagegi — khulne
+                    // samay ki jaanch kaafi nahi thi.
+                    answer.complete(
+                        attached && gen == generation &&
+                            !lockedNow() &&
+                            !activity.isFinishing &&
+                            !activity.isDestroyed
+                    )
                 }
                 .setNegativeButton("No") { _, _ ->
                     answer.complete(false)
@@ -294,8 +354,10 @@ class ApprovalUi(private val activity: Activity) {
                 Unit
             }
             activeCancels.add(cancel)
+            var lockWatch: android.os.Handler? = null
             try {
                 dialog.show()
+                lockWatch = watchLock(gen, cancel)
                 // Tap-through jaal: dabba achanak khule
                 // ya kataar wala dabba pehle wale ki
                 // jagah khule toh neeche wali screen ka
@@ -315,7 +377,8 @@ class ApprovalUi(private val activity: Activity) {
                         try {
                             if (dialog.isShowing &&
                                 attached &&
-                                gen == generation
+                                gen == generation &&
+                                !lockedNow()
                             ) {
                                 yes.isEnabled = true
                             }
@@ -326,6 +389,10 @@ class ApprovalUi(private val activity: Activity) {
                 }
                 answer.await()
             } finally {
+                try {
+                    lockWatch?.removeCallbacksAndMessages(null)
+                } catch (ignored: Throwable) {
+                }
                 activeCancels.remove(cancel)
                 try {
                     if (dialog.isShowing) dialog.dismiss()

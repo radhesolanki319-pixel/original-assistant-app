@@ -23,7 +23,13 @@ class CaptureProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     private companion object {
-        val ALLOWED_MODES = setOf("r", "w", "wt", "rw", "rwt")
+        // Camera ko sirf likhna hai: padhna/rw wala
+        // mode grant mile app ko purani photo padhne/
+        // badalne deta tha.
+        val ALLOWED_MODES = setOf("w", "wt")
+        // Photo JPEG ke liye bahut zyada seema; isse
+        // badi file photo nahi, disk bharna hai.
+        const val MAX_CAPTURE_BYTES = 32L * 1024L * 1024L
     }
 
     private fun fileFor(uri: Uri): File {
@@ -84,12 +90,62 @@ class CaptureProvider : ContentProvider() {
         if (mode !in ALLOWED_MODES) {
             throw FileNotFoundException("bad mode")
         }
+        // Pehle se seema paar file par likhai shuru
+        // hi nahi hogi.
+        if (file.isFile && file.length() > MAX_CAPTURE_BYTES) {
+            throw FileNotFoundException("too big")
+        }
         val parcelMode = try {
             ParcelFileDescriptor.parseMode(mode)
         } catch (ignored: Throwable) {
             throw FileNotFoundException("bad mode")
         }
-        return ParcelFileDescriptor.open(file, parcelMode)
+        val descriptor =
+            ParcelFileDescriptor.open(file, parcelMode)
+        watchSizeCap(file)
+        return descriptor
+    }
+
+    /**
+     * Likhai ki seema: fd dusri app ke paas jata hai,
+     * isliye likhte samay hard cap is process se
+     * mumkin nahi — seema paar hote hi file kaat kar
+     * disk bachaya jata hai, jab tak file hai (photo
+     * encode hokar mit-te hi pahra band). Kata hua
+     * photo encode par imaandari se fail hoga.
+     */
+    private fun watchSizeCap(file: File) {
+        try {
+            val thread = Thread {
+                try {
+                    val deadline = System.currentTimeMillis() +
+                        15 * 60_000L
+                    while (System.currentTimeMillis() <
+                        deadline && file.exists()
+                    ) {
+                        if (file.length() >
+                            MAX_CAPTURE_BYTES
+                        ) {
+                            try {
+                                java.io.RandomAccessFile(
+                                    file, "rw"
+                                ).use {
+                                    it.setLength(
+                                        MAX_CAPTURE_BYTES
+                                    )
+                                }
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                        Thread.sleep(250L)
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+            thread.isDaemon = true
+            thread.start()
+        } catch (ignored: Throwable) {
+        }
     }
 
     override fun getType(uri: Uri): String {

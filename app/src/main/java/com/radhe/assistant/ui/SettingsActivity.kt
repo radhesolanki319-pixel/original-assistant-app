@@ -43,8 +43,41 @@ class SettingsActivity : Activity() {
     private var screenButtonRefresh: (() -> Unit)? = null
     private var pairRefresh: (() -> Unit)? = null
 
+    /**
+     * Tala laga ho toh Jenna (PIN) par jao aur band
+     * ho jao — refresh/Drive natija tala ke peeche
+     * nahi chalega. onCreate wala hi jaal, resume
+     * aur natije par bhi (chhoot beetne par tala
+     * resume par hi lagta hai).
+     */
+    private fun redirectIfLocked(): Boolean {
+        val locked = try {
+            AppLock.isLocked(this)
+        } catch (ignored: Throwable) {
+            true
+        }
+        if (!locked) return false
+        approvalUi.detach()
+        // Gate har touch par bulata hai — band hoti
+        // screen par baar-baar redirect nahi.
+        if (isFinishing || isDestroyed) return true
+        try {
+            startActivity(
+                Intent(this, JennaActivity::class.java)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+            )
+        } catch (ignored: Throwable) {
+        }
+        finish()
+        return true
+    }
+
     override fun onResume() {
         super.onResume()
+        if (redirectIfLocked()) return
         approvalUi.attach()
         updateWakeStatus()
         try { summaryRefresh?.invoke() } catch (ignored: Throwable) {}
@@ -66,6 +99,7 @@ class SettingsActivity : Activity() {
         // Mic anumati ka jawab aate hi asal haalat dikhao —
         // pehle mana karne par bhi ON save ho jata tha aur
         // wajah kahin dikhti hi nahi thi.
+        if (redirectIfLocked()) return
         if (requestCode == 88) updateWakeStatus()
     }
 
@@ -737,6 +771,45 @@ class SettingsActivity : Activity() {
         mainBox.addView(label("Provider type (tap to change)"))
         mainBox.addView(kindButton)
 
+        // Screen khulne ki provider haalat (pata/
+        // model/prakar). Login/logout stored haalat
+        // badal dein toh snapshot wahi nayi stored
+        // haalat ban jata hai — par user ke bina-save
+        // kiye badlav (dirty dabbe) mit-te nahi:
+        // woh dabbe me rehte hain aur Save par hi
+        // lagenge. Pehle login/logout dabbe seedha
+        // stored se bhar deta tha (dirty badlav
+        // chup-chaap gaya) aur snapshot purana rehne
+        // se Save "na badla" samajh kar jhootha
+        // "Saved" bol deta tha.
+        val providerSnapshot = arrayOf(
+            urlField.text?.toString().orEmpty(),
+            modelField.text?.toString().orEmpty(),
+            chosenKindId
+        )
+        fun refreshProviderFieldsPreservingDirty() {
+            val urlDirty =
+                urlField.text?.toString().orEmpty() !=
+                    providerSnapshot[0]
+            val modelDirty =
+                modelField.text?.toString().orEmpty() !=
+                    providerSnapshot[1]
+            val kindDirty = chosenKindId != providerSnapshot[2]
+            providerSnapshot[0] = settings.providerUrl
+            providerSnapshot[1] = settings.model
+            providerSnapshot[2] = settings.providerKindId
+            if (!urlDirty) {
+                urlField.setText(providerSnapshot[0])
+            }
+            if (!modelDirty) {
+                modelField.setText(providerSnapshot[1])
+            }
+            if (!kindDirty) {
+                chosenKindId = providerSnapshot[2]
+            }
+            kindButton.text = kindLabel()
+        }
+
         // Taiyaar profile: tap karte hi URL/model/prakar bhar jayenge,
         // key tumhari waisi ki waisi — save tumhare haath me hai.
         var profileIndex = -1
@@ -848,17 +921,10 @@ class SettingsActivity : Activity() {
                                         "— phir login karo"
                                     // Login ne stored pata/model/
                                     // prakar badal diye hain —
-                                    // dabbe bhi wahi dikhayein,
-                                    // warna agla Save purane
-                                    // dabbon se login wala
-                                    // provider palat deta tha.
-                                    urlField.setText(
-                                        settings.providerUrl
-                                    )
-                                    modelField.setText(settings.model)
-                                    chosenKindId =
-                                        settings.providerKindId
-                                    kindButton.text = kindLabel()
+                                    // snapshot nayi stored
+                                    // haalat, dirty dabbe bache
+                                    // rahenge (upar wala niyam).
+                                    refreshProviderFieldsPreservingDirty()
                                     googleLogoutButton.visibility =
                                         View.VISIBLE
                                     try {
@@ -932,17 +998,11 @@ class SettingsActivity : Activity() {
                         visibility = View.GONE
                         googleLoginButton.text =
                             "Login with Google"
-                        // Dabbe bhi logout ke baad wali
-                        // stored haalat dikhayein — warna
-                        // isi screen par login karke logout
-                        // karne ke baad agla Save purane
-                        // dabbon se login wala provider
-                        // wapas likh deta tha. Saar bhi
-                        // taaza, purani haalat nahi dikhegi.
-                        urlField.setText(settings.providerUrl)
-                        modelField.setText(settings.model)
-                        chosenKindId = settings.providerKindId
-                        kindButton.text = kindLabel()
+                        // Snapshot logout ke baad wali
+                        // stored haalat, dirty dabbe
+                        // bache rahenge (upar wala
+                        // niyam). Saar bhi taaza.
+                        refreshProviderFieldsPreservingDirty()
                         try {
                             summaryRefresh?.invoke()
                         } catch (ignored: Throwable) {
@@ -1026,10 +1086,7 @@ class SettingsActivity : Activity() {
         // warna agla Save purane dabbon se woh badlav
         // palat deta tha. Andaaz se kuch nahi badalta.
         fun refreshProviderFields() {
-            urlField.setText(settings.providerUrl)
-            modelField.setText(settings.model)
-            chosenKindId = settings.providerKindId
-            kindButton.text = kindLabel()
+            refreshProviderFieldsPreservingDirty()
         }
         chatGptLoginButton = Button(this).apply {
             text = if (settings.isChatGptLoggedIn()) {
@@ -1739,9 +1796,9 @@ class SettingsActivity : Activity() {
         // provider, Jenna page se voice) purane dabbon se
         // palat nahi jayegi. Rahasya dabbe khaali shuru
         // hote hain, unka khaali=purana niyam setter me hai.
-        var initialUrl = urlField.text?.toString().orEmpty()
-        var initialModel = modelField.text?.toString().orEmpty()
-        var initialKindId = chosenKindId
+        var initialUrl = providerSnapshot[0]
+        var initialModel = providerSnapshot[1]
+        var initialKindId = providerSnapshot[2]
         var initialAuxModel =
             auxModelField.text?.toString().orEmpty()
         var initialMoa = moaField.text?.toString().orEmpty()
@@ -1782,6 +1839,12 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             setOnClickListener {
                 try {
+                    // Login/logout ne snapshot badla ho
+                    // toh wahi asal aadhar hai — purana
+                    // initial jhootha "Saved" deta tha.
+                    initialUrl = providerSnapshot[0]
+                    initialModel = providerSnapshot[1]
+                    initialKindId = providerSnapshot[2]
                     // Sirf badla dabba likho (upar snapshot
                     // wala niyam).
                     fun saveIfChanged(
@@ -2036,6 +2099,9 @@ class SettingsActivity : Activity() {
                         initialModel =
                             modelField.text?.toString().orEmpty()
                         initialKindId = chosenKindId
+                        providerSnapshot[0] = initialUrl
+                        providerSnapshot[1] = initialModel
+                        providerSnapshot[2] = initialKindId
                         initialAuxModel =
                             auxModelField.text?.toString()
                                 .orEmpty()
@@ -2117,8 +2183,29 @@ class SettingsActivity : Activity() {
         // Google Drive backup sync card (v174 port):
         // account chuno, drive.file anumati, ek hi
         // file update, Restore/Backup Now yahi se.
+        // JennaActivity §395 wala dispatch jaal:
+        // card khula rehte tala lag jaye toh dabav
+        // (Backup/Restore/Connect) card tak
+        // pahunchega hi nahi.
+        val driveGate = object : LinearLayout(this) {
+            override fun dispatchTouchEvent(
+                event: android.view.MotionEvent
+            ): Boolean {
+                if (redirectIfLocked()) return true
+                return super.dispatchTouchEvent(event)
+            }
+
+            override fun dispatchKeyEvent(
+                event: android.view.KeyEvent
+            ): Boolean {
+                if (redirectIfLocked()) return true
+                return super.dispatchKeyEvent(event)
+            }
+        }
+        driveGate.orientation = LinearLayout.VERTICAL
+        column.addView(driveGate)
         com.radhe.assistant.memory.DriveSyncManager
-            .attachSettingsCard(this, column)
+            .attachSettingsCard(this, driveGate)
 
         val scroller = ScrollView(this).apply {
             setBackgroundColor(Theme.background)
@@ -2140,6 +2227,9 @@ class SettingsActivity : Activity() {
         requestCode: Int, resultCode: Int, data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+        // Tala laga ho toh Drive natija nahi lagega
+        // (JennaActivity wala hi niyam).
+        if (redirectIfLocked()) return
         // Drive account chunna / anumati ka natija.
         // Natija sambhalte galti aaye toh Settings
         // band nahi hogi.

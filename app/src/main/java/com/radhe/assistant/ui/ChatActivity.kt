@@ -37,6 +37,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Chat screen — app ka chehra. Saaf bulbule, saada Message dabba.
@@ -759,6 +760,10 @@ class ChatActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        try {
+            if (AppLock.isLocked(this)) VoiceEngine.stop()
+        } catch (ignored: Throwable) {
+        }
         approvalUi.attach()
         askNotificationPermissionOnce()
         // Settings me skin badli ho toh bane hue view purane rang
@@ -782,6 +787,9 @@ class ChatActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        // Peeche jaate hi boli band: jawab ki awaaz
+        // dusri app/tala ke peeche nahi bajegi.
+        try { VoiceEngine.stop() } catch (ignored: Throwable) {}
         approvalUi.detach()
         // Ask-card bhi anumati dabbe wala hi niyam: screen
         // peeche = jawab na, card band.
@@ -798,6 +806,8 @@ class ChatActivity : Activity() {
         }
         approvalUi.detach()
         cancelPendingAskCards()
+        chatSwitching = false
+        sendAfterSwitch = false
         // Sirf chat ka apna turn rukega — peeche chalta cron/
         // Telegram turn chat band hone se nahi marega.
         turnJob?.cancel()
@@ -1084,6 +1094,17 @@ class ChatActivity : Activity() {
      * draft bachane ke liye yahi dekhta hai).
      */
     private fun sendCurrentMessage(): Boolean {
+        // Lambai jaanch sabse pehle (JennaActivity
+        // wala niyam): lamba message kataar/chalte
+        // turn ko haath lagaye bina rukega, likha
+        // text dabbe me waisa hi rahega.
+        val typedNow = input.text?.toString()?.trim().orEmpty()
+        if (typedNow.length > MAX_MESSAGE_CHARS) {
+            paintStatus(
+                "Message bahut lamba hai — chhota karke bhejo"
+            )
+            return false
+        }
         if (historyLoading) {
             sendAfterHistory = true
             paintStatus("Ek pal, purani baatcheet aa rahi hai…")
@@ -1176,7 +1197,11 @@ class ChatActivity : Activity() {
             // sawaal ka na bane. Apna bulbula phir bhi banta hai.
             val ownJob = currentCoroutineContext()[Job]
             try {
-                val reply = withContext(Dispatchers.IO) {
+                // Turn seema (JennaActivity wali 20
+                // minute): atka server "Thinking"
+                // hamesha nahi latkayega.
+                val reply = withTimeoutOrNull(TURN_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
                     app.agent.reply(
                         text,
                         onStatus = { status ->
@@ -1196,7 +1221,23 @@ class ChatActivity : Activity() {
                                 if (turnJob === ownJob) paintStatus("")
                             }
                         }
-                        synchronized(streamed) { streamed.append(piece) }
+                        // Stream seema-band: bina seema
+                        // StringBuilder lamba jawab memory
+                        // me phulata rehta tha, paint
+                        // seema ke baad bhi.
+                        synchronized(streamed) {
+                            val room = MAX_STREAM_CHARS -
+                                streamed.length
+                            if (room > 0) {
+                                if (piece.length <= room) {
+                                    streamed.append(piece)
+                                } else {
+                                    streamed.append(
+                                        piece, 0, room
+                                    )
+                                }
+                            }
+                        }
                         // Agent saaf tukde hi bhejta hai —
                         // paint par poora text Main thread
                         // par dobara saaf karna (darjanon
@@ -1217,8 +1258,12 @@ class ChatActivity : Activity() {
                             lastPaintAt = now
                             lastPaintedLen = totalLen
                             val snapshot = synchronized(streamed) {
-                                if (streamed.length > 100_000) {
-                                    streamed.substring(0, 100_000) +
+                                if (streamed.length >=
+                                    MAX_STREAM_CHARS
+                                ) {
+                                    streamed.substring(
+                                        0, MAX_STREAM_CHARS
+                                    ) +
                                         "\n\n(Jawab bahut lamba tha, " +
                                         "yaha kata hua dikh raha hai.)"
                                 } else {
@@ -1236,14 +1281,48 @@ class ChatActivity : Activity() {
                         }
                     }
                 }
+                }
                 paintStatus("")
-                paintBubble(replyBubble, reply, alreadyClean = true)
-                attachReplyActions(replyBubble)
-                try {
-                    if (app.settings.voiceReply) {
-                        VoiceEngine.speak(this@ChatActivity, reply)
+                if (reply == null) {
+                    val partial = synchronized(streamed) {
+                        streamed.toString()
                     }
-                } catch (ignored: Throwable) {
+                    paintBubble(
+                        replyBubble,
+                        if (partial.isBlank()) {
+                            "Jawab me bahut der ho gayi, " +
+                                "isliye ruk gayi. Dobara " +
+                                "bolo, phir try karti hu."
+                        } else {
+                            partial + "\n\n(Jawab me " +
+                                "bahut der ho gayi, isliye " +
+                                "yahi ruk gayi.)"
+                        },
+                        alreadyClean = true
+                    )
+                    if (partial.isNotBlank()) {
+                        attachReplyActions(replyBubble)
+                    }
+                    if (turnJob === ownJob) addRetryButton()
+                } else {
+                    paintBubble(
+                        replyBubble, reply, alreadyClean = true
+                    )
+                    attachReplyActions(replyBubble)
+                    try {
+                        // Boli sirf saamne + tala khula ho
+                        // tabhi — peeche pura hua jawab
+                        // achanak nahi bolega.
+                        if (app.settings.voiceReply &&
+                            resumed &&
+                            !AppLock.isLocked(this@ChatActivity)
+                        ) {
+                            VoiceEngine.speak(
+                                this@ChatActivity, reply
+                            )
+                        }
+                    } catch (ignored: Throwable) {
+                    }
                 }
             } catch (error: CancellationException) {
                 if (turnJob === ownJob) paintStatus("")
@@ -1787,13 +1866,21 @@ class ChatActivity : Activity() {
         // rehta tha aur jawab ka intezaar pura samay band
         // rakhta tha — onPause pehle hi nikal chuka hota hai,
         // use band karne wala koi nahi aata tha.
-        if (isFinishing || isDestroyed || !resumed) {
+        if (isFinishing || isDestroyed || !resumed ||
+            try {
+                AppLock.isLocked(this@ChatActivity)
+            } catch (ignored: Throwable) {
+                true
+            }
+        ) {
             return@withContext null
         }
+        val shownAtMs = android.os.SystemClock.elapsedRealtime()
         val answer = CompletableDeferred<String?>()
         lateinit var cardRef: LinearLayout
         lateinit var submitRef: Button
         var cancelAsk: (() -> Unit)? = null
+        var lockWatch: android.os.Handler? = null
         try {
             val card = LinearLayout(this@ChatActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1900,6 +1987,28 @@ class ChatActivity : Activity() {
             }
             submit.setOnClickListener {
                 if (cardDone) return@setOnClickListener
+                // Tap-through jaal (ApprovalUi wala):
+                // card achanak khule toh neeche ka tap
+                // seedha Submit par na pade — pehle
+                // 800ms submit nahi lagega, card waisa
+                // hi rahega.
+                if (android.os.SystemClock.elapsedRealtime() -
+                    shownAtMs < 800L
+                ) {
+                    return@setOnClickListener
+                }
+                // Tala lag gaya ho toh jawab nahi jayega.
+                if (try {
+                        AppLock.isLocked(this@ChatActivity)
+                    } catch (ignored: Throwable) {
+                        true
+                    }
+                ) {
+                    disableCard()
+                    submit.text = "Cancelled"
+                    answer.complete(null)
+                    return@setOnClickListener
+                }
                 val chosen = if (multiSelect) {
                     options.filterIndexed { i, _ -> picked[i] }
                 } else {
@@ -1941,6 +2050,35 @@ class ChatActivity : Activity() {
             }
             cancelAsk = cancelCard
             pendingAskCancels.add(cancelCard)
+            // Tala lagte hi card band (ApprovalUi
+            // dabbe wala hi pahra): screen saamne
+            // rehte tala lage toh purana sawaal
+            // jawab nahi lega.
+            val watchHandler = android.os.Handler(
+                android.os.Looper.getMainLooper()
+            )
+            lockWatch = watchHandler
+            lateinit var poll: Runnable
+            poll = Runnable {
+                try {
+                    if (answer.isCompleted) {
+                        // Jawab mil gaya, pahra khatm.
+                    } else if (!resumed || isFinishing ||
+                        isDestroyed ||
+                        try {
+                            AppLock.isLocked(this@ChatActivity)
+                        } catch (ignored: Throwable) {
+                            true
+                        }
+                    ) {
+                        cancelCard()
+                    } else {
+                        watchHandler.postDelayed(poll, 500L)
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+            watchHandler.postDelayed(poll, 500L)
             scroller.post { scroller.fullScroll(ScrollView.FOCUS_DOWN) }
         } catch (error: Throwable) {
             CrashRecorder.record(this@ChatActivity, "Chat.askCard", error)
@@ -1967,6 +2105,10 @@ class ChatActivity : Activity() {
             }
             throw error
         } finally {
+            try {
+                lockWatch?.removeCallbacksAndMessages(null)
+            } catch (ignored: Throwable) {
+            }
             cancelAsk?.let { pendingAskCancels.remove(it) }
         }
     }
@@ -2114,9 +2256,24 @@ class ChatActivity : Activity() {
                             val app = AssistantApp.from(this@ChatActivity)
                             // Turn rukne tak ruko — warna mitne ke
                             // baad aadha jawab wapas jud jata tha.
-                            turnJob?.cancelAndJoin()
-                            val done = withContext(Dispatchers.IO) {
-                                app.sessions.clearCurrentChat()
+                            // Join seema-band (JennaActivity
+                            // wali 5 second): seema paar ho
+                            // toh delete hoga hi nahi aur
+                            // imaandar fail dikhega, chat
+                            // badalna hamesha ke liye atka
+                            // nahi rahega (finally).
+                            val joined = withTimeoutOrNull(
+                                5_000L
+                            ) {
+                                turnJob?.cancelAndJoin()
+                                true
+                            } ?: false
+                            val done = if (!joined) {
+                                false
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    app.sessions.clearCurrentChat()
+                                }
                             }
                             if (done) {
                                 historyGeneration++
@@ -2852,6 +3009,11 @@ class ChatActivity : Activity() {
     }
 
     companion object {
+        // JennaActivity wali hi seemaen: message
+        // 20k, stream paint 100k, turn 20 minute.
+        private const val MAX_MESSAGE_CHARS = 20_000
+        private const val MAX_STREAM_CHARS = 100_000
+        private const val TURN_TIMEOUT_MS = 20 * 60_000L
         private const val REQUEST_SPEECH = 77
         private const val REQUEST_NOTIFICATIONS = 78
         private const val REQUEST_PHOTO = 79

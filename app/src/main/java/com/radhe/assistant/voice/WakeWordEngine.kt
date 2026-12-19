@@ -947,7 +947,11 @@ object WakeWordEngine {
                 }
                 val ctx = appContext
                 if (ctx != null) {
-                    for (text in heard) {
+                    // Sirf pehli (sabse pakki) parikalpana:
+                    // peeche wali kam-bharose wali me wake
+                    // shabd milna galat jagna tha.
+                    val text = heard.firstOrNull()
+                    if (text != null) {
                         val command = matchWake(ctx, text)
                         if (command != null) {
                             onWake(ctx, command)
@@ -1215,17 +1219,27 @@ object WakeWordEngine {
         val base = mutableListOf(phrase)
         if (phrase == "hey jenna" || phrase == "jenna") {
             // hi-IN pehchan aksar Devanagari ya alag roop deti hai.
+            // Khaali naam ("जेना") sirf tab jab chuna
+            // shabd khud khaali naam ho — "hey jenna"
+            // chuna ho toh aam baat me naam aane se
+            // jagna nahi chahiye.
             base += listOf(
                 "hey jenna", "hello jenna", "ok jenna", "hi jenna",
-                "हे जेना", "हेलो जेना", "जेना", "जैना", "हे जैना"
+                "हे जेना", "हेलो जेना", "हे जैना"
             )
+            if (phrase == "jenna") {
+                base += listOf("जेना", "जैना")
+            }
         }
         if (phrase == "hey assistant" || phrase == "assistant") {
             // Purana stored shabd bhi chalta rahe.
             base += listOf(
                 "hey assistant", "hello assistant", "ok assistant",
-                "हे असिस्टेंट", "हेलो असिस्टेंट", "असिस्टेंट"
+                "हे असिस्टेंट", "हेलो असिस्टेंट"
             )
+            if (phrase == "assistant") {
+                base += listOf("असिस्टेंट")
+            }
         }
         // Lambe roop pehle, taaki baad ka kaam sahi kate.
         return base.distinct().sortedByDescending { it.length }

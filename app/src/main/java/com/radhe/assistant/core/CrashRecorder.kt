@@ -241,13 +241,20 @@ object CrashRecorder {
                 }
             }.let { BoundedRead.takeSafe(it, 8000) }
             try {
-                File(context.filesDir, fileName).writeText(text)
+                // AtomicWrite: symlink ke paar likhai
+                // nahi hogi (rename link ko hi badalta
+                // hai, bahar ki file achhuti rahegi).
+                AtomicWrite.text(
+                    File(context.filesDir, fileName), text
+                )
             } catch (ignored: Throwable) {
             }
             if (external) {
                 try {
                     context.getExternalFilesDir(null)?.let { dir ->
-                        File(dir, fileName).writeText(text)
+                        AtomicWrite.text(
+                            File(dir, fileName), text
+                        )
                     }
                 } catch (ignored: Throwable) {
                 }
@@ -296,13 +303,15 @@ object CrashRecorder {
                         // shown-bhandaar me waisi ki waisi
                         // aa jati thi (asal report 8k ki
                         // hi hoti hai).
-                        shown.writeText(
+                        AtomicWrite.text(
+                            shown,
                             BoundedRead.fileText(file, 262_144)
                         )
                         file.delete()
                     }
                     external?.exists() == true -> {
-                        shown.writeText(
+                        AtomicWrite.text(
+                            shown,
                             BoundedRead.fileText(
                                 external, 262_144
                             )

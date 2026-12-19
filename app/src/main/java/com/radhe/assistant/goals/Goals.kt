@@ -621,10 +621,25 @@ class GoalDeleteTool(private val context: Context) : Tool {
         }
     }
 
-    // Dabbe wala goal id token me bandha hai: dabba khula
-    // rehte goal_add (bina anumati) naya milta-julta goal
-    // jod de toh naam-milan naye goal ko hata sakta tha,
-    // jabki dabbe me purana dikha tha.
+    // Dabbe wala goal id + dikhe hue title/detail/
+    // note ka hash-pin token me bandha hai
+    // (cron_delete wala hi jaal): dabba khula rehte
+    // goal_add naya milta-julta goal jod de, wahi id
+    // dusre goal ki ho jaye (restore swap) ya
+    // title/detail/note badal jaye toh purani haan
+    // naye goal ko nahi hatayegi.
+    private fun pinOf(goal: Goal): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(
+                listOf(
+                    goal.id.toString(), goal.title,
+                    goal.detail, goal.done.toString()
+                ).plus(goal.notes)
+                    .joinToString("\n")
+                    .toByteArray(Charsets.UTF_8)
+            )
+            .joinToString("") { "%02x".format(it) }
+
     override suspend fun prepareApproval(
         argsJson: String
     ): com.radhe.assistant.tools.PreparedApproval {
@@ -638,7 +653,9 @@ class GoalDeleteTool(private val context: Context) : Tool {
                 "Yeh goal hamesha ke liye hatana hai:\n\n" +
                     describe(goal)
             },
-            token = goal?.id?.toString() ?: ""
+            token = goal?.let {
+                it.id.toString() + "\n" + pinOf(it)
+            } ?: ""
         )
     }
 
@@ -647,12 +664,35 @@ class GoalDeleteTool(private val context: Context) : Tool {
         prepared: com.radhe.assistant.tools.PreparedApproval
     ): String {
         val token = prepared.token ?: return run(argsJson)
-        val id = token.toLongOrNull()
-            ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
-        val goal = GoalStore.deleteById(context, id)
+        val id = token.substringBefore("\n").toLongOrNull()
+        val pin = token.substringAfter("\n", "")
+        if (id == null || pin.isEmpty()) {
+            return "Anumati ke beech goal badal gaya, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara bolo, nayi anumati lagegi."
+        }
+        // Khoj + pin jaanch + mitana ek hi store-taale
+        // me (cron_delete wala hi tareeka).
+        var pinMismatch = false
+        val goal = GoalStore.locked {
+            val current = GoalStore.load(context)
+                .firstOrNull { it.id == id }
+            if (current == null || pinOf(current) != pin) {
+                pinMismatch = true
+                null
+            } else {
+                GoalStore.deleteById(context, id)
+            }
+        }
+        if (pinMismatch) {
+            return "Anumati ke beech goal badal gaya, " +
+                "isliye purani haan yahan nahi chalegi. " +
+                "Dobara bolo, nayi anumati lagegi."
+        }
+        val deleted = goal
             ?: return "Woh goal nahi mila — pehle goal_list se naam jaancho."
         return "Goal hataya gaya: " +
-            SecretGuard.scrub(PromptFence.strip(goal.title))
+            SecretGuard.scrub(PromptFence.strip(deleted.title))
     }
 
     override suspend fun run(argsJson: String): String {
