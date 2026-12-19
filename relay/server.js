@@ -656,12 +656,21 @@ async function handlePairClaim(req, res) {
   // Jawab raaste me kat jaye toh code mar chuka hota
   // tha aur chaabi kho jati thi (asal me hua:
   // IncompleteRead, code consumed). Isliye pehle
-  // claim ke baad 2 minute grace: wahi IP wahi code
-  // dobara claim karke wahi chaabi le sakta hai.
-  // Dusra IP grace me bhi nahi le payega; grace
-  // khatam hote hi entry sweeper se mit jati hai.
+  // claim ke baad 2 minute grace: wahi client wahi
+  // code dobara claim karke wahi chaabi le sakta
+  // hai. Pehchan IP se nahi hoti (Muse ka bahar
+  // wala IP har connection par badalta hai, jaancha
+  // gaya) — client pehle claim me ek nonce bhejta
+  // hai, grace wala claim wahi nonce maangta hai.
+  // Sirf code dekhne wala grace me nahi le payega.
+  const nonce = String((data && data.nonce) || "");
+  const nonceHash = nonce.length >= 16
+    ? crypto.createHash("sha256").update(nonce)
+        .digest("hex")
+    : null;
   if (entry.claimedAt) {
-    if (entry.claimedIp === ip &&
+    if (entry.claimNonceHash && nonceHash &&
+        entry.claimNonceHash === nonceHash &&
         now - entry.claimedAt < 120_000) {
       return sendJson(res, 200,
         { ok: true, chaabi: entry.chaabi });
@@ -672,7 +681,7 @@ async function handlePairClaim(req, res) {
     });
   }
   entry.claimedAt = now;
-  entry.claimedIp = ip;
+  entry.claimNonceHash = nonceHash;
   entry.expiresAt = Math.min(entry.expiresAt, now + 120_000);
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
