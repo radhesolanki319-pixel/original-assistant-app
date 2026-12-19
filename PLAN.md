@@ -21673,3 +21673,86 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §419 Drive pin loop + archive magic + import dedup + door notStarted + anumati decode (2026-12-19 shaam)
+
+Do-agent audit ke 6 pakke jaal band (design/boli/
+persona achhuta).
+
+- **Drive force-overwrite loop:** nayi-cloud par
+  "Haan, backup karo" ka pin purane prefs samay
+  (t1) se bandhta tha, cloud t2 se takra kar har
+  baar fail, prefs kabhi aage nahi — loop.
+  Ab pin-mismatch par dekhi cloud pehchan
+  (newest id + samay) pin-base ban jati hai;
+  agli haan usi haal ko pin karegi, uske baad
+  ka badlav phir rokega. Restore-check khada
+  rehta hai, auto-sync bina haan nahi kuchlega.
+- **Naam-badla archive:** enrich scan sirf naam
+  se archive pehchanta tha — data.bin ke andar
+  deflated .env kachche scrub se bach kar
+  Drive/Downloads ja sakta tha. Ab 512-byte
+  head par archiveMagic sniff (tar ustar 257
+  par hai), magic mile toh naam kuch bhi ho
+  archive scan + 32MB seema, paar = entry giri.
+- **Chat import dedup:** export title kachcha,
+  import normalize + createdAt clamp karke
+  lookup — ajib title par ek baar, bhavishya
+  createdAt par har restore duplicate session.
+  Ab normalizeChatTitle dono taraf, lookup
+  kachche createdAt se, insert normalized
+  title + kachcha createdAt.
+- **Door notStarted:** screen seva-band mana
+  idempotency cache me atkta tha — seva chalu
+  karke wahi chaabi retry par bhi purana mana
+  replay, tap kabhi nahi. dispatchAuthed ab
+  DispatchResult deta hai, seva-band (aur
+  music budget-khatam) mana notStarted — nishan
+  hat-ta hai, retry asal chalegi. Pakke
+  validation mana cache me hi (transient nahi).
+- **Door per-IP seema:** comment 2, check
+  n>=1 tha — dusri saath-wali pre-auth
+  connection 429. Ab n>=2, stale slot
+  comment 16 ke hisaab se theek.
+- **MCP/plugin anumati decode:** anumati dabba
+  kachcha argsJson dikhata tha — \uXXXX aur
+  duplicate key asal mulya chhupate the.
+  Ab execution wale parser se decoded
+  field-linein, duplicate par aakhri mulya
+  hi, bidi/control escape me. Decoded roop
+  8000 me poora na aaye/depth>64/ajnabi JSON
+  toh prepareApproval abort + run guard —
+  kata dikha kar haan kabhi nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1465 class.
+git diff --check saaf. MCP/plugin helper
+alag test bhi pass (duplicate/escape/bidi/
+seema/depth).
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§419 agle ek-saath
+build me jayenge, v188 band-haalat awaaz
+proof pehle. Push se pehle origin/master
+ke 3 relay commit se merge lagega.
+Bache jaal: Drive resumable upload (>5MB
+zip phone test pehle), cloud worker
+Idempotency-Key (worker repo), cloud_run
+worker authentication (user faisla), Muse
+door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore
+repo me tracked + password build file me
+(user faisla), cf-connecting-ip live jaanch
+(push ke baad), widget Settings-task phone
+jaanch, ambiguous-POST dohra kharcha (user
+faisla), share-draft nishan (design faisla),
+SessionDb schema badlav se pehle migration
+(latent), same-URL DOM badlav par
+browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

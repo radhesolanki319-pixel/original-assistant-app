@@ -2119,9 +2119,49 @@ object DriveSyncManager {
                     newest.modifiedAtMs > 0L &&
                     newest.modifiedAtMs != forcePinMs))
         ) {
-            store.edit()
-                .putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
-                .commit()
+            // Dekhi hui nayi haal hi pin ka naya
+            // aadhar banao, warna loop tha: agli
+            // haan phir purani prefs pehchan
+            // (purana samay) par bandhti, cloud
+            // usse nayi rehti, aur har koshish
+            // wahi mismatch par fail hoti —
+            // prefs kabhi aage badhte hi nahi
+            // the. Ab agli haan isi dekhi haal
+            // par bandhegi aur wohi kuchlegi jo
+            // user ko bataya gaya; iske baad
+            // aur badlav aaye toh phir rukega
+            // aur aadhar phir aage badhega —
+            // har badlav par ek nayi haan,
+            // loop nahi. newest ki id isliye
+            // (purani chosen ki nahi): agli
+            // baar chosen bhi stored id se wahi
+            // sabse nayi file hogi, toh pin ki
+            // id aur samay ek hi file ke honge
+            // aur PATCH bhi usi par hoga jise
+            // kuchalne ki haan mili. Restore-
+            // check khada rehta hai, isliye
+            // auto-sync bina haan ke phir bhi
+            // nahi kuchlega. Samay na mile
+            // (<=0) toh purana pin waisa hi —
+            // use mitaane se jaanch kamzor
+            // hoti, aur samay-jaanch waise bhi
+            // sirf pakke samay par lagti hai.
+            store.edit().apply {
+                putBoolean(KEY_NEEDS_RESTORE_CHECK, true)
+                if (newest != null &&
+                    newest.id.isNotBlank()
+                ) {
+                    putString(KEY_FILE_ID, newest.id)
+                }
+                if (newest != null &&
+                    newest.modifiedAtMs > 0L
+                ) {
+                    putLong(
+                        KEY_CLOUD_MODIFIED_AT,
+                        newest.modifiedAtMs
+                    )
+                }
+            }.commit()
             throw IllegalStateException(
                 "Haan ke baad Drive wali backup " +
                     "badal gayi hai (dusra phone?) — " +

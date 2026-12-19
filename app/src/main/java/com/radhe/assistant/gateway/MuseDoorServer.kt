@@ -69,7 +69,7 @@ object MuseDoorServer {
     /**
      * Dispatch ka natija. [notStarted] sach matlab
      * kaam shuru hi nahi hua (chaabi/epoch/busy/
-     * deadline mana) — relay aisi maang ko
+     * deadline/seva-band mana) — relay aisi maang ko
      * idempotency cache/dedup me nahi rakhega,
      * wahi chaabi se asal retry chal sakegi. Kaam
      * shuru hone ke baad ka natija (outcome_unknown
@@ -689,7 +689,7 @@ object MuseDoorServer {
     }
 
     private fun handle(context: Context, client: Socket, gen: Long) {
-        // Pre-auth per-IP seema 2 (kul slot 8 hi hain):
+        // Pre-auth per-IP seema 2 (kul slot 16 hi hain):
         // ek pata slow-header/bina-chaabi connection
         // bhar kar asal Muse ko bahar nahi rakhega.
         // Chaabi sahi hote hi ginati chhut jati hai —
@@ -697,7 +697,7 @@ object MuseDoorServer {
         val preAuthKey = client.inetAddress?.hostAddress ?: "?"
         val preAuthHeld = synchronized(preAuthByIp) {
             val n = preAuthByIp[preAuthKey] ?: 0
-            if (n >= 1) {
+            if (n >= 2) {
                 false
             } else {
                 preAuthByIp[preAuthKey] = n + 1
@@ -736,7 +736,7 @@ object MuseDoorServer {
             }
             client.soTimeout = 30_000
             // Header ki seema chhoti: bina chaabi wali
-            // slow connection 8 ke 8 slot lambe samay
+            // slow connection 16 ke 16 slot lambe samay
             // tak rok kar asal Muse ko bahar nahi rakh
             // sakti. Asal Muse header turant bhejti hai.
             val deadline = System.currentTimeMillis() + 5_000L
@@ -1025,7 +1025,7 @@ object MuseDoorServer {
                 ?.let { return it }
         }
         // Ek saath kaam ki seema: relay raasta socket
-        // wale 8 slots ko bypass karta tha, har maang
+        // wale 16 slots ko bypass karta tha, har maang
         // naya thread banati thi. Message ek hi chale
         // (agent turn ek hai), baaki kaam kul 4.
         val gate = if (path == "/muse/message") {
@@ -1150,7 +1150,10 @@ object MuseDoorServer {
                         ).toString()
                 )
             } else {
-                DispatchResult(result.first, result.second)
+                // notStarted waisa hi aage: seva-band/
+                // budget-khatam mana cache me nahi
+                // atkega, wahi chaabi retry chalegi.
+                result
             }
             if (useIdem) {
                 completeDoorSeen(
@@ -1174,7 +1177,7 @@ object MuseDoorServer {
         epoch: Long,
         deadlineMs: Long,
         isCancelled: () -> Boolean = { false }
-    ): Pair<Int, String> {
+    ): DispatchResult {
         return when {
             // /status aur / bhi wahi haalat — Muse
             // pehle wahi try karti hai, khaali/404 par
@@ -1183,41 +1186,52 @@ object MuseDoorServer {
             method == "GET" && (path == "/muse/status" ||
                 path == "/status" || path == "/" ||
                 path == "/muse/health") ->
-                200 to status(context).toString()
+                DispatchResult(200, status(context).toString())
             method == "POST" && path == "/muse/music" ->
-                200 to music(
+                music(
                     context, body, deadlineMs, epoch,
                     isCancelled
-                ).toString()
+                )
             method == "POST" && path == "/muse/open-app" ->
-                200 to openApp(
-                    context, body, epoch, deadlineMs,
-                    isCancelled
-                ).toString()
+                DispatchResult(
+                    200,
+                    openApp(
+                        context, body, epoch, deadlineMs,
+                        isCancelled
+                    ).toString()
+                )
             method == "GET" && path == "/muse/notifications" ->
-                200 to notifications(context).toString()
+                DispatchResult(
+                    200, notifications(context).toString()
+                )
             method == "GET" && path == "/muse/files" ->
-                200 to files(query).toString()
+                DispatchResult(200, files(query).toString())
             method == "GET" && path == "/muse/file" ->
-                200 to fileRead(query).toString()
+                DispatchResult(200, fileRead(query).toString())
             method == "POST" && path == "/muse/message" ->
-                200 to message(
-                    context, body, remoteKey, epoch,
-                    deadlineMs, isCancelled
-                ).toString()
+                DispatchResult(
+                    200,
+                    message(
+                        context, body, remoteKey, epoch,
+                        deadlineMs, isCancelled
+                    ).toString()
+                )
             method == "POST" && path == "/muse/screen" ->
-                200 to screen(
+                screen(
                     body, epoch, deadlineMs, isCancelled
-                ).toString()
-            else -> 404 to errorJson(
-                "Darwaza nahi mila: " +
-                    "${PromptFence.strip(method)} " +
-                    PromptFence.strip(path) +
-                    ". Sahi raaste: GET /muse/status, " +
-                    "POST /muse/music, POST /muse/open-app, " +
-                    "GET /muse/notifications, " +
-                    "GET /muse/files, POST /muse/message, " +
-                    "POST /muse/screen."
+                )
+            else -> DispatchResult(
+                404,
+                errorJson(
+                    "Darwaza nahi mila: " +
+                        "${PromptFence.strip(method)} " +
+                        PromptFence.strip(path) +
+                        ". Sahi raaste: GET /muse/status, " +
+                        "POST /muse/music, POST /muse/open-app, " +
+                        "GET /muse/notifications, " +
+                        "GET /muse/files, POST /muse/message, " +
+                        "POST /muse/screen."
+                )
             )
         }
     }
@@ -1264,15 +1278,21 @@ object MuseDoorServer {
         deadlineMs: Long,
         epoch: Long,
         isCancelled: () -> Boolean = { false }
-    ): JSONObject {
+    ): DispatchResult {
         val action = try {
             JSONObject(body).optString("action").trim().lowercase()
         } catch (ignored: Throwable) {
             ""
         }
         if (action !in MUSIC_ACTIONS) {
-            return JSONObject().put("ok", false)
-                .put("error", "Music ka yeh kaam samajh nahi aaya.")
+            return DispatchResult(
+                200,
+                JSONObject().put("ok", false)
+                    .put(
+                        "error",
+                        "Music ka yeh kaam samajh nahi aaya."
+                    ).toString()
+            )
         }
         val budget = musicBudgetMs(deadlineMs)
         // Tool ko monotonic antim ghadi do — seedhi
@@ -1329,7 +1349,13 @@ object MuseDoorServer {
             // outcome_unknown nahi lagega.
             out.put("outcome_unknown", true)
         }
-        return out
+        // Budget khatam par tool chala hi nahi, koi
+        // asar nahi hua — notStarted, wahi chaabi
+        // se retry chalegi, mana cache me nahi atkega.
+        return DispatchResult(
+            200, out.toString(),
+            notStarted = budget <= 0L
+        )
     }
 
     private fun openApp(
@@ -1403,6 +1429,22 @@ object MuseDoorServer {
     }
 
     /**
+     * Screen mana: status wahi 200, body wahi
+     * ok:false + error. [notStarted] sirf seva-band
+     * jaise asthayi mana par — galat maang wala
+     * mana pakka hai, woh cache me hi rahega.
+     */
+    private fun screenMana(
+        error: String,
+        notStarted: Boolean = false
+    ): DispatchResult = DispatchResult(
+        200,
+        JSONObject().put("ok", false)
+            .put("error", error).toString(),
+        notStarted = notStarted
+    )
+
+    /**
      * Screen padho/chalao (user ka phone-control order).
      * Asal kaam ScreenControlService ka hai — usi ke rahasya
      * jaal (password/OTP/card dabba padhna/type dono mana)
@@ -1415,31 +1457,35 @@ object MuseDoorServer {
         epoch: Long,
         deadlineMs: Long,
         isCancelled: () -> Boolean = { false }
-    ): JSONObject {
+    ): DispatchResult {
         val stillValid = {
             epoch == doorEpoch && !isCancelled()
         }
         val json = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
-            return JSONObject().put("ok", false)
-                .put("error", "Screen ki maang samajh nahi aayi.")
+            return screenMana("Screen ki maang samajh nahi aayi.")
         }
         val action = json.optString("action").trim().lowercase()
         if (action !in SCREEN_ACTIONS) {
-            return JSONObject().put("ok", false).put(
-                "error",
+            return screenMana(
                 "Screen ka yeh kaam samajh nahi aaya. " +
                     "Sahi action: read, tap_text, tap_xy, " +
                     "type, scroll, global."
             )
         }
         val service = ScreenControlService.instance
-            ?: return JSONObject().put("ok", false).put(
-                "error",
+            // Seva band: kaam shuru hi nahi hua, koi
+            // asar nahi. notStarted taaki mana
+            // idempotency cache me na atke — user
+            // seva chalu kare toh wahi chaabi se
+            // retry asal me chale, purana mana
+            // replay na ho.
+            ?: return screenMana(
                 "Screen control seva band hai. Phone ki " +
                     "Settings > Accessibility me Jenna ki " +
-                    "screen seva chalu karo, phir try karo."
+                    "screen seva chalu karo, phir try karo.",
+                notStarted = true
             )
         // Input seema pehle, seva baad me — badi/ajnabi
         // maang seva tak jaye hi nahi.
@@ -1450,15 +1496,13 @@ object MuseDoorServer {
         when (action) {
             "tap_text" -> {
                 if (text.isBlank()) {
-                    return JSONObject().put("ok", false)
-                        .put("error", "Tap ke liye text khaali hai.")
+                    return screenMana("Tap ke liye text khaali hai.")
                 }
                 if (text.length > 200) {
                     // Chup-chaap kaat kar aadha text
                     // khojna galat cheez daba sakta tha
                     // — saaf mana, kaata nahi gaya.
-                    return JSONObject().put("ok", false).put(
-                        "error",
+                    return screenMana(
                         "Tap ka text bahut lamba hai " +
                             "(200 akshar se zyada) — " +
                             "chhota karke bhejo, kaata " +
@@ -1467,23 +1511,20 @@ object MuseDoorServer {
                 }
             }
             "tap_xy" -> if (x !in 0..10_000 || y !in 0..10_000) {
-                return JSONObject().put("ok", false).put(
-                    "error",
+                return screenMana(
                     "Tap ka bindu sahi nahi hai (x, y " +
                         "0 se 10000 ke beech do)."
                 )
             }
             "type" -> {
                 if (text.isEmpty()) {
-                    return JSONObject().put("ok", false)
-                        .put("error", "Type ke liye text khaali hai.")
+                    return screenMana("Type ke liye text khaali hai.")
                 }
                 if (text.length > 4_000) {
                     // Aadha text likh kar ok bolna
                     // jhoothi haan hai — saaf mana,
                     // kuch likha nahi gaya.
-                    return JSONObject().put("ok", false).put(
-                        "error",
+                    return screenMana(
                         "Type ka text bahut lamba hai " +
                             "(4,000 akshar se zyada) — " +
                             "tukdo me bhejo, kaata hua " +
@@ -1492,8 +1533,7 @@ object MuseDoorServer {
                 }
             }
             "global" -> if (name !in SCREEN_GLOBAL_ACTIONS) {
-                return JSONObject().put("ok", false).put(
-                    "error",
+                return screenMana(
                     "Phone ka yeh button samajh nahi aaya. " +
                         "Sahi name: back, home, recents, " +
                         "notifications."
@@ -1513,14 +1553,13 @@ object MuseDoorServer {
         // der se pahunchi maang galat (banking) app me
         // ghus sakti thi. Pehle read karke package lo.
         if (action != "read" && expectedPackage == null) {
-            return JSONObject().put("ok", false).put(
-                "error",
+            return screenMana(
                 "expected_package lazmi hai — pehle " +
                     "screen read karke saamne wali app " +
                     "ka package bhejo."
             )
         }
-        return try {
+        val out = try {
             runBlocking {
                 withTimeoutOrNull(
                     cappedBudgetMs(deadlineMs, 15_000L)
@@ -1599,6 +1638,7 @@ object MuseDoorServer {
             JSONObject().put("ok", false)
                 .put("error", "Screen control nahi chala.")
         }
+        return DispatchResult(200, out.toString())
     }
 
     /**

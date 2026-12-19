@@ -651,6 +651,182 @@ private fun readBounded(
 private fun pluginDialogLine(text: String): String =
     text.replace(Regex("\\s+"), " ").trim()
 
+/**
+ * Args dabbe me decode karke (MCP wala hi niyam):
+ * kachcha JSON dikhane par \uXXXX escape ke
+ * peeche asal mulya chhup jata tha (plugin
+ * decode karke wahi chalata hai), aur dohra key
+ * bhi — pehla benign dikhta, asal me aakhri wala
+ * chalta tha. Wahi parser jo chalane me lagta
+ * hai (run wala JSONObject), isliye dohra key
+ * aakhri mulya ke saath ek hi baar dikhega.
+ * String bandhe hue (quoted) hain aur andar ki
+ * nayi kataar/control/bidi akshar escape me
+ * hain — warna decode hua mulya nakli
+ * field-kataar bana kar asal args chhupa sakta
+ * tha. Poora roop 8000 akshar me na aaye (ya
+ * JSON object hi na ho) toh dusra hissa false:
+ * kata dikha kar haan lena jhoothi anumati hai
+ * (§409 wala niyam), isliye dabba khulega hi
+ * nahi aur run bhi mana karega.
+ */
+private fun pluginArgsDisplay(
+    argsJson: String
+): Pair<String, Boolean> {
+    if (argsJson.length > 8_000) {
+        return "(args 8000 akshar seema se bade " +
+            "hain — poore dabbe me nahi dikh " +
+            "sakte, haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    val args = try {
+        JSONObject(argsJson.ifBlank { "{}" })
+    } catch (ignored: Throwable) {
+        return "(args sahi JSON object nahi " +
+            "hain — haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    if (args.length() == 0) {
+        return "(koi args nahi)" to true
+    }
+    val out = StringBuilder()
+    var showable = true
+    fun add(text: String) {
+        if (out.length + text.length > 8_000) {
+            showable = false
+        } else if (showable) {
+            out.append(text)
+        }
+    }
+    fun quoted(text: String) {
+        add("\"")
+        var index = 0
+        while (index < text.length) {
+            val codePoint =
+                Character.codePointAt(text, index)
+            val width = Character.charCount(codePoint)
+            when {
+                codePoint == '"'.code -> add("\\\"")
+                codePoint == '\\'.code -> add("\\\\")
+                codePoint == '\n'.code -> add("\\n")
+                codePoint == '\r'.code -> add("\\r")
+                codePoint == '\t'.code -> add("\\t")
+                codePoint == 0x08 -> add("\\b")
+                codePoint == 0x0C -> add("\\f")
+                codePoint < 0x20 ||
+                    codePoint == 0x7F ||
+                    codePoint in 0x200B..0x200F ||
+                    codePoint == 0xFEFF ||
+                    codePoint == 0x00AD ||
+                    codePoint == 0x2060 ||
+                    codePoint in 0x202A..0x202E ||
+                    codePoint in 0x2066..0x2069 ||
+                    codePoint in 0xE0000..0xE007F ||
+                    codePoint in 0xFE00..0xFE0F ||
+                    codePoint in 0xE0100..0xE01EF ||
+                    codePoint in 0xD800..0xDFFF ||
+                    codePoint == 0x0085 ||
+                    codePoint == 0x2028 ||
+                    codePoint == 0x2029 ||
+                    codePoint == 0x061C ||
+                    Character.getType(codePoint) ==
+                        Character.FORMAT.toInt() -> {
+                    // Adrishya/disha-badalne wala
+                    // akshar escape me dikhe —
+                    // dialogSafe use hata deta,
+                    // asal mulya chhup jata.
+                    val units =
+                        Character.toChars(codePoint)
+                    for (unit in units) {
+                        add(
+                            "\\u" + unit.code
+                                .toString(16)
+                                .uppercase()
+                                .padStart(4, '0')
+                        )
+                    }
+                }
+                else -> add(
+                    text.substring(index, index + width)
+                )
+            }
+            index += width
+        }
+        add("\"")
+    }
+    fun keysOf(value: JSONObject): List<String> {
+        val keys = mutableListOf<String>()
+        val iterator = value.keys()
+        while (iterator.hasNext()) {
+            keys.add(iterator.next())
+        }
+        return keys
+    }
+    fun render(value: Any?, depth: Int) {
+        if (depth > 64) {
+            showable = false
+            return
+        }
+        when (value) {
+            is JSONObject -> {
+                val keys = keysOf(value)
+                if (keys.isEmpty()) {
+                    add("{}")
+                } else {
+                    add("{\n")
+                    keys.forEachIndexed { index, key ->
+                        add("  ".repeat(depth + 1))
+                        quoted(key)
+                        add(": ")
+                        render(value.opt(key), depth + 1)
+                        if (index < keys.size - 1) {
+                            add(",")
+                        }
+                        add("\n")
+                    }
+                    add("  ".repeat(depth))
+                    add("}")
+                }
+            }
+            is JSONArray -> {
+                if (value.length() == 0) {
+                    add("[]")
+                } else {
+                    add("[\n")
+                    for (index in 0 until value.length()) {
+                        add("  ".repeat(depth + 1))
+                        render(value.opt(index), depth + 1)
+                        if (index < value.length() - 1) {
+                            add(",")
+                        }
+                        add("\n")
+                    }
+                    add("  ".repeat(depth))
+                    add("]")
+                }
+            }
+            is String -> quoted(value)
+            is Number, is Boolean ->
+                add(value.toString())
+            JSONObject.NULL, null -> add("null")
+            else -> showable = false
+        }
+    }
+    keysOf(args).forEachIndexed { index, key ->
+        if (index > 0) add("\n")
+        quoted(key)
+        add(": ")
+        render(args.opt(key), 0)
+    }
+    if (!showable) {
+        return "(args decode karke poore dabbe " +
+            "me nahi dikh sakte (8000 akshar " +
+            "seema) — haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    return out.toString() to true
+}
+
 /** Plugin ke tools agent ke auzaar bankar — har call par anumati. */
 fun pluginTools(context: Context): List<Tool> = try {
     PluginStore.list(context).flatMap { plugin ->
@@ -686,19 +862,43 @@ class PluginRemoteTool(
             "(${pluginDialogLine(spec.url)})\n" +
             "Plugin ke anusaar yeh tool: " +
             pluginDialogLine(spec.description.take(500)) +
-            "\n\nArgs bahar jayenge:\n\n" +
-            if (argsJson.length > 8_000) {
-                argsJson.take(8_000) +
-                    "\n…(args seema se bade hain — haan " +
-                    "par bhi tool nahi chalega)"
-            } else {
-                argsJson
-            }
+            "\n\nArgs bahar jayenge (decode karke, " +
+            "asal mulya):\n\n" +
+            pluginArgsDisplay(argsJson).first
+
+    // Poora decode roop dabbe me na aaye toh dabba
+    // khule hi nahi (§409 / backup wala niyam) —
+    // kata dikha kar haan jhoothi anumati hai.
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval =
+        if (pluginArgsDisplay(argsJson).second) {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
+        } else {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Args anumati dabbe me " +
+                    "poore decode karke nahi dikh " +
+                    "sakte, isliye plugin nahi " +
+                    "chalaya. Chhote aur saaf JSON " +
+                    "args se dobara try karo."
+            )
+        }
 
     override suspend fun run(argsJson: String): String {
         if (argsJson.length > 8_000) {
             return "Args hadd se bade hain (8000 akshar seema) " +
                 "— plugin ko nahi bheje."
+        }
+        // Dabbe me poora decode roop dikha hi nahi
+        // tha toh haan ke baad bhi nahi chalega —
+        // summary wala vaada run me bhi pakka.
+        if (!pluginArgsDisplay(argsJson).second) {
+            return "Args anumati dabbe me poore " +
+                "decode karke nahi dikh sakte, " +
+                "isliye plugin ko nahi bheje."
         }
         if (!PluginStore.urlAllowed(spec.url)) {
             return "Plugin ka pata surakshit nahi hai, nahi chalaya."

@@ -1037,6 +1037,179 @@ private val MCP_MARKER = Regex("(?i)MCP-DATA")
 private fun mcpDialogLine(text: String): String =
     text.replace(Regex("\\s+"), " ").trim()
 
+/**
+ * Args dabbe me decode karke: kachcha JSON dikhane
+ * par \uXXXX escape ke peeche asal mulya chhup
+ * jata tha (server decode karke wahi chalata
+ * hai), aur dohra key bhi — pehla benign dikhta,
+ * asal me aakhri wala chalta tha. Wahi parser jo
+ * chalane me lagta hai (callTool wala kotlinx),
+ * isliye dohra key aakhri mulya ke saath ek hi
+ * baar dikhega. String bandhe hue (quoted) hain
+ * aur andar ki nayi kataar/control/bidi akshar
+ * escape me hain — warna decode hua mulya nakli
+ * field-kataar bana kar asal args chhupa sakta
+ * tha. Poora roop 8000 akshar me na aaye (ya
+ * JSON object hi na ho) toh dusra hissa false:
+ * kata dikha kar haan lena jhoothi anumati hai
+ * (§409 wala niyam), isliye dabba khulega hi
+ * nahi aur run bhi mana karega.
+ */
+private fun mcpArgsDisplay(
+    argsJson: String
+): Pair<String, Boolean> {
+    if (argsJson.length > 8_000) {
+        return "(args 8000 akshar seema se bade " +
+            "hain — poore dabbe me nahi dikh " +
+            "sakte, haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    val args = try {
+        Json { ignoreUnknownKeys = true }
+            .parseToJsonElement(
+                argsJson.ifBlank { "{}" }
+            ).jsonObject
+    } catch (ignored: Throwable) {
+        return "(args sahi JSON object nahi " +
+            "hain — haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    if (args.isEmpty()) {
+        return "(koi args nahi)" to true
+    }
+    val out = StringBuilder()
+    var showable = true
+    fun add(text: String) {
+        if (out.length + text.length > 8_000) {
+            showable = false
+        } else if (showable) {
+            out.append(text)
+        }
+    }
+    fun quoted(text: String) {
+        add("\"")
+        var index = 0
+        while (index < text.length) {
+            val codePoint =
+                Character.codePointAt(text, index)
+            val width = Character.charCount(codePoint)
+            when {
+                codePoint == '"'.code -> add("\\\"")
+                codePoint == '\\'.code -> add("\\\\")
+                codePoint == '\n'.code -> add("\\n")
+                codePoint == '\r'.code -> add("\\r")
+                codePoint == '\t'.code -> add("\\t")
+                codePoint == 0x08 -> add("\\b")
+                codePoint == 0x0C -> add("\\f")
+                codePoint < 0x20 ||
+                    codePoint == 0x7F ||
+                    codePoint in 0x200B..0x200F ||
+                    codePoint == 0xFEFF ||
+                    codePoint == 0x00AD ||
+                    codePoint == 0x2060 ||
+                    codePoint in 0x202A..0x202E ||
+                    codePoint in 0x2066..0x2069 ||
+                    codePoint in 0xE0000..0xE007F ||
+                    codePoint in 0xFE00..0xFE0F ||
+                    codePoint in 0xE0100..0xE01EF ||
+                    codePoint in 0xD800..0xDFFF ||
+                    codePoint == 0x0085 ||
+                    codePoint == 0x2028 ||
+                    codePoint == 0x2029 ||
+                    codePoint == 0x061C ||
+                    Character.getType(codePoint) ==
+                        Character.FORMAT.toInt() -> {
+                    // Adrishya/disha-badalne wala
+                    // akshar escape me dikhe —
+                    // dialogSafe use hata deta,
+                    // asal mulya chhup jata.
+                    val units =
+                        Character.toChars(codePoint)
+                    for (unit in units) {
+                        add(
+                            "\\u" + unit.code
+                                .toString(16)
+                                .uppercase()
+                                .padStart(4, '0')
+                        )
+                    }
+                }
+                else -> add(
+                    text.substring(index, index + width)
+                )
+            }
+            index += width
+        }
+        add("\"")
+    }
+    fun render(value: JsonElement, depth: Int) {
+        if (depth > 64) {
+            showable = false
+            return
+        }
+        when (value) {
+            is JsonObject -> {
+                if (value.isEmpty()) {
+                    add("{}")
+                } else {
+                    add("{\n")
+                    value.entries.forEachIndexed {
+                        index, entry ->
+                        add("  ".repeat(depth + 1))
+                        quoted(entry.key)
+                        add(": ")
+                        render(entry.value, depth + 1)
+                        if (index < value.size - 1) {
+                            add(",")
+                        }
+                        add("\n")
+                    }
+                    add("  ".repeat(depth))
+                    add("}")
+                }
+            }
+            is JsonArray -> {
+                if (value.isEmpty()) {
+                    add("[]")
+                } else {
+                    add("[\n")
+                    value.forEachIndexed { index, item ->
+                        add("  ".repeat(depth + 1))
+                        render(item, depth + 1)
+                        if (index < value.size - 1) {
+                            add(",")
+                        }
+                        add("\n")
+                    }
+                    add("  ".repeat(depth))
+                    add("]")
+                }
+            }
+            is JsonPrimitive -> {
+                if (value.isString) {
+                    quoted(value.content)
+                } else {
+                    add(value.content)
+                }
+            }
+            else -> showable = false
+        }
+    }
+    args.entries.forEachIndexed { index, entry ->
+        if (index > 0) add("\n")
+        quoted(entry.key)
+        add(": ")
+        render(entry.value, 0)
+    }
+    if (!showable) {
+        return "(args decode karke poore dabbe " +
+            "me nahi dikh sakte (8000 akshar " +
+            "seema) — haan par bhi tool nahi " +
+            "chalega)" to false
+    }
+    return out.toString() to true
+}
+
 private fun mcpFenceStrip(text: String): String {
     var out = text
     while (true) {
@@ -1095,20 +1268,46 @@ class McpRemoteTool(
             "Server ke anusaar yeh tool: " +
             mcpDialogLine(spec.description.take(500))
                 .ifBlank { "(varnan nahi diya)" } +
-            "\n\nArgs bahar jayenge:\n\n" +
-            if (argsJson.length > 8_000) {
-                argsJson.take(8_000) +
-                    "\n…(args seema se bade hain — haan " +
-                    "par bhi tool nahi chalega)"
-            } else {
-                argsJson
-            }
+            "\n\nArgs bahar jayenge (decode karke, " +
+            "asal mulya):\n\n" +
+            mcpArgsDisplay(argsJson).first
+
+    // Poora decode roop dabbe me na aaye toh dabba
+    // khule hi nahi (§409 / backup wala niyam) —
+    // kata dikha kar haan jhoothi anumati hai.
+    override suspend fun prepareApproval(
+        argsJson: String
+    ): PreparedApproval =
+        if (mcpArgsDisplay(argsJson).second) {
+            PreparedApproval(
+                dialogDetail = approvalSummary(argsJson)
+            )
+        } else {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Args anumati dabbe me " +
+                    "poore decode karke nahi dikh " +
+                    "sakte, isliye bahari tool nahi " +
+                    "chalaya. Chhote aur saaf JSON " +
+                    "args se dobara try karo."
+            )
+        }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {
             if (argsJson.length > 8_000) {
                 return@withContext "Args hadd se bade hain " +
                     "(8000 akshar seema) — bahari tool ko nahi bheje."
+            }
+            // Dabbe me poora decode roop dikha hi
+            // nahi tha toh haan ke baad bhi nahi
+            // chalega — summary wala vaada run
+            // me bhi pakka.
+            if (!mcpArgsDisplay(argsJson).second) {
+                return@withContext "Args anumati " +
+                    "dabbe me poore decode karke " +
+                    "nahi dikh sakte, isliye bahari " +
+                    "tool ko nahi bheje."
             }
             if (server.url.length > McpStore.MAX_URL_CHARS ||
                 UrlGuard.parseHttp(server.url) == null

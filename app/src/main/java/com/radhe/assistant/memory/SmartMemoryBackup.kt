@@ -1068,14 +1068,26 @@ object SmartMemoryBackup {
                             // key nahi pakadta tha.
                             // Sirf dabba entry bytes me
                             // jamti hai, seema ke saath.
-                            val archiveEntry =
+                            // Naam badla dabba (data.bin
+                            // me zip/tar.gz) naam-jaanch
+                            // se bach kar kachche scrub
+                            // par nikal jata tha, isliye
+                            // pehle 512 byte ke magic se
+                            // bhi pehchano — walkSnapshot-
+                            // Tree wala hi jaal (tar ka
+                            // ustar 257 par hai aur pehla
+                            // tukda chhota aa sakta hai,
+                            // isliye 512 tak jamakar
+                            // dekho). Pakka na ho tab tak
+                            // sirf pehla hissa jamta hai;
+                            // magic na mile toh buffer
+                            // chhod do, badi entry RAM
+                            // me nahi jamti.
+                            var archiveDecided =
                                 isArchiveName(norm)
-                            val archiveBytes =
-                                if (archiveEntry) {
-                                    ByteArrayOutputStream()
-                                } else {
-                                    null
-                                }
+                            var archiveBytes:
+                                ByteArrayOutputStream? =
+                                ByteArrayOutputStream()
                             // settings_safe sakht dobara
                             // chhanne ke liye bytes rakho
                             // (restore wali 256k seema).
@@ -1126,7 +1138,8 @@ object SmartMemoryBackup {
                                     scanBuf, 0, read
                                 )
                                 if (archiveBytes != null) {
-                                    if (total >
+                                    if (archiveDecided &&
+                                        total >
                                         MAX_ARCHIVE_ENTRY_BYTES
                                     ) {
                                         // Jaanch-seema se
@@ -1139,6 +1152,35 @@ object SmartMemoryBackup {
                                     archiveBytes.write(
                                         scanBuf, 0, read
                                     )
+                                    if (!archiveDecided &&
+                                        total >= 512
+                                    ) {
+                                        // Magic mila toh
+                                        // naam jo bhi ho,
+                                        // dabba hi hai —
+                                        // aage seema ke
+                                        // saath jamta
+                                        // rahega aur andar
+                                        // jaanch hogi.
+                                        // Na mila toh aam
+                                        // entry hai, buffer
+                                        // chhod do. Yaha
+                                        // total 512+256k
+                                        // se upar ho hi
+                                        // nahi sakta, isliye
+                                        // seema-jaanch agle
+                                        // tukde se kaafi hai.
+                                        if (archiveMagic(
+                                                archiveBytes
+                                                    .toByteArray()
+                                            ) != null
+                                        ) {
+                                            archiveDecided =
+                                                true
+                                        } else {
+                                            archiveBytes = null
+                                        }
+                                    }
                                 }
                                 val chunk = tail + String(
                                     scanBuf, 0, read,
@@ -1157,6 +1199,19 @@ object SmartMemoryBackup {
                                     break
                                 }
                                 tail = chunk.takeLast(8192)
+                            }
+                            // 512 se chhoti entry par
+                            // faisla yahi hoga: poori
+                            // entry buffer me hai, magic
+                            // ho toh dabba jaanch chalegi,
+                            // na ho toh aam entry hai.
+                            if (!bad && !archiveDecided &&
+                                archiveBytes != null &&
+                                archiveMagic(
+                                    archiveBytes.toByteArray()
+                                ) == null
+                            ) {
+                                archiveBytes = null
                             }
                             if (!bad &&
                                 archiveBytes != null &&
@@ -2135,6 +2190,24 @@ object SmartMemoryBackup {
             it.groupValues[1] + "=***"
         }
 
+    private val TITLE_WHITESPACE = Regex("\\s+")
+
+    /** Chat naam ka ek hi roop dedup ke liye:
+     *  khaali jagah sikodo, kinare kaato, rahasya
+     *  saaf karo, 200 seema. Export naam jaisa hai
+     *  waisa (sirf scrub) bhejta hai, isliye import
+     *  par DB ke maujood naam aur aaye naam dono
+     *  isi se guzrenge — pehle import sikda-kata
+     *  naam DB ke kachche naam se milata tha aur
+     *  ajeeb naam (zyada jagah/lamba/rahasya wala)
+     *  har restore par dohra session banata tha. */
+    private fun normalizeChatTitle(title: String): String =
+        BoundedRead.takeSafe(
+            scrubWithLabels(
+                title.replace(TITLE_WHITESPACE, " ").trim()
+            ), 200
+        )
+
     /** File me naam-wala rahasya (pwd/pass/key/
      *  session_id/cookie label) — hasSecretContent
      *  sirf scrub chalata hai, woh in label ko nahi
@@ -2842,40 +2915,62 @@ object SmartMemoryBackup {
                     for (i in 0 until sessions.length()) {
                         val session =
                             sessions.optJSONObject(i) ?: continue
-                        // Bahar ki file ka naam/samay
-                        // seema-band: hadd-bada naam
-                        // suchi/export phulayega, bhavishya
-                        // ka updatedAt session ko hamesha
-                        // sabse upar chipka dega, aur naam
-                        // me chipki key DB me pakki nahi
+                        // Bahar ki file ka naam seema-
+                        // band: hadd-bada naam suchi/
+                        // export phulayega, aur naam me
+                        // chipki key DB me pakki nahi
                         // bachegi (SessionStore import
-                        // wala hi jaal).
+                        // wala hi jaal). Naam wahi
+                        // normalizeChatTitle se jayega
+                        // jo neeche DB ummeedwar par
+                        // lagega, warna ajeeb naam
+                        // kabhi milta hi nahi tha.
+                        // createdAt kachcha hi rahega:
+                        // upar ki seema (now) lagane se
+                        // bhavishya wala createdAt har
+                        // restore par badla hua milta
+                        // tha aur dohra session banta
+                        // tha. updatedAt par seema
+                        // rahegi, warna bhavishya ka
+                        // updatedAt session ko hamesha
+                        // sabse upar chipka dega.
                         val now = System.currentTimeMillis()
-                        val title = BoundedRead.takeSafe(
-                            SecretGuard.scrub(
-                                session.optString("title", "")
-                                    .replace(Regex("\\s+"), " ")
-                                    .trim()
-                            ), 200
+                        val title = normalizeChatTitle(
+                            session.optString("title", "")
                         )
                         val createdAt =
                             session.optLong("createdAt", 0L)
-                                .coerceIn(0L, now)
                         val updatedAt =
                             session.optLong(
                                 "updatedAt", createdAt
                             ).coerceIn(0L, now)
                         var sessionId = -1L
+                        // Ummeedwar sirf kachche
+                        // createdAt se, naam-milan
+                        // Kotlin me dono taraf ek hi
+                        // normalize se — SQL me kachcha
+                        // naam milana hi dohre ki jad
+                        // tha. Ek createdAt par kai
+                        // session ho sakte hain, sab
+                        // dekho; pehla mila wahi purana
+                        // (id kram pakka rakho).
                         db.rawQuery(
-                            "SELECT id FROM sessions WHERE " +
-                                "title=? AND createdAt=? " +
-                                "LIMIT 1",
-                            arrayOf(
-                                title, createdAt.toString()
-                            )
+                            "SELECT id, title FROM sessions " +
+                                "WHERE createdAt=? " +
+                                "ORDER BY id ASC",
+                            arrayOf(createdAt.toString())
                         ).use { cursor ->
-                            if (cursor.moveToFirst()) {
-                                sessionId = cursor.getLong(0)
+                            while (sessionId < 0L &&
+                                cursor.moveToNext()
+                            ) {
+                                if (normalizeChatTitle(
+                                        cursor.getString(1)
+                                            ?: ""
+                                    ) == title
+                                ) {
+                                    sessionId =
+                                        cursor.getLong(0)
+                                }
                             }
                         }
                         val messages =
