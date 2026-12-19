@@ -116,6 +116,16 @@ class MusicControlTool(
     @Volatile
     private var larkOpened: Boolean = false
 
+    // §410: screen seva (Accessibility) band mili
+    // ya nahi — nakami ka jawab asal wajah bolega,
+    // sirf "playlist dabao" nahi. v188 phone proof:
+    // seedhi ke baaki kadam placeholder session par
+    // no-op the aur tap wala kadam seva band hone
+    // se chala hi nahi, par jawab me yeh wajah
+    // aayi hi nahi.
+    @Volatile
+    private var screenSevaBand: Boolean = false
+
     // Ek hi instance par ek samay par ek run: chat
     // wala tool singleton hai aur MCP wahi registry
     // use karta hai — dusra run pehle ki ghadi/nishan
@@ -137,6 +147,7 @@ class MusicControlTool(
         revokedHit = false
         firedSideEffect = false
         larkOpened = false
+        screenSevaBand = false
     }
 
     private fun remainingMs(): Long =
@@ -941,6 +952,19 @@ class MusicControlTool(
                 "dabaa do, aur Settings me Jenna ki " +
                 "notification anumati band karke phir " +
                 "chalu karo."
+        } else if (larkOpened && screenSevaBand) {
+            // §410 asal wajah saaf: band haalat me
+            // Lark ke andar play dabana hi aakhri
+            // pakka raasta hai aur woh screen seva
+            // se hota hai, jo band hai.
+            "Lark Player khola, par gaana shuru nahi " +
+                "hua 🫠 Jenna ki screen seva band hai, " +
+                "isliye Lark ke andar play main khud " +
+                "nahi dabaa payi. Ek baar screen seva " +
+                "chalu kar do, fir band haalat se bhi " +
+                "gaana main khud laga dungi. Abhi ke " +
+                "liye playlist wala gaana ek baar " +
+                "dabaa do."
         } else if (larkOpened) {
             "Lark Player khola, par gaana shuru nahi " +
                 "hua 🫠 Ek baar Lark me apni playlist " +
@@ -977,8 +1001,18 @@ class MusicControlTool(
                 {
                     // Khaali khoj = "kuch bhi bajao" —
                     // kai player is par aakhri/playlist
-                    // utha lete hain.
-                    controls.playFromSearch("", null)
+                    // utha lete hain. §410: focus extras
+                    // bina kai player khaali khoj ko
+                    // nazarandaaz kar dete hain (v188
+                    // proof me yeh kadam bhi no-op tha)
+                    // — audio focus saath bhejo.
+                    val extras = Bundle().apply {
+                        putString(
+                            MediaStore.EXTRA_MEDIA_FOCUS,
+                            "vnd.android.cursor.item/audio"
+                        )
+                    }
+                    controls.playFromSearch("", extras)
                     firedSideEffect = true
                 },
                 {
@@ -1072,6 +1106,23 @@ class MusicControlTool(
                 }
             }
         }
+        // 1b) §410 Media-browser browse: placeholder
+        // session par play/search no-op hai kyunki
+        // chalane ko gaana load hi nahi. Lark ka
+        // browser ped (playlist/recent/songs) khula
+        // ho toh wahan se asal playable mediaId utha
+        // kar playFromMediaId chalega — screen seva
+        // ke bina bhi. Proof wahi sakht niyam:
+        // session STATE_PLAYING + asal gaane ka naam.
+        if (fireAllowed(9_000L)) {
+            if (browseAndPlay(session)) return true
+            val fresh = larkSession() ?: session
+            if (fresh != null &&
+                isAudibleState(freshOf(fresh))
+            ) {
+                return false
+            }
+        }
         // Seva judi na ho toh aage ke kadam (notification
         // tap / search intent / accessibility tap /
         // media-button) proof bina hain — baja hua
@@ -1092,7 +1143,7 @@ class MusicControlTool(
             if (awaitPlaying(null, 2500)) return true
         }
         // 4) Accessibility se Lark ke andar play dabao.
-        if (!fireAllowed(4_500L)) return false
+        if (!fireAllowed(8_000L)) return false
         if (tapPlayInLark()) {
             if (awaitPlaying(null, 2500)) return true
         }
@@ -1142,6 +1193,225 @@ class MusicControlTool(
     }
 
     /**
+     * §410 Media-browser ped se asal gaana uthao.
+     * Placeholder session ("Tap to play", khaali
+     * queue) par play/search/custom sab no-op hai —
+     * chalane ko kuch load hi nahi. Player ka
+     * browser ped khula ho toh playlist/recent/
+     * favourite wali shakha pehle, fir songs, wahan
+     * se playable mediaId par playFromMediaId.
+     * Ped band ho ya khaali ho toh chup chaap false —
+     * seedhi ke agle kadam chalenge. Daawa kabhi
+     * nahi: baja tabhi true jab session asal gaane
+     * ke naam ke saath STATE_PLAYING ho.
+     */
+    private suspend fun browseAndPlay(
+        session: MediaController?
+    ): Boolean {
+        var browser = heldBrowser?.takeIf {
+            try {
+                it.isConnected
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+        if (browser == null) {
+            connectBrowser()
+            browser = heldBrowser?.takeIf {
+                try {
+                    it.isConnected
+                } catch (ignored: Throwable) {
+                    false
+                }
+            } ?: return false
+        }
+        val root = try {
+            browser.root
+        } catch (ignored: Throwable) {
+            null
+        } ?: return false
+        val controls = (larkSession() ?: session
+            ?: try {
+                MediaController(
+                    context, browser.sessionToken
+                )
+            } catch (ignored: Throwable) {
+                null
+            })?.transportControls ?: return false
+        val proofController = larkSession() ?: session
+
+        fun branchScore(title: String): Int {
+            val t = title.lowercase()
+            return when {
+                "playlist" in t || "recent" in t ||
+                    "history" in t || "favourite" in t ||
+                    "favorite" in t || "liked" in t ||
+                    "last played" in t -> 3
+                "song" in t || "all" in t ||
+                    "music" in t -> 2
+                "album" in t || "artist" in t ||
+                    "folder" in t || "genre" in t -> 1
+                else -> 0
+            }
+        }
+
+        // Shakha kataar: zyada score pehle, kam
+        // gehraai pehle. Node/gehraai seema-band —
+        // bada ped seedhi ko latka nahi sakta.
+        data class Branch(
+            val mediaId: String,
+            val depth: Int,
+            val score: Int
+        )
+        val queue = ArrayDeque<Branch>()
+        queue.addLast(Branch(root, 0, 2))
+        val visited = HashSet<String>()
+        val candidates =
+            mutableListOf<Triple<String, Int, Int>>()
+        var order = 0
+        while (queue.isNotEmpty() &&
+            visited.size < 40 &&
+            candidates.size < 12
+        ) {
+            if (!stillValid()) {
+                revokedHit = true
+                return false
+            }
+            if (remainingMs() < 3_500L) {
+                deadlineHit = true
+                break
+            }
+            val branch = queue.maxWithOrNull(
+                compareBy<Branch> { it.score }
+                    .thenBy { -it.depth }
+            ) ?: break
+            queue.remove(branch)
+            if (!visited.add(branch.mediaId)) continue
+            val children = loadChildren(
+                browser, branch.mediaId
+            ) ?: continue
+            for (item in children.take(60)) {
+                val id = item.mediaId
+                    ?.takeIf { it.isNotBlank() }
+                    ?: continue
+                val title = item.description?.title
+                    ?.toString().orEmpty()
+                if (item.isPlayable) {
+                    candidates += Triple(
+                        id, branch.score, order++
+                    )
+                }
+                if (item.isBrowsable &&
+                    branch.depth < 3 &&
+                    id !in visited
+                ) {
+                    queue.addLast(
+                        Branch(
+                            id,
+                            branch.depth + 1,
+                            maxOf(
+                                branchScore(title),
+                                // Playlist shakha ke
+                                // andar ki playlist bhi
+                                // utni hi khaas hai.
+                                if (branch.score >= 3) {
+                                    3
+                                } else {
+                                    0
+                                }
+                            )
+                        )
+                    )
+                }
+            }
+            // Roz wali (playlist/recent) shakha se
+            // gaana mil gaya toh ped aur nahi khodna.
+            if (candidates.any { it.second >= 3 }) break
+        }
+        val ranked = candidates
+            .distinctBy { it.first }
+            .sortedWith(
+                compareByDescending<
+                    Triple<String, Int, Int>> { it.second }
+                    .thenBy { it.third }
+            )
+            .take(3)
+        for ((mediaId, _, _) in ranked) {
+            if (!fireAllowed(2_800L)) return false
+            try {
+                controls.playFromMediaId(mediaId, null)
+                firedSideEffect = true
+            } catch (ignored: Throwable) {
+                continue
+            }
+            if (awaitPlaying(proofController, 2500)) {
+                return true
+            }
+            // Naam bina baj raha ho toh dusra gaana
+            // mat chalao — seedhi yahin rukegi.
+            val fresh = larkSession() ?: proofController
+            if (fresh != null &&
+                isAudibleState(freshOf(fresh))
+            ) {
+                return false
+            }
+        }
+        return false
+    }
+
+    /** Browser ped ki ek shakha ke bacche, seema ke saath. */
+    private suspend fun loadChildren(
+        browser: MediaBrowser,
+        parentId: String
+    ): List<MediaBrowser.MediaItem>? {
+        val cap = minOf(
+            2_500L, maxOf(0L, remainingMs() - 3_000L)
+        )
+        if (cap <= 0L) return null
+        return withTimeoutOrNull(cap) {
+            suspendCancellableCoroutine { cont ->
+                val callback = object :
+                    MediaBrowser.SubscriptionCallback() {
+                    override fun onChildrenLoaded(
+                        parentId: String,
+                        children: MutableList<
+                            MediaBrowser.MediaItem>
+                    ) {
+                        try {
+                            browser.unsubscribe(parentId)
+                        } catch (ignored: Throwable) {
+                        }
+                        if (cont.isActive) {
+                            cont.resume(children.toList())
+                        }
+                    }
+
+                    override fun onError(parentId: String) {
+                        try {
+                            browser.unsubscribe(parentId)
+                        } catch (ignored: Throwable) {
+                        }
+                        if (cont.isActive) {
+                            cont.resume(null)
+                        }
+                    }
+                }
+                try {
+                    browser.subscribe(parentId, callback)
+                } catch (ignored: Throwable) {
+                    if (cont.isActive) cont.resume(null)
+                }
+                cont.invokeOnCancellation {
+                    try {
+                        browser.unsubscribe(parentId)
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Accessibility anumati mili ho toh Lark khol kar
      * uske andar ka play button dabao — bina user ke
      * haath lagaye. Anumati na ho toh chup chaap false;
@@ -1149,25 +1419,41 @@ class MusicControlTool(
      */
     private suspend fun tapPlayInLark(): Boolean {
         val service = ScreenControlService.instance
-            ?: return false
+        if (service == null) {
+            // §410: seva band hai — yeh asal wajah
+            // nakami ke jawab me jayegi, chhupi nahi
+            // rahegi (v188 me user ko sirf "playlist
+            // dabao" mila, wajah mili hi nahi).
+            screenSevaBand = true
+            return false
+        }
         if (!openLarkActivity()) return false
-        delay(minOf(1800L, maxOf(0L, remainingMs())))
-        for (label in listOf("Play", "Tap to play")) {
-            if (!fireAllowed(400L)) return false
-            val result = try {
-                service.tapByText(
-                    label, LARK_PACKAGE,
-                    exactOnly = true,
-                    stillValid = stillValid
-                )
-            } catch (ignored: Throwable) {
-                ""
+        // §410: Lark khulne par splash/ad/mini-player
+        // der se aata hai — ek hi 1.8s jaanch par
+        // play button aksar screen par hota hi nahi
+        // tha. Kuch baar, thodi-thodi der par, wahi
+        // pakke label khojo (exact hi, "Playlists"
+        // kabhi nahi dabega).
+        repeat(4) {
+            delay(minOf(1400L, maxOf(0L, remainingMs())))
+            for (label in listOf(
+                "Play", "Tap to play", "Resume"
+            )) {
+                if (!fireAllowed(400L)) return false
+                val result = try {
+                    service.tapByText(
+                        label, LARK_PACKAGE,
+                        exactOnly = true,
+                        stillValid = stillValid
+                    )
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                if (result.contains("ho gaya")) {
+                    firedSideEffect = true
+                    return true
+                }
             }
-            if (result.contains("ho gaya")) {
-                firedSideEffect = true
-                return true
-            }
-            delay(minOf(400L, maxOf(0L, remainingMs())))
         }
         return false
     }

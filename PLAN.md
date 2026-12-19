@@ -21104,3 +21104,58 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §410 Lark band-haalat play diagnosis + browse kadam (2026-12-19 dopahar)
+
+v188 phone proof (pairing safal, status ok, Lark
+khula, play imaandar fail): seedhi ke session kadam
+(pressPlay, playFromSearch, prepare+play, custom),
+notification dabav, search intent, media-button —
+sab placeholder session ("Tap to play", khaali
+queue/mediaId) par no-op hain, kyunki chalane ko
+gaana load hi nahi hai. Aakhri pakka raasta, Lark
+ke andar Accessibility se play dabana, screen seva
+band hone se chala hi nahi (open-app jawab me
+"screen seva band hai" aaya tha), par nakami ke
+jawab me yeh wajah aayi hi nahi — user ko sirf
+"playlist dabao" mila.
+
+Sudhaar (design/boli/persona achhuta):
+- **Media-browser browse kadam (naya, seedhi 1b):**
+  Lark ka browser ped khula ho toh playlist/
+  recent/history/favourite shakha pehle, fir
+  songs, wahan se playable mediaId utha kar
+  playFromMediaId — screen seva ke bina bhi band
+  haalat se gaana uth sakta hai. Node 40, gehraai
+  3, ummeedvaar 3 seema-band; proof wahi sakht
+  niyam (STATE_PLAYING + asal gaane ka naam),
+  naam bina bajta mile toh seedhi rukti hai.
+  Ped band/khaali ho toh chup chaap agla kadam.
+- **playFromSearch focus extras:** khaali khoj ke
+  saath audio focus bheja jata hai, bina iske kai
+  player khaali khoj nazarandaaz karte hain.
+- **Tap kadam pakka:** Lark khulne ke baad ek hi
+  1.8s jaanch ki jagah 4 baar thodi-thodi der par
+  Play/Tap to play/Resume exact label khoj
+  (splash/ad/mini-player der se aata hai;
+  "Playlists" kabhi nahi dabega).
+- **Imaandar wajah:** screen seva band mile toh
+  nakami ka jawab asal wajah bolta hai — seva ek
+  baar chalu karne par band haalat se play khud
+  dabega.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1442 class. git diff --check saaf.
+**Phone proof abhi nahi hai** — browse ped Lark
+par khula hai ya nahi, yeh agle build ke phone
+test par hi pakka hoga; tab tak "band haalat se
+gaana bajana sabit" bilkul nahi. Push/APK nahi —
+§381–§410 agle ek-saath build me, v188 proof
+(pairing/status/Lark khulna sabit; band-haalat
+awaaz proof baki) ke baad.
+**WAITING_USER:** screen seva chalu karke ya agle
+build par band-haalat asal awaaz/gaane ka naam
+proof, teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla.
