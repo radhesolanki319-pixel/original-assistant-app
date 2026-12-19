@@ -318,7 +318,9 @@ object SmartMemoryBackup {
                                 // purana wapas; na ho paye
                                 // toh mix haalat ka snapshot
                                 // Drive nahi jayega.
-                                if (!rollbackRestoreJournal(app)) {
+                                if (!rollbackRestoreJournal(app) ||
+                                    !recoverInterruptedRestore(app)
+                                ) {
                                     return@Thread
                                 }
                                 // Mirror pehle nahi
@@ -464,6 +466,16 @@ object SmartMemoryBackup {
     ): File? {
         lastDriveBuildProblem = null
         lastDriveBuildWarning = null
+        // Aadha Drive-restore atka ho toh pehle purana
+        // wapas; na ho paye toh mix haalat ka backup
+        // bankar achhi cloud copy nahi kuchlega.
+        if (!recoverInterruptedRestore(context)) {
+            lastDriveBuildProblem =
+                "pichla restore beech me ruka tha aur " +
+                    "purana data poora wapas nahi ho " +
+                    "paya — backup nahi bana"
+            return null
+        }
         return try {
         val filesDir = context.filesDir
         val filesDirCanonical = filesDir.canonicalFile
@@ -846,13 +858,21 @@ object SmartMemoryBackup {
      * JennaBackups me mirror karo. BackupCreateTool
      * backup banne ke baad bulata hai (v174 andaaz).
      */
-    fun enrichAndMirrorFromFile(file: File): EnrichResult? =
+    fun enrichAndMirrorFromFile(
+        file: File,
+        // Adhura (seema-kata/khaali) backup local zip
+        // me pura ho sakta hai, par Downloads/Drive
+        // ki achhi copy use kuchalegi nahi.
+        allowMirrorAndDrive: Boolean = true
+    ): EnrichResult? =
         try {
             val app = getCurrentApplication()
             if (app == null) {
                 null
             } else {
-                enrichAndMirrorBackup(app, file)
+                enrichAndMirrorBackup(
+                    app, file, allowMirrorAndDrive
+                )
             }
         } catch (ignored: Throwable) {
             null
@@ -867,14 +887,26 @@ object SmartMemoryBackup {
     private val enrichLock = Any()
 
     fun enrichAndMirrorBackup(
-        context: Context, zipFile: File
+        context: Context, zipFile: File,
+        allowMirrorAndDrive: Boolean = true
     ): EnrichResult = synchronized(enrichLock) {
-        enrichAndMirrorLocked(context, zipFile)
+        enrichAndMirrorLocked(
+            context, zipFile, allowMirrorAndDrive
+        )
     }
 
     private fun enrichAndMirrorLocked(
-        context: Context, zipFile: File
+        context: Context, zipFile: File,
+        allowMirrorAndDrive: Boolean = true
     ): EnrichResult {
+        if (!recoverInterruptedRestore(context)) {
+            return EnrichResult(
+                false, 0, 0, 0, false, false,
+                false, false, null,
+                "pichla restore beech me ruka tha, " +
+                    "backup aage nahi bheja gaya"
+            )
+        }
         var secretRemoved = 0
         var skippedMemory = 0
         var settingsSkipped = false
@@ -1366,15 +1398,17 @@ object SmartMemoryBackup {
                     )
                 }
             }
-            val mirrorOk = mirrorToDownloads(
-                context, "Jenna-Latest-Backup.zip",
-                "application/zip"
-            ) { out ->
-                zipFile.inputStream().buffered().use { input ->
-                    input.copyTo(out)
+            val mirrorOk = allowMirrorAndDrive &&
+                mirrorToDownloads(
+                    context, "Jenna-Latest-Backup.zip",
+                    "application/zip"
+                ) { out ->
+                    zipFile.inputStream().buffered()
+                        .use { input ->
+                            input.copyTo(out)
+                        }
                 }
-            }
-            if (!chat.failed) {
+            if (allowMirrorAndDrive && !chat.failed) {
                 mirrorToDownloads(
                     context, "Jenna-Chats-Latest.json",
                     "application/json"
@@ -1398,6 +1432,11 @@ object SmartMemoryBackup {
             val chatInZip = chatRel in existing ||
                 chatRel in missing
             val incompleteReasons = mutableListOf<String>()
+            if (!allowMirrorAndDrive) {
+                incompleteReasons.add(
+                    "backup seema se kata/khaali hai"
+                )
+            }
             if (chat.truncated) {
                 incompleteReasons.add(
                     "chat ka kuch hissa seema ki " +
@@ -1440,7 +1479,11 @@ object SmartMemoryBackup {
             // wali shartein DriveSyncManager dekhta
             // hai). Natija khabar me jayega — pehle
             // phenk diya jata tha.
-            val driveNote = when (
+            val driveNote = if (!allowMirrorAndDrive) {
+                "adhura backup Download/Drive par " +
+                    "nahi bheja gaya — purani achhi " +
+                    "copy waisi hi hai"
+            } else when (
                 DriveSyncManager.syncBackupIfReady(
                     context, zipFile, chat.messageCount,
                     incompleteReasons
@@ -3105,7 +3148,9 @@ object SmartMemoryBackup {
                         }
                 }
             if (jobs.isEmpty()) {
-                ""
+                "Samay wale kaam: 0 — backup me koi " +
+                    "kaam nahi hai, restore par abhi " +
+                    "wale saare samay-kaam mit jayenge."
             } else {
                 "Samay wale kaam: ${array.length()} — " +
                     "chalu wale khud samay par chalenge:\n" +
@@ -3139,7 +3184,9 @@ object SmartMemoryBackup {
                         }
                 }
             if (servers.isEmpty()) {
-                ""
+                "MCP server: 0 — backup me koi server " +
+                    "nahi hai, restore par abhi wale " +
+                    "saare MCP server mit jayenge."
             } else {
                 "MCP server: ${array.length()} — inke " +
                     "auzaar agent ko milenge, aur usi " +
@@ -3315,7 +3362,9 @@ object SmartMemoryBackup {
         // ruka ho toh pehle purana wapas (bulane wala
         // ShellBackupGate pakde hai); na ho paye toh
         // mix haalat par naya restore nahi lagega.
-        if (!rollbackRestoreJournal(context)) {
+        if (!rollbackRestoreJournal(context) ||
+            !recoverInterruptedRestore(context)
+        ) {
             throw IllegalStateException(
                 "pichla restore beech me ruka tha aur " +
                     "purana data poora wapas nahi ho paya"
@@ -3487,33 +3536,36 @@ object SmartMemoryBackup {
         // saaf kar sakta tha, phir rollback chup-chaap
         // aadha rehta aur sandesh jhooth bolta tha.
         // Naam dot se shuru — backup snapshot/suchi me
-        // kabhi nahi aata. Beech me mare purane dabbe
-        // (ek ghante se purane) yahi saaf hote hain.
-        try {
-            val staleBefore =
-                System.currentTimeMillis() - 3_600_000L
-            filesDir.listFiles()?.forEach { child ->
-                try {
-                    if (child.isDirectory &&
-                        child.name.startsWith(
-                            ".restore-rollback-"
-                        ) &&
-                        child.lastModified() in
-                            1 until staleBefore
-                    ) {
-                        child.deleteRecursively()
-                    }
-                } catch (ignored: Throwable) {
-                }
-            }
-        } catch (ignored: Throwable) {
-        }
+        // kabhi nahi aata. Purane dabbe umar dekh kar
+        // kabhi nahi mit-te: beech me mara restore
+        // unhi se wapas hota hai (upar recovery).
         val rollbackDir = File(
             filesDir,
             ".restore-rollback-" +
                 System.currentTimeMillis() + "-" +
                 System.nanoTime()
         )
+        // Journal pehli likhai se pehle, fsync ke
+        // saath (§387 wala hi niyam): har file/settings
+        // badlav se thik pehle uski purani haalat
+        // journal me judti hai. Process beech me mare
+        // toh agli recovery journal padh kar purana
+        // wapas karegi — mix haalat auto-sync se
+        // cloud copy nahi kuchlegi. Journal na bane
+        // toh restore shuru hi nahi hoga.
+        if (!rollbackDir.mkdirs() ||
+            !smartJournalAppend(rollbackDir, "v1")
+        ) {
+            try {
+                rollbackDir.deleteRecursively()
+            } catch (ignored: Throwable) {
+            }
+            throw IllegalStateException(
+                "restore ki suraksha-journal nahi bani, " +
+                    "phone ka data achhuta hai"
+            )
+        }
+        var journalResolved = false
         // rel -> pehle file thi ya nahi
         val backedUp = LinkedHashMap<String, Boolean>()
         var settingsSnapshot:
@@ -3548,6 +3600,7 @@ object SmartMemoryBackup {
         val cronAlarmIds = LinkedHashSet<String>()
         var cronJobsPresent = false
         var cronAlarmsOk: Boolean? = null
+        smartRestoreActive.set(true)
         try {
             val written = HashSet<String>()
             // Jaanch ke baad zip file badal gayi ho
@@ -3742,6 +3795,15 @@ object SmartMemoryBackup {
             if (settings != null) {
                 settingsSnapshot =
                     snapshotSafeSettings(context, settings)
+                if (!journalSettingsSnapshot(
+                        rollbackDir, settingsSnapshot
+                    )
+                ) {
+                    throw IllegalStateException(
+                        "settings ki suraksha-journal " +
+                            "nahi likhi gayi"
+                    )
+                }
                 if (!applySafeSettingsJson(
                         context, settings
                     )
@@ -3764,6 +3826,14 @@ object SmartMemoryBackup {
                     )
                 }
             }
+            // Sab lag gaya: complete nishan, phir dabba
+            // mitega. Nishan na lage tab bhi dabba
+            // mitna hi commit hai — beech me maut par
+            // recovery purana wapas karegi, mix nahi
+            // chhodegi (chat merge dobara chal sakta
+            // hai, woh dedup wala hai).
+            smartJournalAppend(rollbackDir, "complete")
+            journalResolved = true
         } catch (error: Throwable) {
             if (cronJobsPresent) {
                 // Rollback se pehle ke id bhi jama
@@ -3785,6 +3855,10 @@ object SmartMemoryBackup {
                 // apni galti jaal me rakhta hai).
                 reconcileCronAlarms(context, cronAlarmIds)
             }
+            // Rollback pura ho tabhi journal resolved;
+            // aadha rahe toh dabba+journal bachega aur
+            // agli recovery wahi se koshish karegi.
+            journalResolved = rollbackOk
             // Rollback aadha raha ho toh wahi sach:
             // pehle copy gayab/likhai fail par bhi
             // "wapas rakh di" ka jhootha bharosa milta tha.
@@ -3799,9 +3873,12 @@ object SmartMemoryBackup {
                     ")"
             )
         } finally {
-            try {
-                rollbackDir.deleteRecursively()
-            } catch (ignored: Throwable) {
+            smartRestoreActive.set(false)
+            if (journalResolved) {
+                try {
+                    rollbackDir.deleteRecursively()
+                } catch (ignored: Throwable) {
+                }
             }
         }
         if (cronJobsPresent) {
@@ -3923,6 +4000,251 @@ object SmartMemoryBackup {
         false
     }
 
+
+    // --------------------------------------------------
+    // Drive-restore journal (process-maut recovery)
+    // --------------------------------------------------
+
+    // Is process me restore lag raha hai: recovery
+    // use beech me ulta nahi karegi, aur backup/
+    // snapshot mix haalat nahi lega (false milega).
+    private val smartRestoreActive = AtomicBoolean(false)
+    private val smartRecoverLock = Any()
+
+    private fun smartJournalEncode(value: String): String =
+        java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(value.toByteArray(Charsets.UTF_8))
+
+    private fun smartJournalDecode(value: String): String? =
+        try {
+            String(
+                java.util.Base64.getUrlDecoder().decode(value),
+                Charsets.UTF_8
+            )
+        } catch (ignored: Throwable) {
+            null
+        }
+
+    /** Journal kataar fsync ke saath jodo. */
+    private fun smartJournalAppend(
+        rollbackDir: File, line: String
+    ): Boolean = try {
+        java.io.FileOutputStream(
+            File(rollbackDir, "journal.txt"), true
+        ).use { out ->
+            out.write(
+                (line + "\n").toByteArray(Charsets.UTF_8)
+            )
+            out.fd.sync()
+        }
+        true
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /** Settings ki purani haalat journal me — lagane
+     *  se pehle. Sirf safe-allowlist key hi yaha aati
+     *  hain (snapshotSafeSettings wahi chunta hai),
+     *  rahasya kabhi journal me nahi. */
+    private fun journalSettingsSnapshot(
+        rollbackDir: File,
+        snapshot: Pair<Map<String, Any?>, Set<String>>?
+    ): Boolean {
+        if (snapshot == null) return true
+        for ((key, value) in snapshot.first) {
+            val present = key in snapshot.second
+            val type = when (value) {
+                is String -> "S"
+                is Boolean -> "B"
+                is Float -> "F"
+                is Int -> "I"
+                is Long -> "L"
+                else -> "X"
+            }
+            val encoded = if (present && type != "X") {
+                smartJournalEncode(value.toString())
+            } else {
+                "-"
+            }
+            if (!smartJournalAppend(
+                    rollbackDir,
+                    "setting\t" + smartJournalEncode(key) +
+                        "\t" + if (present) "1" else "0" +
+                        "\t" + type + "\t" + encoded
+                )
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Beech me mara Drive-restore purana wapas karo.
+     * Bulane wala ShellBackupGate pakde hoga (restore/
+     * backup/auto-snapshot sab wahi darwaza lete hain).
+     * Journal wala dabba: manifest se rollback, pura
+     * ho tabhi dabba mitega. Bina-journal purana dabba
+     * (journal se pehle ke version ka): andar ki har
+     * copy wapas — jo file restore ne nayi banayi thi
+     * uska nishan nahi hai, woh reh sakti hai (purani
+     * seema, imaandar). Kuch na ho paye toh false aur
+     * dabba bacha rahega — umar dekh kar kabhi nahi
+     * mitega, aur mix haalat par backup/sync nahi
+     * chalega.
+     */
+    internal fun recoverInterruptedRestore(
+        context: Context
+    ): Boolean = synchronized(smartRecoverLock) {
+        if (smartRestoreActive.get()) return false
+        try {
+            val filesDir = context.filesDir.canonicalFile
+            val dirs = filesDir.listFiles()
+                ?.filter {
+                    it.isDirectory && it.name.startsWith(
+                        ".restore-rollback-"
+                    )
+                }
+                ?.sortedBy { it.name }
+                ?: return true
+            for (dir in dirs) {
+                if (java.nio.file.Files.isSymbolicLink(
+                        dir.toPath()
+                    )
+                ) {
+                    return false
+                }
+                val journal = File(dir, "journal.txt")
+                val backedUp =
+                    LinkedHashMap<String, Boolean>()
+                val settingValues =
+                    HashMap<String, Any?>()
+                val settingPresent = HashSet<String>()
+                var hasSettings = false
+                if (journal.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(
+                        journal.toPath()
+                    )
+                ) {
+                    val lines = journal.readLines(
+                        Charsets.UTF_8
+                    )
+                    if ("complete" in lines) {
+                        dir.deleteRecursively()
+                        continue
+                    }
+                    for (line in lines) {
+                        val parts = line.split('\t')
+                        when (parts.getOrNull(0)) {
+                            "file" -> if (parts.size == 3) {
+                                val rel = smartJournalDecode(
+                                    parts[1]
+                                )
+                                if (rel != null &&
+                                    normalizeRelPath(rel) ==
+                                        rel &&
+                                    isAllowedTopItem(rel) &&
+                                    !isBlockedRestoreRel(rel) &&
+                                    rel !=
+                                        "settings_safe.json" &&
+                                    rel !in backedUp
+                                ) {
+                                    backedUp[rel] =
+                                        parts[2] == "1"
+                                }
+                            }
+                            "setting" -> if (parts.size == 5) {
+                                val key = smartJournalDecode(
+                                    parts[1]
+                                )
+                                if (key != null &&
+                                    (key in SAFE_PREF_KEYS ||
+                                        key.startsWith(
+                                            "power_on_"
+                                        )) &&
+                                    !isSecretKeyName(key)
+                                ) {
+                                    hasSettings = true
+                                    val raw =
+                                        smartJournalDecode(
+                                            parts[4]
+                                        )
+                                    val value: Any? =
+                                        when (parts[3]) {
+                                            "S" -> raw
+                                            "B" -> raw
+                                                ?.toBooleanStrictOrNull()
+                                            "F" -> raw
+                                                ?.toFloatOrNull()
+                                            "I" -> raw
+                                                ?.toIntOrNull()
+                                            "L" -> raw
+                                                ?.toLongOrNull()
+                                            else -> null
+                                        }
+                                    if (parts[2] == "1" &&
+                                        value != null
+                                    ) {
+                                        settingPresent.add(key)
+                                        settingValues[key] =
+                                            value
+                                    } else {
+                                        settingValues[key] = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Bina journal: andar ki copyein hi
+                    // manifest hain (purana version).
+                    dir.walkTopDown()
+                        .filter { it.isFile }
+                        .forEach { file ->
+                            val rel = file.relativeTo(dir)
+                                .path.replace(
+                                    File.separatorChar, '/'
+                                )
+                            if (normalizeRelPath(rel) ==
+                                    rel &&
+                                isAllowedTopItem(rel) &&
+                                !isBlockedRestoreRel(rel) &&
+                                rel != "settings_safe.json"
+                            ) {
+                                backedUp[rel] = true
+                            }
+                        }
+                }
+                val cronIds = if (
+                    "cron/jobs.json" in backedUp
+                ) {
+                    cronJobIds(context).toMutableSet()
+                } else {
+                    mutableSetOf()
+                }
+                val ok = rollbackRestore(
+                    context, filesDir, dir, backedUp,
+                    if (hasSettings) {
+                        Pair(settingValues, settingPresent)
+                    } else {
+                        null
+                    }
+                )
+                if (!ok) return false
+                if (cronIds.isNotEmpty() ||
+                    "cron/jobs.json" in backedUp
+                ) {
+                    cronIds.addAll(cronJobIds(context))
+                    reconcileCronAlarms(context, cronIds)
+                }
+                dir.deleteRecursively()
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     /**
      * [rel] badalne se pehle purani copy rollback
      * dabbe me rakho (sirf pehli baar — zip me wahi
@@ -3952,11 +4274,22 @@ object SmartMemoryBackup {
                     false
                 } else {
                     backedUp[rel] = true
-                    true
+                    // Likhai se pehle journal (fsync):
+                    // journal na lage toh file nahi
+                    // badlegi.
+                    smartJournalAppend(
+                        rollbackDir,
+                        "file\t" + smartJournalEncode(rel) +
+                            "\t1"
+                    )
                 }
             } else {
                 backedUp[rel] = false
-                true
+                smartJournalAppend(
+                    rollbackDir,
+                    "file\t" + smartJournalEncode(rel) +
+                        "\t0"
+                )
             }
         }
     } catch (ignored: Throwable) {

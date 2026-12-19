@@ -290,9 +290,17 @@ object McpServerEndpoint {
                         // seema-band args jodo.
                         val detail =
                             if (prep.dialogDetail == tool.name) {
-                                tool.name + " " +
+                                val stripped =
                                     PromptFence.strip(argsJson)
-                                        .take(300)
+                                tool.name + " " +
+                                    if (stripped.length > 300) {
+                                        stripped.take(300) +
+                                            "… (kul " +
+                                            "${stripped.length} " +
+                                            "akshar, kata hua)"
+                                    } else {
+                                        stripped
+                                    }
                             } else prep.dialogDetail
                         val allowed = ApprovalGate.request(
                             "Bahar se anumati chahiye",

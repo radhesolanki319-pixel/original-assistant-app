@@ -166,7 +166,18 @@ class EmptyToolRegistry : ToolRegistry {
  * nahi; ab ek jagah, saare tool surakshit.
  */
 internal fun dialogSafe(text: String): String =
-    text.filter { ch ->
+    // U+0085/U+2028/U+2029 kuch renderer me nayi
+    // kataar banate hain — nakli "Jenna: haan" wali
+    // kataar dabbe me ghus sakti thi. Jagah se badlo.
+    text.map { ch ->
+        if (ch.code == 0x0085 || ch.code == 0x2028 ||
+            ch.code == 0x2029 || ch.code == 0x061C
+        ) {
+            ' '
+        } else {
+            ch
+        }
+    }.filter { ch ->
         ch == '\n' || ch == '\t' ||
             (ch.code >= 0x20 && ch.code != 0x7F &&
                 ch.code !in 0x200B..0x200F &&
@@ -174,7 +185,7 @@ internal fun dialogSafe(text: String): String =
                 ch.code != 0x2060 &&
                 ch.code !in 0x202A..0x202E &&
                 ch.code !in 0x2066..0x2069)
-    }
+    }.joinToString("")
 
 object ApprovalGate {
 

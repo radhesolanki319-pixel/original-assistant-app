@@ -79,6 +79,24 @@ const REPLY_MS = envMs("REPLY_MS", 60_000, 100, 240_000);
 // ja sakte the (pending wala kamra evict nahi
 // hota) aur asal Jenna ko 429 milta tha.
 const BODY_MS = envMs("BODY_MS", 15_000, 100, 120_000);
+// Pending body-reader cap: aadhi body latka kar
+// hazaaron socket FD/yaad kha sakte the (BODY_MS
+// har ek ko 15s me kaat-ta hai, par ginati bina
+// seema thi). Asal istemal: ek Jenna poll/ack/
+// reply + kuch Muse maang — 32 kul / 8 per-IP
+// kaafi margin hai.
+const MAX_BODY_READERS = 32;
+const MAX_BODY_READERS_PER_IP = 8;
+let pendingReaders = 0;
+const pendingReadersByIp = new Map();
+function readerCapError() {
+  const e = new Error("body-readers-bhare");
+  e.code = "TOO_MANY_READERS";
+  return e;
+}
+function isReaderCap(e) {
+  return e && e.code === "TOO_MANY_READERS";
+}
 
 // hash -> { hash, poller, pollerTimer, queue, waiting,
 //           pending, lastTouch }
@@ -229,12 +247,42 @@ function sendEmpty(res) {
 
 function readBody(req, limit) {
   const max = limit || MAX_BODY;
+  const ip = clientIp(req);
+  if (pendingReaders >= MAX_BODY_READERS ||
+      (pendingReadersByIp.get(ip) || 0) >=
+        MAX_BODY_READERS_PER_IP) {
+    return Promise.reject(readerCapError());
+  }
+  pendingReaders++;
+  pendingReadersByIp.set(
+    ip, (pendingReadersByIp.get(ip) || 0) + 1);
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const release = () => {
+      if (settled) return;
+      settled = true;
+      pendingReaders--;
+      const n = (pendingReadersByIp.get(ip) || 1) - 1;
+      if (n <= 0) pendingReadersByIp.delete(ip);
+      else pendingReadersByIp.set(ip, n);
+    };
     const deadline = setTimeout(() => {
+      release();
       reject(new Error("body-der"));
       req.destroy();
     }, BODY_MS);
-    const done = (fn, v) => { clearTimeout(deadline); fn(v); };
+    const done = (fn, v) => {
+      clearTimeout(deadline); release(); fn(v);
+    };
+    // Client beech me kat jaye toh ginati wahi
+    // ghate — 'end'/'error' na aaye tab bhi.
+    req.on("close", () => {
+      if (!settled) {
+        clearTimeout(deadline);
+        release();
+        reject(new Error("body-band"));
+      }
+    });
     const chunks = [];
     let size = 0;
     let overflow = false;
@@ -365,11 +413,31 @@ async function handlePoll(req, res) {
       ok: false, error: "Bahut zyada poller hain.",
     });
   }
+  // Poll khaali body wala hai (Jenna 0 byte bhejti
+  // hai) — body wala poll reader slot latkane ke
+  // liye hi hai, pehle hi mana.
+  if (Number(req.headers["content-length"] || 0) > 0) {
+    cleanupRoom(room);
+    return sendJson(res, 400, {
+      ok: false, error: "Poll me body nahi hoti.",
+    });
+  }
   room.pending++;
+  let readerFull = false;
   try {
-    await readBody(req).catch(() => "");
+    await readBody(req);
+  } catch (e) {
+    // Cap wali galti 429 hai; baaki purani tarah
+    // niglo — poll aage badhe.
+    readerFull = isReaderCap(e);
   } finally {
     room.pending--;
+  }
+  if (readerFull) {
+    cleanupRoom(room);
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut maang ek saath hain, thodi der ruko.",
+    });
   }
   if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
     cleanupRoom(room);
@@ -448,6 +516,9 @@ async function handleAck(req, res) {
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
     return sendJson(res, 400, { ok: false, error: "Ack samajh nahi aaya." });
   }
   room.pending--;
@@ -493,6 +564,9 @@ async function handleReply(req, res) {
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
     return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
   }
   room.pending--;
@@ -568,6 +642,9 @@ async function handleDoor(req, res, url) {
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
     return sendJson(res, 413, { ok: false, error: "Body bahut badi hai." });
   }
   room.pending--;
@@ -715,6 +792,9 @@ async function handlePairRegister(req, res) {
   let data;
   try { data = JSON.parse(await readBody(req)); }
   catch (e) {
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   const hash = data && pairCodeHash(data.code);
@@ -760,7 +840,17 @@ async function handlePairCancel(req, res) {
   if (!m || m[1].trim().length < 16) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
-  await readBody(req).catch(() => "");
+  // Cancel khaali body wala hai (Jenna 0 byte).
+  if (Number(req.headers["content-length"] || 0) > 0) {
+    return sendJson(res, 400, { ok: false, error: "Cancel me body nahi hoti." });
+  }
+  try {
+    await readBody(req);
+  } catch (e) {
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
+  }
   const chaabi = m[1].trim();
   let removed = 0;
   for (const [h, p] of pairings) {
@@ -790,6 +880,9 @@ async function handlePairClaim(req, res) {
   let data;
   try { data = JSON.parse(await readBody(req)); }
   catch (e) {
+    if (isReaderCap(e)) {
+      return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+    }
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   // Expiry jaanch body ke baad ke samay se — dheere
@@ -1229,6 +1322,10 @@ server.on("upgrade", (req, socket, head) => {
   } catch (e) { socket.destroy(); }
 });
 
+// Kul socket seema: reader/waiting/poller/tunnel
+// caps ke upar bhi FD ki sakht hadd. Asal istemal
+// isse kahin kam hai.
+server.maxConnections = 512;
 server.listen(PORT, () => {
   console.log("jenna-relay sun raha hai, port " + PORT);
 });

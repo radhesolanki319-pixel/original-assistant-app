@@ -915,7 +915,7 @@ object DiscordGateway {
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "discord", guard).take(3)) {
+            for (entry in ReplyOutbox.due(context, "discord", guard, 3)) {
                 if (!gate.isCurrent(gen)) break
                 if (settings.discordBotToken != token ||
                     settings.discordChannelId != channel
@@ -1557,7 +1557,7 @@ object SlackGateway {
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "slack", guard).take(3)) {
+            for (entry in ReplyOutbox.due(context, "slack", guard, 3)) {
                 if (!gate.isCurrent(gen)) break
                 if (settings.slackBotToken != token ||
                     settings.slackChannelId != channel

@@ -236,7 +236,10 @@ object ReplyOutbox {
      * (token/channel badla) ya bahut purani entry yahi
      * saaf ho jati hai — purana jawab galat pate par nahi.
      */
-    fun due(context: Context, kind: String, guard: String): List<Entry> {
+    fun due(
+        context: Context, kind: String, guard: String,
+        limit: Int = 3
+    ): List<Entry> {
         return synchronized(lock) {
             try {
                 val now = System.currentTimeMillis()
@@ -274,7 +277,15 @@ object ReplyOutbox {
                     val deferred = deferredRecently[it.id]
                     it.kind == kind && it.guard == guard &&
                         maxOf(it.nextTryMs, deferred?.nextTryMs ?: 0L) <= now
-                }.sortedBy { it.id }.map { entry ->
+                // Sirf asal me li gayi entryein in-flight
+                // nishan lengi: pehle saari due entryein
+                // nishan le leti thi, bulane wala take(3)
+                // bhejta tha, aur bhara outbox eviction
+                // me sab nishan-wali dekh kar bheji ja
+                // rahi entry hi hata deta tha.
+                }.sortedBy { it.id }
+                    .take(limit.coerceAtLeast(0))
+                    .map { entry ->
                     inFlight[entry.id] = now
                     val deferred = deferredRecently[entry.id]
                     if (deferred != null) {

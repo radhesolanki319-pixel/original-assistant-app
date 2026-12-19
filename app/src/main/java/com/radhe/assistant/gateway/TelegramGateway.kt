@@ -479,7 +479,7 @@ object TelegramGateway {
             val guard = ReplyOutbox.guardOf(token, chatId.toString())
             var anySent = false
             var anyFailed = false
-            for (entry in ReplyOutbox.due(context, "telegram", guard).take(3)) {
+            for (entry in ReplyOutbox.due(context, "telegram", guard, 3)) {
                 if (!gate.isCurrent(gen)) break
                 // Beech me token/malik badla toh bachi
                 // entry purane bot/malik ko nahi jayegi;

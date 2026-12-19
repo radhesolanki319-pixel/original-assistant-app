@@ -1392,7 +1392,11 @@ class BackupCreateTool(private val context: Context) : Tool {
                 // §387: aadha restore atka ho toh pehle
                 // purana wapas — mix haalat ka backup
                 // "poora" bankar nahi jayega.
-                if (!rollbackRestoreJournal(context)) {
+                if (!rollbackRestoreJournal(context) ||
+                    !com.radhe.assistant.memory
+                        .SmartMemoryBackup
+                        .recoverInterruptedRestore(context)
+                ) {
                     return@withContext "Backup nahi bana: " +
                         "pichla restore beech me ruka tha aur " +
                         "purana data poora wapas nahi ho paya " +
@@ -1761,7 +1765,15 @@ class BackupCreateTool(private val context: Context) : Tool {
                 try {
                     enrich = com.radhe.assistant.memory
                         .SmartMemoryBackup
-                        .enrichAndMirrorFromFile(target)
+                        .enrichAndMirrorFromFile(
+                            target,
+                            // Seema-kata/khaali backup
+                            // Download/Drive ki achhi
+                            // copy nahi kuchlega —
+                            // sirf local zip banege.
+                            allowMirrorAndDrive =
+                                capSkipped == 0 && files > 0
+                        )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (ignored: Throwable) {
@@ -2195,7 +2207,14 @@ class BackupRestoreTool(private val context: Context) : Tool {
         }
         val lines = mutableListOf<String>()
         cronJobs?.let { jobs ->
-            if (jobs.isNotEmpty()) {
+            if (jobs.isEmpty()) {
+                lines.add(
+                    "Samay wale kaam: 0 — backup me koi " +
+                        "kaam nahi hai, restore par abhi " +
+                        "wale saare samay-kaam mit " +
+                        "jayenge."
+                )
+            } else {
                 lines.add(
                     "Samay wale kaam: ${jobs.size} — yeh khud " +
                         "samay par chalenge:\n" +
@@ -2204,7 +2223,14 @@ class BackupRestoreTool(private val context: Context) : Tool {
             }
         }
         mcpServers?.let { servers ->
-            if (servers.isNotEmpty()) {
+            if (servers.isEmpty()) {
+                lines.add(
+                    "MCP server: 0 — backup me koi " +
+                        "server nahi hai, restore par " +
+                        "abhi wale saare MCP server mit " +
+                        "jayenge."
+                )
+            } else {
                 // Saare server poore: pehle sirf 5
                 // dikhte the, baaki bina dekhe lag
                 // jate the.
@@ -2415,7 +2441,11 @@ class BackupRestoreTool(private val context: Context) : Tool {
             try {
                 // §387: pichla aadha restore atka ho toh
                 // pehle purana wapas, tabhi naya shuru.
-                if (!rollbackRestoreJournal(context)) {
+                if (!rollbackRestoreJournal(context) ||
+                    !com.radhe.assistant.memory
+                        .SmartMemoryBackup
+                        .recoverInterruptedRestore(context)
+                ) {
                     return@withContext "Restore nahi hua: " +
                         "pichla restore beech me ruka tha aur " +
                         "purana data poora wapas nahi ho paya."

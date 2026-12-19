@@ -630,11 +630,11 @@ object WhatsAppGateway {
                         token + "|" + phoneId + "|" + owner
                     )
                     val guard = ReplyOutbox.guardOf(token, phoneId, owner)
-                    val due = ReplyOutbox.due(appContext, "whatsapp", guard)
+                    val due = ReplyOutbox.due(appContext, "whatsapp", guard, 3)
                     var anySent = false
                     var anyFailed = false
                     var failKind = FailKind.TRANSIENT
-                    for (entry in due.take(3)) {
+                    for (entry in due) {
                         // Beech me token/phone/malik badla
                         // toh bachi entry purane number ko
                         // nahi jayegi; agla flush naye

@@ -19994,3 +19994,62 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §393 Backup journal/relay cap/idempotency/scrub jaal (2026-12-19 subah, 05:33 run)
+
+Audit ke 10 pakke jaal band (design/boli/persona achhuta;
+agent/providers wala dusra audit is run me pura nahi hua,
+agle run me phir):
+
+- **Kata backup achhi copy nahi kuchlega:** cap se kata ya
+  khaali backup ab sirf local zip banta hai — Downloads
+  mirror aur Drive upload band, wajah sandesh me saaf.
+  Pehle kata zip achhi cloud copy par chadh jata tha.
+- **Drive restore journal:** SmartMemoryBackup restore ab
+  fsync journal ke saath — process beech me mare toh agla
+  restore/backup/auto-snapshot pehle purana haal wapas
+  lagata hai; aadha-mila haal Drive par nahi chadhega.
+  Bina-journal purane rollback folder best-effort. Chat DB
+  merge rollback nahi hota (dedup merge, dobara chal sakta).
+- **Relay pending-reader cap:** body padhne wale global 32 /
+  per-IP 8 se zyada par 429; khaali-body raaston par body
+  mana; maxConnections 512 — aadhe body pakad kar relay
+  OOM/FD se girana band.
+- **Idempotency fingerprint yaad me bhi:** wahi chaabi alag
+  kaam par aaye toh purana safal jawab nahi, 409
+  outcome_unknown — kaam chup-chaap gayab nahi hoga.
+- **Khaali cron/MCP suchi dabbe me:** restore zip me
+  jobs/servers `[]` ho toh dabba saaf bolta hai ki abhi
+  wale saare mit jayenge (dono restore raaste).
+- **Secret scrub pura:** sk_live/rk_live/whsec/ASIA aur
+  aam 32+ mixed token (AWS-aakar samet) read/search se
+  saaf; UUID aur hyphen-slug bache, lambe hash mask honge
+  (backup secret-jaanch me aisi file chhutegi — jaan-bujh kar).
+- **ReplyOutbox:** due() sirf liye gaye (3) entry in-flight
+  karta hai — bhejta entry eviction se nahi mitega.
+- **Relay client deadline:** poll/ack/reply/pair par kul
+  samay-seema watchdog — slow-drip relay thread hamesha
+  ke liye nahi atkayega.
+- **MCP anumati kataav nishan:** 300-akshar kataav par
+  "… (kul N akshar, kata hua)".
+- **Dabba nakli kataar band:** U+0085/U+2028/U+2029/U+061C
+  dialogSafe me jagah bante hain.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub
+/tmp me, -Xmx3g) exit 0, 0 error, 1347 class, sirf purani
+warnings. node --check relay pass; relay live test pass
+(body-wala poll 400, ek IP se 12 aadhe body par 8 pending
++ 4x429, band karne par slot khaali, pair/register 200).
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§393 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

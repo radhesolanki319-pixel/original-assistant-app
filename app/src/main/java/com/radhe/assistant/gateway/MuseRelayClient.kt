@@ -85,7 +85,12 @@ object MuseRelayClient {
     // jawab dobara.
     private class SeenEntry(
         var payload: ByteArray?,
-        var completedAtMs: Long
+        var completedAtMs: Long,
+        // Kaam ki ungli-nishan: wahi id par alag kaam
+        // aaye toh cached jawab nahi, 409 jayega
+        // (disk wale raaste par yeh pehle se tha,
+        // yaad wale par nahi tha).
+        val fingerprint: String = ""
     )
 
     private val seen = LinkedHashMap<String, SeenEntry>()
@@ -471,18 +476,22 @@ object MuseRelayClient {
                 ) {
                     val conn = open("$base/pair/cancel", chaabi)
                     conn.readTimeout = 15_000
-                    conn.outputStream.use {
-                        it.write(ByteArray(0))
+                    withOverallDeadline(conn, 20_000L) {
+                        conn.outputStream.use {
+                            it.write(ByteArray(0))
+                        }
+                        try {
+                            (if (conn.responseCode in 200..299) {
+                                conn.inputStream
+                            } else {
+                                conn.errorStream
+                            })?.use {
+                                BoundedRead.drain(it, 65_536)
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                        conn.disconnect()
                     }
-                    try {
-                        (if (conn.responseCode in 200..299) {
-                            conn.inputStream
-                        } else {
-                            conn.errorStream
-                        })?.use { BoundedRead.drain(it, 65_536) }
-                    } catch (ignored: Throwable) {
-                    }
-                    conn.disconnect()
                 }
             } catch (ignored: Throwable) {
             }
@@ -502,6 +511,9 @@ object MuseRelayClient {
     private fun poll(base: String, token: String): JSONObject? {
         val conn = open("$base/door/poll", token, ack = true)
         conn.readTimeout = 90_000
+        // Kul 120s: Render jagna + 25s hold + jawab
+        // isme sama jata hai, slow-drip nahi latkega.
+        return withOverallDeadline(conn, 120_000L) {
         try {
             conn.outputStream.use { it.write(ByteArray(0)) }
             val code = conn.responseCode
@@ -541,6 +553,7 @@ object MuseRelayClient {
             return JSONObject(text)
         } finally {
             conn.disconnect()
+        }
         }
     }
 
@@ -583,17 +596,38 @@ object MuseRelayClient {
         // alag kaam (fingerprint alag) bhi nahi
         // chalega: caller ne idempotency chaabi galat
         // dohra di hai, imaandar 409 wala unknown.
+        val mismatchPayload = JSONObject()
+            .put("id", id)
+            .put("status", 409)
+            .put(
+                "body",
+                "{\"ok\":false," +
+                    "\"outcome_unknown\":true," +
+                    "\"error\":\"Yahi id pehle " +
+                    "alag kaam par lag chuki " +
+                    "hai — nayi idempotency " +
+                    "chaabi se bhejo, blind " +
+                    "retry mat karo.\"}"
+            )
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
         val fingerprint = fingerprintOf(request)
         val duplicate: Boolean
         val cached: ByteArray?
+        var duplicateMismatch = false
         synchronized(seen) {
             loadPersistedLocked(context)
             duplicate = seen.containsKey(id)
+            val existingFingerprint =
+                seen[id]?.fingerprint ?: ""
+            duplicateMismatch = duplicate &&
+                existingFingerprint.isNotBlank() &&
+                existingFingerprint != fingerprint
             cached = seen[id]?.payload
             if (!duplicate) {
                 val persisted = persistedSeen[id]
                 if (persisted == null) {
-                    seen[id] = SeenEntry(null, 0L)
+                    seen[id] = SeenEntry(null, 0L, fingerprint)
                     persistedSeen[id] = PersistedEntry(
                         done = false,
                         atMs = System.currentTimeMillis(),
@@ -604,26 +638,14 @@ object MuseRelayClient {
                         persisted.fingerprint.isNotBlank() &&
                             persisted.fingerprint != fingerprint
                     val payload = if (mismatch) {
-                        JSONObject()
-                            .put("id", id)
-                            .put("status", 409)
-                            .put(
-                                "body",
-                                "{\"ok\":false," +
-                                    "\"outcome_unknown\":true," +
-                                    "\"error\":\"Yahi id pehle " +
-                                    "alag kaam par lag chuki " +
-                                    "hai — nayi idempotency " +
-                                    "chaabi se bhejo, blind " +
-                                    "retry mat karo.\"}"
-                            )
-                            .toString()
-                            .toByteArray(StandardCharsets.UTF_8)
+                        mismatchPayload
                     } else {
                         unknownPayload
                     }
                     seen[id] = SeenEntry(
-                        payload, System.currentTimeMillis()
+                        payload, System.currentTimeMillis(),
+                        persisted.fingerprint
+                            .ifBlank { fingerprint }
                     )
                 }
             }
@@ -631,7 +653,17 @@ object MuseRelayClient {
         if (duplicate) {
             if (gen != generation) return
             ack(base, token, id)
-            if (cached != null && gen == generation) {
+            if (duplicateMismatch) {
+                // Wahi id, alag kaam: cached safalta
+                // jhooth hogi — imaandar 409.
+                if (gen == generation) {
+                    sendReply(
+                        base, token, mismatchPayload, gen
+                    )
+                }
+            } else if (cached != null &&
+                gen == generation
+            ) {
                 sendReply(base, token, cached, gen)
             }
             return
@@ -759,7 +791,8 @@ object MuseRelayClient {
             synchronized(seen) {
                 if (gen == generation && !notStarted) {
                     seen[id] = SeenEntry(
-                        payload, System.currentTimeMillis()
+                        payload, System.currentTimeMillis(),
+                        fingerprint
                     )
                 } else {
                     seen.remove(id)
@@ -824,13 +857,16 @@ object MuseRelayClient {
             // expiry kha jata tha, isliye seema chhoti.
             conn.connectTimeout = 3_000
             conn.readTimeout = 3_000
-            try {
-                val body = JSONObject().put("id", id).toString()
-                    .toByteArray(StandardCharsets.UTF_8)
-                conn.outputStream.use { it.write(body) }
-                conn.responseCode
-            } finally {
-                conn.disconnect()
+            withOverallDeadline(conn, 6_000L) {
+                try {
+                    val body = JSONObject().put("id", id)
+                        .toString()
+                        .toByteArray(StandardCharsets.UTF_8)
+                    conn.outputStream.use { it.write(body) }
+                    conn.responseCode
+                } finally {
+                    conn.disconnect()
+                }
             }
         } catch (ignored: Throwable) {
             // Purana relay ack nahi jaanta (404) ya
@@ -865,12 +901,17 @@ object MuseRelayClient {
             try {
                 val conn = open("$base/door/reply", token)
                 conn.readTimeout = 30_000
-                val replyCode = try {
-                    conn.outputStream.use { it.write(payload) }
-                    conn.responseCode
-                } finally {
-                    conn.disconnect()
-                }
+                val replyCode =
+                    withOverallDeadline(conn, 35_000L) {
+                        try {
+                            conn.outputStream.use {
+                                it.write(payload)
+                            }
+                            conn.responseCode
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
                 // Sirf 2xx asal safalta hai — 400/401/413
                 // par bhi pehle "ho gaya" maan kar retry
                 // band ho jati thi aur jawab kho jata tha,
@@ -1011,23 +1052,31 @@ object MuseRelayClient {
                         conn.readTimeout = 30_000
                         val body = JSONObject()
                             .put("code", raw).toString()
-                        conn.outputStream.use {
-                            it.write(
-                                body.toByteArray(
-                                    StandardCharsets.UTF_8
-                                )
-                            )
-                        }
-                        val status = conn.responseCode
-                        try {
-                            (if (status in 200..299) {
-                                conn.inputStream
-                            } else {
-                                conn.errorStream
-                            })?.use { BoundedRead.drain(it, 65_536) }
-                        } catch (ignored: Throwable) {
-                        }
-                        conn.disconnect()
+                        val status =
+                            withOverallDeadline(conn, 35_000L) {
+                                conn.outputStream.use {
+                                    it.write(
+                                        body.toByteArray(
+                                            StandardCharsets.UTF_8
+                                        )
+                                    )
+                                }
+                                val code = conn.responseCode
+                                try {
+                                    (if (code in 200..299) {
+                                        conn.inputStream
+                                    } else {
+                                        conn.errorStream
+                                    })?.use {
+                                        BoundedRead.drain(
+                                            it, 65_536
+                                        )
+                                    }
+                                } catch (ignored: Throwable) {
+                                }
+                                conn.disconnect()
+                                code
+                            }
                         if (status in 200..299 &&
                             (!settings.museDoorEnabled ||
                                 settings.museToken() != token)
@@ -1070,6 +1119,39 @@ object MuseRelayClient {
             isDaemon = true
             name = "jenna-pairing"
             start()
+        }
+    }
+
+    /**
+     * Kul samay-seema: readTimeout sirf ek read ki
+     * seema hai — dheere-dheere boond-boond jawab
+     * (slow-drip) poll thread ko hamesha latka sakta
+     * tha. Watchdog kul seema par connection kaat
+     * deta hai; padhai galti degi aur bulane wala
+     * imaandar retry/backoff karega.
+     */
+    private inline fun <T> withOverallDeadline(
+        conn: HttpURLConnection,
+        deadlineMs: Long,
+        block: () -> T
+    ): T {
+        val done =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread {
+            try {
+                Thread.sleep(deadlineMs)
+                if (!done.get()) conn.disconnect()
+            } catch (ignored: Throwable) {
+            }
+        }
+        watchdog.isDaemon = true
+        watchdog.name = "jenna-relay-deadline"
+        watchdog.start()
+        try {
+            return block()
+        } finally {
+            done.set(true)
+            watchdog.interrupt()
         }
     }
 

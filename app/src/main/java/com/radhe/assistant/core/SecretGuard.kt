@@ -51,7 +51,10 @@ object SecretGuard {
         // nahi roki jati — ank+akshar dono lazmi hain.
         if (Regex(
                 "(?i)(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|" +
-                    "github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|" +
+                    "(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|" +
+                    "whsec_[A-Za-z0-9]{16,}|" +
+                    "github_pat_[A-Za-z0-9_]{20,}|" +
+                    "(?:AKIA|ASIA)[0-9A-Z]{16}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|" +
                     "AQ\\.[A-Za-z0-9_-]{20,}|" +
                     "gsk_[A-Za-z0-9]{20,}|" +
@@ -168,12 +171,14 @@ object SecretGuard {
         s = s.replace(
             Regex(
                 "\\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|" +
+                    "(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|" +
+                    "whsec_[A-Za-z0-9]{16,}|" +
                     "gh[pousr]_[A-Za-z0-9]{20,}|" +
                     "github_pat_[A-Za-z0-9_]{20,}|" +
                     "xox[baprs]-[A-Za-z0-9-]{10,}|" +
                     "gsk_[A-Za-z0-9]{20,}|" +
                     "AIza[A-Za-z0-9_-]{20,}|AQ\\.[A-Za-z0-9_-]{20,}|" +
-                    "AKIA[0-9A-Z]{16}|" +
+                    "(?:AKIA|ASIA)[0-9A-Z]{16}|" +
                     "EAA[A-Za-z0-9]{20,}|" +
                     "ya29\\.[A-Za-z0-9_-]{10,}|" +
                     "1//[A-Za-z0-9_-]{20,})\\b"
@@ -185,6 +190,50 @@ object SecretGuard {
                     "[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b"
             ), "***"
         )
+        // AWS secret jaisa 40-akshar base64 (bina naam
+        // ke): bade+chhote akshar aur ank teeno hon
+        // tabhi — aam shabd/raasta nahi katega.
+        s = s.replace(
+            Regex(
+                "(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}" +
+                    "(?![A-Za-z0-9/+=])"
+            )
+        ) { match ->
+            val token = match.value
+            if (token.any { it.isDigit() } &&
+                token.any { it.isUpperCase() } &&
+                token.any { it.isLowerCase() }
+            ) {
+                "***"
+            } else {
+                token
+            }
+        }
+        // looksSecret wala aam jaal scrub me bhi: 32+
+        // akshar, ank+akshar dono — bina naam/upasarg
+        // wali key (64-hex samet) pehle read_file/
+        // search_files se waisi hi nikal jati thi.
+        // Keemat: lamba hash bhi katega (manzoor).
+        // UUID-aakar aur chhote-akshar hyphen slug
+        // (URL/file naam) bachega — woh pehchan hai,
+        // rahasya nahi.
+        s = s.replace(Regex("[A-Za-z0-9_-]{32,}")) { match ->
+            val token = match.value
+            val uuidShape = Regex(
+                "(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-" +
+                    "[0-9a-f]{4}-[0-9a-f]{12}"
+            ).matches(token)
+            val slugShape = '-' in token && '_' !in token &&
+                token.none { it.isUpperCase() }
+            if (!uuidShape && !slugShape &&
+                token.any { it.isDigit() } &&
+                token.any { it.isLetter() }
+            ) {
+                "***"
+            } else {
+                token
+            }
+        }
         return s
     }
 }
