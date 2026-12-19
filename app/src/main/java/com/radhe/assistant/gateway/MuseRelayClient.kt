@@ -855,12 +855,22 @@ object MuseRelayClient {
             // hota hai — akshar ginne par 400k akshar wala
             // jawab yaha pass hokar relay par 400 khata tha
             // aur jawab kho jata tha.
-            fun payloadOf(body: String): ByteArray = JSONObject()
-                .put("id", id)
-                .put("status", code)
-                .put("body", body)
-                .toString()
-                .toByteArray(StandardCharsets.UTF_8)
+            fun payloadOf(body: String): ByteArray {
+                val obj = JSONObject()
+                    .put("id", id)
+                    .put("status", code)
+                    .put("body", body)
+                // Kaam shuru hi nahi hua ho toh relay
+                // ko saaf batao: woh is mana ko done
+                // store karke wahi chaabi ki retry
+                // TTL bhar yahi replay na kare, asal
+                // retry chal sake. Flag sirf tabhi
+                // jata hai; purana relay use nazar-
+                // andaaz kar dega.
+                if (notStarted) obj.put("notStarted", true)
+                return obj.toString()
+                    .toByteArray(StandardCharsets.UTF_8)
+            }
             var payload = payloadOf(json)
             if (payload.size > 900_000) {
                 payload = payloadOf(

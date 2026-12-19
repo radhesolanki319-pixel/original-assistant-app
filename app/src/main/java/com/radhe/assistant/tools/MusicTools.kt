@@ -1254,15 +1254,23 @@ class MusicControlTool(
         } catch (ignored: Throwable) {
             null
         } ?: return false
-        val controls = (larkSession() ?: session
+        val controller = larkSession() ?: session
             ?: try {
                 MediaController(
                     context, browser.sessionToken
                 )
             } catch (ignored: Throwable) {
                 null
-            })?.transportControls ?: return false
-        val proofController = larkSession() ?: session
+            }
+            ?: return false
+        val controls = controller.transportControls
+        // Proof bhi usi controller par: browser-token
+        // wala controller session suchi me nahi hota,
+        // aur pehle proofController null reh jata tha —
+        // gaana bajte hue bhi awaitPlaying kabhi safal
+        // nahi hota tha aur kataar agla ummeedvaar
+        // chala deti thi.
+        val proofController = controller
 
         fun branchScore(title: String): Int {
             val t = title.lowercase()

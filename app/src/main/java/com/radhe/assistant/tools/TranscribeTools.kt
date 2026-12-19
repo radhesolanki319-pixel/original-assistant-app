@@ -658,9 +658,13 @@ class TranscribeFileTool(
                                     "diya: " +
                                     PromptFence.strip(
                                         CrashRecorder.cleanMessage(
-                                            scrubKeys(
-                                                text.take(300), keys
-                                            )
+                                            // Scrub kataav se
+                                            // pehle: 300 par kati
+                                            // key ka tukda scrub
+                                            // ki pakad se bahar
+                                            // reh jata tha.
+                                            scrubKeys(text, keys)
+                                                .take(300)
                                         )
                                     )
                             } else {

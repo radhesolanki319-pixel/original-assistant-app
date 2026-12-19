@@ -1227,6 +1227,9 @@ private fun payloadDialogSection(info: JSONObject): String? {
     val payload = info.optString("payload")
     val pingFull = info.optString("pingFull")
     if (info.optBoolean("payloadTooBig") ||
+        // Form-hash seema tooti: pin poora form nahi
+        // bandh sakta, kata hash par haan nahi hogi.
+        info.optBoolean("formFieldsTooBig") ||
         destFull.length > 2048 || payload.length > 4000 ||
         pingFull.length > 2048
     ) {
@@ -1358,11 +1361,24 @@ private val JS_PIN_HELPERS = """
     function jennaFormFields(el){
       if (!el.form || !el.form.elements) return '';
       var els = el.form.elements, h = 5381;
+      // Seema payload wali hi (200 dabbe, har mulya
+      // 4000): bina seema ke laakhon dabbe / vishal
+      // hidden mulya ka hash anumati se pehle main
+      // thread phasa deta tha. Seema toote toh
+      // 'tooBig' nishan — bulane wala imaandar
+      // preflight mana karega, kata hash par haan
+      // nahi hogi.
+      if (els.length > 200) return 'tooBig';
       for (var i=0;i<els.length;i++){
         var f = els[i], v = '';
         try {
-          v = (f.name || '') + '=' + (f.type || '') + '=' +
-            (f.checked ? '1' : '0') + '=' + (f.value || '');
+          var nm = f.name || '', tp = f.type || '',
+            vl = f.value || '';
+          if (nm.length > 4000 || tp.length > 4000 ||
+              vl.length > 4000)
+            return 'tooBig';
+          v = nm + '=' + tp + '=' +
+            (f.checked ? '1' : '0') + '=' + vl;
         } catch (e) {}
         for (var j=0;j<v.length;j++)
           h = ((h << 5) + h + v.charCodeAt(j)) | 0;
@@ -1380,10 +1396,19 @@ private val JS_PIN_HELPERS = """
     function jennaSensitiveBasic(f){
       var t = (f.type || '').toLowerCase();
       if (t === 'password') return true;
+      var ac = f.getAttribute ?
+        (f.getAttribute('autocomplete') || '') : '';
+      // Vishal naam/id/placeholder par jod+regex main
+      // thread phasa sakta tha — seema se bada hint
+      // rahasya hi maano (mulya *** rahega, surakshit
+      // disha), jaanch aage nahi badhegi.
+      if ((f.name || '').length > 4000 ||
+          (f.id || '').length > 4000 ||
+          ac.length > 4000 ||
+          (f.placeholder || '').length > 4000)
+        return true;
       var hint = ((f.name || '') + ' ' + (f.id || '') + ' ' +
-        (f.getAttribute ?
-          (f.getAttribute('autocomplete') || '') : '') +
-        ' ' + (f.placeholder || ''))
+        ac + ' ' + (f.placeholder || ''))
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
       return /(password|passwd|passcode|otp|cvv|cvc|secret|token|credential|iban|card|pin|auth|pass|pwd|code)/.test(hint);
     }
@@ -1419,6 +1444,11 @@ private val JS_PIN_HELPERS = """
         var f = els[i];
         try {
           if (!f.name || f.disabled) continue;
+          // Naam seema pehle: vishal naam ka
+          // JSON.stringify anumati se pehle main
+          // thread phasa sakta tha.
+          if (f.name.length > 4000)
+            return {text:'', tooBig:true, hasForm:true};
           var t = (f.type || '').toLowerCase();
           if ((t === 'checkbox' || t === 'radio') &&
               !f.checked) continue;
@@ -1427,33 +1457,48 @@ private val JS_PIN_HELPERS = """
             if (f !== el) continue;
           }
           if (t === 'file') {
-            lines.push(JSON.stringify(f.name) + '=(file)');
+            var fileLine =
+              JSON.stringify(f.name) + '=(file)';
+            total += fileLine.length + 1;
+            if (total > 4000)
+              return {text:'', tooBig:true, hasForm:true};
+            lines.push(fileLine);
             continue;
           }
+          var sens = jennaSensitiveBasic(f);
           if (f.tagName === 'SELECT') {
+            // Options seema dabbon wali hi (200):
+            // laakhon selected options kul-seema
+            // jaanch se pehle lines bhar dete the.
+            // Kul ginati har line par turant.
+            if (f.options.length > 200)
+              return {text:'', tooBig:true, hasForm:true};
             for (var k=0;k<f.options.length;k++){
               if (!f.options[k].selected) continue;
-              var sv = jennaSensitiveBasic(f) ? '***' :
+              var sv = sens ? '***' :
                 String(f.options[k].value || '');
               if (sv.length > 4000)
                 return {text:'', tooBig:true, hasForm:true};
-              lines.push(JSON.stringify(f.name) + '=' +
-                JSON.stringify(sv));
+              var optLine = JSON.stringify(f.name) + '=' +
+                JSON.stringify(sv);
+              total += optLine.length + 1;
+              if (total > 4000)
+                return {text:'', tooBig:true, hasForm:true};
+              lines.push(optLine);
             }
             continue;
           }
           var rawVal = String(f.value || '');
-          if (!jennaSensitiveBasic(f) && rawVal.length > 4000)
+          if (!sens && rawVal.length > 4000)
             return {text:'', tooBig:true, hasForm:true};
-          var v = jennaSensitiveBasic(f) ? '***' : rawVal;
-          lines.push(JSON.stringify(f.name) + '=' +
-            JSON.stringify(v));
+          var v = sens ? '***' : rawVal;
+          var line = JSON.stringify(f.name) + '=' +
+            JSON.stringify(v);
+          total += line.length + 1;
+          if (total > 4000)
+            return {text:'', tooBig:true, hasForm:true};
+          lines.push(line);
         } catch (e) {}
-        total = 0;
-        for (var m=0;m<lines.length;m++)
-          total += lines[m].length + 1;
-        if (total > 4000)
-          return {text:'', tooBig:true, hasForm:true};
       }
       return {text: lines.join('\n'), tooBig:false,
         hasForm:true};
@@ -1606,6 +1651,8 @@ class BrowserClickTool : Tool {
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
                 ok: true,
+                formFieldsTooBig:
+                  snap.formFields === 'tooBig',
                 label: label2 || aria, aria: aria,
                 tag: chosen.tagName.toLowerCase(),
                 dest: jennaDestText(chosen),
@@ -1852,6 +1899,8 @@ class BrowserTypeTool : Tool {
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
                 ok: true,
+                formFieldsTooBig:
+                  snap.formFields === 'tooBig',
                 placeholder: jennaClean(chosen.placeholder || ''),
                 label: jennaClean(found.labelText || ''),
                 name: jennaClean(chosen.name || chosen.id || ''),

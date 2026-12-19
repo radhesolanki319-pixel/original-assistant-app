@@ -891,6 +891,18 @@ async function handleReply(req, res) {
     // Command bhi na ho toh purana 410.
     pruneCommands(room);
     const cmd = room.commands.get(data.id);
+    if (cmd && cmd.state === "pending" &&
+        data.notStarted === true) {
+      // Kaam shuru hi nahi hua tha (phone ki
+      // pre-work mana) — done store karne par wahi
+      // chaabi ki retry TTL bhar wahi mana replay
+      // karti aur asal kaam kabhi chalta hi nahi.
+      // Command hatao: GET /commands par 404/410 =
+      // kabhi shuru nahi hua, retry surakshit hai.
+      room.commands.delete(data.id);
+      cleanupRoom(room);
+      return sendJson(res, 200, { ok: true });
+    }
     if (cmd && cmd.state === "pending") {
       let code = Number.isInteger(data.status) ? data.status : 200;
       if (code < 200 || code > 599 || code === 204 || code === 304) code = 200;
@@ -933,7 +945,14 @@ async function handleReply(req, res) {
     }
     pruneCommands(room);
     const cmd = room.commands.get(data.id);
-    if (cmd) {
+    if (cmd && data.notStarted === true) {
+      // Upar wala hi niyam: mana caller ko abhi
+      // jayegi, par done store nahi hogi — wahi
+      // chaabi se retry asal kaam chalayegi.
+      // Purane phone flag bhejte hi nahi, unka
+      // bartav pehle jaisa hi rahega.
+      room.commands.delete(data.id);
+    } else if (cmd) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
       pruneCommands(room);
@@ -1022,6 +1041,7 @@ async function handleDoor(req, res, url) {
   // caller waise hi chalenge.
   const idemKey = req.headers["x-idempotency-key"];
   let id;
+  let createdCommand = false;
   if (idemKey !== undefined) {
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(String(idemKey))) {
       cleanupRoom(room);
@@ -1069,6 +1089,7 @@ async function handleDoor(req, res, url) {
       hash: reqHash, state: "pending", code: 0,
       body: "", expiresAt: Date.now() + COMMAND_TTL_MS,
     });
+    createdCommand = true;
   } else {
     id = crypto.randomUUID();
   }
@@ -1077,6 +1098,17 @@ async function handleDoor(req, res, url) {
       post.mine >= MAX_WAITING_PER_IP ||
       (!roomPolled(room) &&
         post.unpolled >= MAX_WAITING_UNPOLLED)) {
+    // Kaam kataar me gaya hi nahi — abhi banaya
+    // pending command hatao, warna wahi
+    // idempotency chaabi TTL bhar 202 par atki
+    // rehti aur asal retry kabhi chalti hi nahi.
+    // Sirf abhi wala, abhi bhi pending ho tabhi.
+    if (createdCommand) {
+      const cmd = room.commands.get(id);
+      if (cmd && cmd.state === "pending") {
+        room.commands.delete(id);
+      }
+    }
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
   }
@@ -1344,11 +1376,24 @@ async function handlePairClaim(req, res) {
 // kamre me 200 ring, X-Idempotency-Key/msg_id dedupe
 // taaki jawab katne par retry dohra message na bane.
 // Text/token kabhi log nahi hota.
-const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch}
+const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch, readUpTo}
 const bridgeSendTimes = []; // {t, ip}
 const BRIDGE_TTL_MS = 24 * 60 * 60_000;
 const BRIDGE_MAX_ROOMS = 256;
 const BRIDGE_MAX_MSGS = 200;
+// Itni der ke andar chhua kamra "chal raha" hai —
+// nakli tokenon ki bheed use evict nahi karegi.
+const BRIDGE_RECENT_MS = 60 * 60_000;
+function bridgeRoomProtected(room, now) {
+  if (now - room.lastTouch < BRIDGE_RECENT_MS) {
+    return true;
+  }
+  // Bina-padha message bacha ho toh bhi surakshit:
+  // inbox se padha gaya seq readUpTo me rehta hai.
+  return room.msgs.some((m) =>
+    m.storedAt > now - BRIDGE_TTL_MS &&
+    m.seq > (room.readUpTo[m.to] || 0));
+}
 function bridgeRoom(req, create) {
   const m = /^Bearer\s+(.+)$/i.exec(
     req.headers.authorization || "");
@@ -1361,18 +1406,30 @@ function bridgeRoom(req, create) {
   let room = bridgeRooms.get(hash);
   if (!room && create) {
     if (bridgeRooms.size >= BRIDGE_MAX_ROOMS) {
-      // Sabse purana kamra hatao — nakli tokenon se
-      // bharkar asal bridge band nahi hoga.
+      // Sabse purana bina-suraksha kamra hatao.
+      // Pehle sabse purana bina shart hat jata tha:
+      // 256 nakli token asal kamra (bina-padhe
+      // message samet) evict kar dete the. Ab
+      // bina-padha message ya taazi harkat wala
+      // kamra nahi hatega; sab surakshit hon toh
+      // naya kamra mana hoga, asal nahi marega.
+      const now = Date.now();
       let victim = null;
       for (const [h, r] of bridgeRooms) {
+        if (bridgeRoomProtected(r, now)) continue;
         if (!victim || r.lastTouch < victim[1].lastTouch) {
           victim = [h, r];
         }
       }
-      if (victim) bridgeRooms.delete(victim[0]);
+      if (!victim) {
+        return { code: 429,
+          error: "Bridge bhara hai, thodi der ruko." };
+      }
+      bridgeRooms.delete(victim[0]);
     }
     room = { msgs: [], byId: new Map(), seq: 0,
-      lastTouch: Date.now() };
+      lastTouch: Date.now(),
+      readUpTo: { anti: 0, kiwi: 0 } };
     bridgeRooms.set(hash, room);
   }
   if (room) {
@@ -1481,6 +1538,15 @@ function handleBridgeInbox(req, res, url) {
     ? found.room.msgs.filter(
         (m) => m.to === to && m.ts > since).slice(-limit)
     : [];
+  if (found.room && msgs.length) {
+    // Padha hua nishan: eviction-suraksha sirf
+    // bina-padhe message par lagegi, padhe hue
+    // purane kamre par hamesha nahi.
+    const top = Math.max(...msgs.map((m) => m.seq));
+    if (top > (found.room.readUpTo[to] || 0)) {
+      found.room.readUpTo[to] = top;
+    }
+  }
   return sendJson(res, 200, { ok: true,
     messages: msgs.map(({ storedAt, ...m }) => m) });
 }

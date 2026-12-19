@@ -21899,3 +21899,56 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §422 Tools/gateway audit jaal (2026-12-19 raat)
+
+§421 me atka tools/gateway audit pura — 10 pakke
+jaal band (design/boli/persona achhuta).
+
+- **Backup parser differential:** anumati-peek
+  ZipFile (central directory) padhta tha, restore
+  ZipInputStream (local header) — banaya zip cron/
+  jobs.json dabbe se chhupa sakta tha. Peek ab wahi
+  sequential parse, asal byte ginati, wahi caps.
+- **Andhi anumati:** memory_save/skill_read/
+  bridge_check dabbe me ab lakshya dikhta hai;
+  bridge_check natija scrub.
+- **memory_search scrub:** cron-readable khoj ka
+  natija ab SecretGuard se guzarta hai.
+- **Powers fail-closed:** settings padhne ki galti
+  par band ki hui power wapas nahi khulti.
+- **Music proof controller:** browser session-token
+  controller phenka nahi jata — awaitPlaying asal
+  me safal ho sakta hai, galat gaana loop band.
+- **Browser form caps:** form hash/options par
+  seema anumati se pehle — main-thread freeze band.
+- **Relay 429 poison:** queue-full 429 par abhi
+  banaya command delete, chaabi 15-min nahi atki.
+- **notStarted relay:** phone ki pre-work mana
+  relay done-cache nahi karta, wahi chaabi retry
+  asal me chalti hai.
+- **Discord/Slack fail-closed:** channelPublic
+  maloom na ho toh owner jawab nahi jata (outbox
+  me rehta hai); Slack jaanch 1 ghanta → 5 minute.
+- **Bridge kamra suraksha:** nakli token asal
+  Anti-Kiwi kamra nahi uda sakte (bina-padha/
+  taaza kamra surakshit, warna 429).
+- Transcribe scrub kataav se pehle.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+exit 0, 1466 class; relay node --check + smoke
+15/15 pass; git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§422 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke 3 relay commit se merge lagega.
+Bache jaal: relay cancel-khabar dohraana (naya,
+agla run), Drive resumable upload, user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked, ambiguous-
+POST, share-draft, same-URL DOM pin), SessionDb
+migration latent, widget phone jaanch.
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof, teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

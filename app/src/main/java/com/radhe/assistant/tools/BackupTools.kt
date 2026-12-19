@@ -2286,74 +2286,117 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 "purana data achhuta rahega."
         }
         if (!zipFile.isFile) return ""
-        // Aakar seema ZipFile kholne se PEHLE: ZipFile
-        // pehle poori suchi (central directory) memory me
-        // padhta hai, isliye neeche wali entry-seema
-        // laakhon-entry wali vishal zip ko rok hi nahi
-        // pati thi. Asal backup kul seema ke andar banta
-        // hai; upar header ki gunjaish jod di hai.
+        // Aakar seema kholne se PEHLE: asal backup kul
+        // seema ke andar banta hai; upar header ki
+        // gunjaish jod di hai.
         if (zipFile.length() >
             MAX_BACKUP_BYTES + 16L * 1024 * 1024
         ) {
             return ""
         }
         var duplicatePath = false
+        var overflow = false
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
         val presentTops = HashSet<String>()
         var cronJobs: List<String>? = null
         var mcpServers: List<String>? = null
-        java.util.zip.ZipFile(zipFile).use { zip ->
+        // Peek bhi restore wala hi sequential
+        // ZipInputStream parse: pehle peek ZipFile se
+        // central directory padhta tha aur restore
+        // local header — banayi zip dono ko alag sach
+        // dikha sakti thi (dabbe me masoom suchi,
+        // restore me chhupa cron/jobs.json land).
+        // Ab entry naam/kram/asal byte dono jagah ek
+        // hi hain; entry.size par bharosa nahi (local
+        // header me woh -1/jhootha ho sakta hai), asal
+        // khule byte gin kar seema lagti hai, restore
+        // wali hi.
+        ZipInputStream(zipFile.inputStream().buffered())
+            .use { zip ->
             var seen = 0
             var accepted = 0
+            var decompressed = 0L
             val seenPaths = HashSet<String>()
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                if (++seen > MAX_SEEN_ENTRIES) break
-                val entry = entries.nextElement()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (++seen > MAX_SEEN_ENTRIES) {
+                    // Restore yaha poora rukta hai —
+                    // dabbe me aadhi suchi dikha kar
+                    // haan nahi hogi.
+                    overflow = true
+                    break
+                }
+                // Peek wala hi aakar — dabbe me jo
+                // dikha wahi land hoga, "//" ya "./"
+                // wala chhupa raasta nahi chalega.
                 val clean = normalizeZipPath(entry.name)
-                    ?: continue
-                // Dabbe me wahi dikhe jo asal me land
-                // hoga: restore wala hi allowed-jaal.
-                // Pehle dohra entry dabbe me dusri copy
-                // dikhata tha (cron/MCP suchi aakhri wali
-                // se badal jati thi) jabki restore pehli
-                // copy land karta tha; rahasya-naam wala
-                // plugin/skill dabbe me dikhta tha par
-                // restore use chhod deta tha.
+                    ?: ""
                 val top = clean.substringBefore('/')
                 val shapeOk = if (top in BACKUP_FILE_ITEMS) {
                     clean == top
                 } else {
                     '/' in clean
                 }
-                // §408: dohra raasta = dabba band.
-                // Peek central directory padhta hai,
-                // restore sequential local header —
-                // banayi zip dono ko alag sach dikha
-                // sakti thi (dabbe me masoom copy,
-                // restore me pehli buri copy).
+                // §408: dohra raasta = dabba band,
+                // restore bhi wahi rokta hai.
                 if (!entry.isDirectory &&
                     top in BACKUP_ITEMS && shapeOk &&
                     clean in seenPaths
                 ) {
                     duplicatePath = true
+                    break
                 }
+                // Dabbe me wahi dikhe jo asal me land
+                // hoga: restore wala hi allowed-jaal
+                // (backups/exports wala hissa samet).
                 val allowed = !entry.isDirectory &&
                     top in BACKUP_ITEMS && shapeOk &&
-                    !clean.startsWith("workspace/backups/") &&
+                    clean.split('/').none {
+                        it == "backups" || it == "exports"
+                    } &&
                     !secretLikePath(clean) &&
                     seenPaths.add(clean)
-                if (!allowed || accepted >= MAX_ENTRIES) {
-                    continue
+                val showable = allowed &&
+                    accepted < MAX_ENTRIES
+                // Cron/MCP text wahi entry se pakdo jo
+                // dabbe me dikhegi; seema se bada ho toh
+                // pakadna band, ginati jaari (kata text
+                // parse karke masoom suchi nahi banegi).
+                val capture = if (showable &&
+                    (clean == "cron/jobs.json" ||
+                        clean == "mcp/servers.json")
+                ) {
+                    java.io.ByteArrayOutputStream()
+                } else {
+                    null
                 }
-                if (entry.size in 0..MAX_ENTRY_BYTES) {
-                    accepted++
+                var entryBytes = 0L
+                while (true) {
+                    val read = zip.read(buffer)
+                    if (read < 0) break
+                    entryBytes += read
+                    decompressed += read
+                    if (decompressed > MAX_BACKUP_BYTES) {
+                        // Restore yaha poora rukta hai.
+                        overflow = true
+                        break
+                    }
+                    if (capture != null &&
+                        entryBytes <= PEEK_ENTRY_MAX_BYTES
+                    ) {
+                        capture.write(buffer, 0, read)
+                    }
                 }
-                // Seema se badi entry restore chhodta hai —
-                // dabbe me uska cron/MCP/skill dikhana
-                // jhoothi anumati hoti.
-                if (entry.size > MAX_ENTRY_BYTES) continue
+                if (overflow) break
+                zip.closeEntry()
+                if (!showable) continue
+                // Seema se badi entry restore chhodta
+                // hai — dabbe me uska cron/MCP/skill
+                // dikhana jhoothi anumati hoti.
+                if (entryBytes > MAX_ENTRY_BYTES) continue
+                accepted++
                 presentTops.add(top)
                 val parts = clean.split('/')
                 when {
@@ -2366,9 +2409,29 @@ class BackupRestoreTool(private val context: Context) : Tool {
                         parts[2] == "SKILL.md" ->
                         skills.add(parts[1])
                     clean == "cron/jobs.json" ->
-                        cronJobs = peekCronJobs(zip, entry)
+                        cronJobs = peekCronJobs(
+                            if (entryBytes >
+                                PEEK_ENTRY_MAX_BYTES
+                            ) {
+                                null
+                            } else {
+                                capture?.toString(
+                                    Charsets.UTF_8.name()
+                                )
+                            }
+                        )
                     clean == "mcp/servers.json" ->
-                        mcpServers = peekMcpServers(zip, entry)
+                        mcpServers = peekMcpServers(
+                            if (entryBytes >
+                                PEEK_ENTRY_MAX_BYTES
+                            ) {
+                                null
+                            } else {
+                                capture?.toString(
+                                    Charsets.UTF_8.name()
+                                )
+                            }
+                        )
                 }
             }
         }
@@ -2379,7 +2442,7 @@ class BackupRestoreTool(private val context: Context) : Tool {
         // (Pehle "(padh nahi paye)" dikha kar
         // haan mil jati thi aur asal suchi
         // bina dekhe lag jati thi.)
-        if (duplicatePath ||
+        if (duplicatePath || overflow ||
             cronJobs === PEEK_TOO_BIG_LIST ||
             mcpServers === PEEK_TOO_BIG_LIST
         ) {
@@ -2478,43 +2541,14 @@ class BackupRestoreTool(private val context: Context) : Tool {
         }
     }
 
-    /** Entry ka text, seema se bada ho toh null —
-     *  kata text parse fail karke "(padh nahi
-     *  paye)" ban jata tha aur asal suchi bina
-     *  dekhe lag jati thi. */
-    private fun peekEntryText(
-        zip: java.util.zip.ZipFile,
-        entry: java.util.zip.ZipEntry
-    ): String? {
-        if (entry.size > PEEK_ENTRY_MAX_BYTES) {
-            return null
-        }
-        return zip.getInputStream(entry).use { input ->
-            // Ek byte zyada ki jagah: aakar jhooth
-            // bole (size -1/galat) toh bhi kataav
-            // pakda jayega.
-            val buffer = ByteArray(PEEK_ENTRY_MAX_BYTES + 1)
-            var total = 0
-            while (total < buffer.size) {
-                val read = input.read(
-                    buffer, total, buffer.size - total
-                )
-                if (read < 0) break
-                total += read
-            }
-            if (total > PEEK_ENTRY_MAX_BYTES) {
-                null
-            } else {
-                String(buffer, 0, total, Charsets.UTF_8)
-            }
-        }
-    }
-
+    // Text sequential parse me pakda hua wahi hai jo
+    // restore land karega; null = dabbe wali seema se
+    // bada, kata text parse karke masoom suchi nahi
+    // banegi.
     private fun peekCronJobs(
-        zip: java.util.zip.ZipFile,
-        entry: java.util.zip.ZipEntry
+        captured: String?
     ): List<String> {
-        val text = peekEntryText(zip, entry)
+        val text = captured
             ?: return PEEK_TOO_BIG_LIST
         return try {
             val array = org.json.JSONArray(text)
@@ -2557,10 +2591,9 @@ class BackupRestoreTool(private val context: Context) : Tool {
     }
 
     private fun peekMcpServers(
-        zip: java.util.zip.ZipFile,
-        entry: java.util.zip.ZipEntry
+        captured: String?
     ): List<String> {
-        val text = peekEntryText(zip, entry)
+        val text = captured
             ?: return PEEK_TOO_BIG_LIST
         return try {
             val array = org.json.JSONArray(text)
@@ -2731,10 +2764,10 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             '/' in clean
                         }
                         // §408: dohra raasta aate hi poora
-                        // restore roko — peek (central)
-                        // aur restore (sequential) alag
-                        // copy dekh sakte the, dabbe ki
-                        // haan buri copy par lag jati.
+                        // restore roko — peek bhi wahi
+                        // sequential parse padh kar dabba
+                        // band karta hai, dusri copy par
+                        // haan kabhi nahi lagegi.
                         if (!entry.isDirectory &&
                             top in BACKUP_ITEMS && shapeOk &&
                             clean in seenPaths

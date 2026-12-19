@@ -321,9 +321,10 @@ object DiscordGateway {
     @Volatile private var lastFailKind: FailKind = FailKind.TRANSIENT
     @Volatile private var botUserId: String = ""
     // Channel public hai ya nahi: true/false, null =
-    // maloom nahi (jaanch fail par pairing roki nahi
-    // jati, par pakka public par pairing band hai —
-    // code aur jawab sabko dikhte).
+    // maloom nahi. Sirf pakka private (false) par
+    // pairing aur malik ka turn/jawab chalta hai —
+    // public ya maloom-na-ho dono par band
+    // (fail-closed), warna code/jawab sabko dikhte.
     @Volatile private var channelPublic: Boolean? = null
     @Volatile private var channelCheckedAt = 0L
     private val failWatch = GatewayFailWatch("Discord")
@@ -378,11 +379,12 @@ object DiscordGateway {
         }
         base + when (channelPublic) {
             true ->
-                " ⚠ channel public hai — jawab sabko dikhenge," +
+                " ⚠ channel public hai — jawab roke gaye hain," +
                     " private channel ya DM use karo"
             null ->
                 " ⚠ channel private hai ya nahi maloom nahi —" +
-                    " pairing band hai, private channel/DM" +
+                    " pairing aur jawab band hain, private" +
+                    " channel/DM" +
                     " aur sahi scope jaancho"
             else -> ""
         }
@@ -819,8 +821,18 @@ object DiscordGateway {
         // gaya ho toh malik ke message par bhi turn/
         // jawab nahi — jawab yaad-bhara ho sakta hai
         // aur sabko dikhega. Jaanch 5 minute me
-        // taaza hoti hai (neeche).
-        if (channelPublic == true) return true
+        // taaza hoti hai (neeche). Maloom-na-ho
+        // (null) bhi rok hai, pairing wala hi
+        // fail-closed niyam: jaanch kabhi safal hi
+        // na hui ho ya taazi jaanch fail ho, private
+        // pakka hue bina turn nahi chalega. Wajah
+        // status line me dikhti hai.
+        if (channelPublic != false) {
+            lastError =
+                "channel private hai ya nahi maloom " +
+                    "nahi — jawab roka hai"
+            return true
+        }
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
@@ -864,6 +876,20 @@ object DiscordGateway {
             return true
         }
         val clean = BoundedRead.gatewayText(text.ifBlank { "(khaali jawab)" })
+        if (channelPublic == null) {
+            // Maloom-na-ho par jawab bhejna fail-open
+            // tha; ab outbox me rakho — private pakka
+            // hote hi flush bhejega, pakka na ho toh
+            // jawab channel me jayega hi nahi.
+            lastError =
+                "channel private hai ya nahi maloom " +
+                    "nahi — jawab roka hai"
+            return ReplyOutbox.enqueue(
+                context, "discord", channel,
+                ReplyOutbox.guardOf(token, channel, owner),
+                clean
+            )
+        }
         val remaining = sendChunks(
             context, http, token, channel, clean, owner, gen
         )
@@ -911,7 +937,10 @@ object DiscordGateway {
                 // public ho jaye toh outbox ka yaad-
                 // bhara jawab public me chala jata tha.
                 // Har tukde se pehle yahi jaanch.
-                channelPublic == true
+                // Maloom-na-ho (null) par bhi bacha
+                // jawab outbox me hi rahega, private
+                // pakka hone tak nahi jayega.
+                channelPublic != false
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
@@ -1035,13 +1064,13 @@ object DiscordGateway {
         }
     }
 
-    /** Channel public/private jaanch (ghante me ek baar).
+    /** Channel public/private jaanch (5 minute me ek baar).
      *  Sirf 1-1 DM (type 1) private; group DM (type 3)
      *  me aur log hote hain — private nahi. Guild
      *  channel tab private jab @everyone ko
      *  VIEW_CHANNEL (1024) deny ho aur kisi role ya
      *  sadasya (member overwrite) ko VIEW na mila ho.
-     *  Jaanch fail = maloom nahi, darwaza band nahi hota. */
+     *  Jaanch fail = maloom nahi, pairing/jawab band. */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
         channel: String, gen: Long,
@@ -1291,11 +1320,12 @@ object SlackGateway {
         }
         base + when (channelPublic) {
             true ->
-                " ⚠ channel public hai — jawab sabko dikhenge," +
+                " ⚠ channel public hai — jawab roke gaye hain," +
                     " private channel ya DM use karo"
             null ->
                 " ⚠ channel private hai ya nahi maloom nahi —" +
-                    " pairing band hai, private channel/DM" +
+                    " pairing aur jawab band hain, private" +
+                    " channel/DM" +
                     " aur sahi scope jaancho"
             else -> ""
         }
@@ -1594,7 +1624,7 @@ object SlackGateway {
         val owner = settings.slackOwnerId
         if (owner.isBlank()) {
             // Discord wala hi niyam: /pair par taazi
-            // jaanch, ghante wali yaad nahi chalegi.
+            // jaanch, purani yaad nahi chalegi.
             if (text.startsWith("/pair")) {
                 checkChannelPublic(
                     http, token, channel, gen, force = true
@@ -1638,8 +1668,16 @@ object SlackGateway {
         // group ki daal di jaye toh malik ke message
         // par bhi turn/jawab nahi (jawab sabko
         // dikhega). Pehle Slack par yeh jaanch thi
-        // hi nahi.
-        if (channelPublic == true) return true
+        // hi nahi. Maloom-na-ho (null) bhi rok hai,
+        // pairing wala hi fail-closed niyam: private
+        // pakka hue bina turn nahi chalega. Wajah
+        // status line me dikhti hai.
+        if (channelPublic != false) {
+            lastError =
+                "channel private hai ya nahi maloom " +
+                    "nahi — jawab roka hai"
+            return true
+        }
         if (text == "/start" || text == "/help") {
             send(context, http, token, channel,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",
@@ -1688,6 +1726,19 @@ object SlackGateway {
         ).replace(
             Regex("<([!@][^>]{0,80})>"), "&lt;$1&gt;"
         )
+        if (channelPublic == null) {
+            // Discord wala hi niyam: maloom-na-ho par
+            // jawab outbox me, private pakka hote hi
+            // flush bhejega.
+            lastError =
+                "channel private hai ya nahi maloom " +
+                    "nahi — jawab roka hai"
+            return ReplyOutbox.enqueue(
+                context, "slack", channel,
+                ReplyOutbox.guardOf(token, channel, owner),
+                clean
+            )
+        }
         val remaining = sendChunks(
             context, http, token, channel, clean, owner, gen
         )
@@ -1729,8 +1780,10 @@ object SlackGateway {
                 // §415: flushOutbox send() bypass
                 // karta tha — har tukde par jaanch,
                 // warna outbox jawab public channel
-                // me leak hota tha.
-                channelPublic == true
+                // me leak hota tha. Maloom-na-ho
+                // (null) par bhi bacha jawab outbox
+                // me hi rahega (Discord wala niyam).
+                channelPublic != false
             ) {
                 lastSendFailKind = FailKind.TRANSIENT
                 return clean.substring(start)
@@ -1831,12 +1884,12 @@ object SlackGateway {
         }
     }
 
-    /** Channel public/private jaanch (ghante me ek baar).
+    /** Channel public/private jaanch (5 minute me ek baar).
      *  Sirf is_im (1-1 DM) private hai: is_private
      *  channel aur is_mpim group DM me aur sadasya
      *  hote hain, code/jawab unhe bhi dikhta hai.
      *  Scope na ho toh jaanch fail = maloom nahi,
-     *  darwaza band nahi hota. */
+     *  pairing/jawab band (Discord wala niyam). */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
         channel: String, gen: Long,
@@ -1844,7 +1897,7 @@ object SlackGateway {
     ) {
         val now = System.currentTimeMillis()
         if (!force &&
-            now - channelCheckedAt < 3_600_000L
+            now - channelCheckedAt < 300_000L
         ) return
         channelCheckedAt = now
         val savedError = lastError
@@ -1860,7 +1913,7 @@ object SlackGateway {
             // Discord wala hi niyam: fail = maloom
             // nahi, purani private yaad nahi bachegi.
             channelPublic = null
-            channelCheckedAt = now - 3_300_000L
+            channelCheckedAt = now - 240_000L
             return
         }
         channelPublic =

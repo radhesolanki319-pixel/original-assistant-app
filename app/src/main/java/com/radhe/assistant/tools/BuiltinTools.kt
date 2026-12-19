@@ -238,12 +238,22 @@ class BuiltinToolRegistry(
         // maang 400 kar deta tha — pehla wala rakho.
         return (base + external).distinctBy { it.name }
             .filter { tool ->
-            try {
-                val power = powerOf(tool.name)
-                power == null || store == null ||
-                    store.isPowerEnabled(power)
-            } catch (ignored: Throwable) {
+            val power = powerOf(tool.name)
+            if (power == null || store == null) {
+                // Bina-shreni wala auzaar hamesha chalu;
+                // settings hi na ho toh purana vyavhaar.
                 true
+            } else {
+                try {
+                    store.isPowerEnabled(power)
+                } catch (ignored: Throwable) {
+                    // Settings padhai gire toh shreni wala
+                    // auzaar band maano: pehle galti par
+                    // sab khul jata tha — user ne band
+                    // ki power (terminal/file/web) galti
+                    // ke pal chup-chaap chalu ho jati thi.
+                    false
+                }
             }
         }
     }
