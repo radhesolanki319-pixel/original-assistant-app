@@ -9,6 +9,7 @@ import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
+import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
@@ -62,8 +63,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         // ek pal ke — beech me Settings badle toh purani key
         // naye host par (ya nayi key purane par) nahi jayegi.
         val snap = settings.providerSnapshot()
+        // Bina-key local OPENAI_COMPAT (Ollama) bhi
+        // chalega; key shart baaki kind par hi.
         if (snap.url.isBlank() || snap.model.isBlank() ||
-            snap.apiKey.isBlank()
+            (snap.kind != ProviderKind.OPENAI_COMPAT &&
+                snap.apiKey.isBlank())
         ) {
             return "Provider taiyaar nahi hai — modelon se nahi pucha ja sakta."
         }

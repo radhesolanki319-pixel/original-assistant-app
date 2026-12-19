@@ -210,8 +210,19 @@ object ShizukuControl {
                 }
             val timeout = Runnable {
                 // Dabba jawab diye bina band ho gaya ho toh
-                // listener hamesha latka na rahe.
-                clearPending(listener).forEach { cb -> try { cb(false) } catch (ignored: Throwable) {} }
+                // listener hamesha latka na rahe. Par
+                // jhootha "na" bhi nahi: anumati mil chuki
+                // ho aur result callback hi kho gaya ho
+                // toh asal haalat dobara jaanch kar wahi
+                // callback ko do.
+                val granted = try {
+                    Shizuku.pingBinder() &&
+                        Shizuku.checkSelfPermission() ==
+                        PackageManager.PERMISSION_GRANTED
+                } catch (ignored: Throwable) {
+                    false
+                }
+                clearPending(listener).forEach { cb -> try { cb(granted) } catch (ignored: Throwable) {} }
             }
             var joinedExisting = false
             var myGeneration = -1L

@@ -336,6 +336,9 @@ object MuseRelayClient {
                                 "relay-pata-https-nahi"
                             )
                         }
+                        val pollStartedAt =
+                            android.os.SystemClock
+                                .elapsedRealtime()
                         val request = poll(base, token)
                         // §385: band ke baad lauta purana
                         // poll connected=true na lagaye —
@@ -371,6 +374,27 @@ object MuseRelayClient {
                                 // slot wapas, ack bhi nahi
                                 // gaya, relay dobara bhejega.
                                 answerSlots.release()
+                            }
+                        }
+                        // Turant 204/khaali jawab par tight
+                        // poll chakkar na ghume (relay/
+                        // battery par bojh): do poll ke
+                        // beech kam-se-kam 1.5s ka antar.
+                        // Lamba hold/maang wala poll pehle
+                        // hi isse zyada le chuka hota hai,
+                        // waha deri nahi lagegi.
+                        val pollTookMs =
+                            android.os.SystemClock
+                                .elapsedRealtime() -
+                                pollStartedAt
+                        if (pollTookMs < 1_500L &&
+                            gen == generation
+                        ) {
+                            try {
+                                Thread.sleep(
+                                    1_500L - pollTookMs
+                                )
+                            } catch (ignored: Throwable) {
                             }
                         }
                     } catch (error: Throwable) {

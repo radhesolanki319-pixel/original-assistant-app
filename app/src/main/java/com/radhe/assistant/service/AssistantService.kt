@@ -64,6 +64,12 @@ class AssistantService : Service() {
     @Volatile
     private var timedOut = false
 
+    // Timeout wale instance par aaya start khaya nahi
+    // jayega: nishan lag jayega aur onDestroy me
+    // taaza instance uth jayega.
+    @Volatile
+    private var pendingRestart = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     /** Zinda ho tabhi, lifecycle taale ke andar. */
@@ -466,6 +472,19 @@ class AssistantService : Service() {
             } catch (ignored: Throwable) {
             }
         }
+        // Timeout wale instance par aaya start khaya
+        // gaya tha — instance marte hi taaza instance
+        // utha do, warna Jenna kholne par bhi service
+        // band rehti thi. Nishan sirf tab lagta hai
+        // jab asal start aaya ho, isliye timeout ->
+        // restart ka chakkar apne aap nahi banta.
+        if (pendingRestart) {
+            pendingRestart = false
+            try {
+                start(applicationContext)
+            } catch (ignored: Throwable) {
+            }
+        }
         super.onDestroy()
     }
 
@@ -566,6 +585,9 @@ class AssistantService : Service() {
             // dohra isliye ki onTimeout wala kisi
             // wajah gira ho toh band hona phir bhi
             // pakka ho.
+            // Yeh start khaya nahi jayega: onDestroy
+            // me taaza instance uth jayega.
+            pendingRestart = true
             try { stopSelf() } catch (ignored: Throwable) {}
             return START_NOT_STICKY
         }

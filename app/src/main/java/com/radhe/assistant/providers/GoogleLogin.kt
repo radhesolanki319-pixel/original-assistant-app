@@ -657,7 +657,17 @@ object GoogleLogin {
                 if (readRemaining <= 0) {
                     throw IllegalStateException("login-timeout")
                 }
-                socket.soTimeout = minOf(30_000L, readRemaining)
+                // Ek judav ki kul seema ~10 second:
+                // pehle har akshar par 30s timeout taaza
+                // hota tha, dheere tapakta kachra judav
+                // poori login khidki rok deta tha. Asal
+                // browser callback ek hi maang me pura
+                // aata hai, use 10s bohot hai.
+                val connDeadline = minOf(
+                    deadline,
+                    System.currentTimeMillis() + 10_000L
+                )
+                socket.soTimeout = minOf(10_000L, readRemaining)
                     .toInt().coerceAtLeast(1)
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream())
@@ -669,7 +679,8 @@ object GoogleLogin {
                 val requestLine: String
                 try {
                     requestLine = readLineCapped(
-                        reader, 8_192, deadline, budget, socket
+                        reader, 8_192, connDeadline, budget,
+                        socket
                     ).orEmpty()
                 } catch (junk: LoginJunkException) {
                     continue
@@ -695,8 +706,8 @@ object GoogleLogin {
                     var guard = 0
                     while (guard++ < 50) {
                         val line = readLineCapped(
-                            reader, 8_192, deadline, budget,
-                            socket
+                            reader, 8_192, connDeadline,
+                            budget, socket
                         ) ?: break
                         if (line.isEmpty()) break
                     }
@@ -801,13 +812,19 @@ object GoogleLogin {
             // aaya akhiri akshar agli read ko poore 30
             // second deadline ke paar phansa sakta tha
             // aur dobara login utni der rukta tha.
+            // Yaha deadline is judav ki kul seema hai
+            // (awaitCallback dekho): woh paar ho toh
+            // sirf yeh judav kachra hai, poora login
+            // nahi — asal callback ka intezaar jaari.
+            // Kul login deadline bhi paar ho toh
+            // upar wala loop login-timeout dega.
             val remaining =
                 deadline - System.currentTimeMillis()
             if (remaining <= 0) {
-                throw IllegalStateException("login-timeout")
+                throw LoginJunkException()
             }
             try {
-                socket.soTimeout = minOf(30_000L, remaining)
+                socket.soTimeout = minOf(10_000L, remaining)
                     .toInt().coerceAtLeast(1)
             } catch (ignored: Throwable) {
             }
@@ -825,7 +842,7 @@ object GoogleLogin {
             // login phansa sakta tha aur dobara login
             // bhi "pehle se chal raha hai" par rukta tha.
             if (System.currentTimeMillis() > deadline) {
-                throw IllegalStateException("login-timeout")
+                throw LoginJunkException()
             }
             if (ch == '\n'.code) {
                 return builder.toString().trimEnd('\r')

@@ -482,9 +482,14 @@ internal suspend fun streamWithRouteDeadlines(
             // Khaali jawab safal nahi — bachi koshish ho
             // toh wahi aazmayegi (pool wala niyam);
             // aakhri par khaali natija waisa hi lautega.
+            // signal.started yaha shart nahi: client 2xx
+            // par hi use laga dete hain, isliye khaali
+            // jawab par dusra dimag kabhi aata hi nahi
+            // tha. Text forward ho chuka ho (forwarded)
+            // ya dikhne wala text/tool ho toh switch
+            // kabhi nahi — wahi asal jaal hai.
             if (attemptIndex != attempts.lastIndex &&
                 !forwarded.get() &&
-                !signal.started.get() &&
                 result.toolCalls.isEmpty() &&
                 !hasVisibleText(result.text)
             ) {
@@ -1068,11 +1073,16 @@ class AssistantAgent(
         // Stored chunav kabhi nahi badalta; yeh sirf is
         // turn ka raasta hai. Koi dimag setup na ho toh
         // chuna wala hi rehta hai, hint usi ke naam ka.
+        // Bina-key local provider (Ollama jaisa
+        // OPENAI_COMPAT) bhi usable hai — client
+        // khaali key par header bhejta hi nahi.
+        // Key shart sirf login/key wale kind par.
         fun usable(
             route: com.radhe.assistant.core.ProviderSnapshot
         ): Boolean = route.url.isNotBlank() &&
             route.model.isNotBlank() &&
-            route.apiKey.isNotBlank()
+            (route.kind == ProviderKind.OPENAI_COMPAT ||
+                route.apiKey.isNotBlank())
         val snap = if (usable(chosenSnap)) {
             chosenSnap
         } else {
@@ -1118,7 +1128,8 @@ class AssistantAgent(
                     "$MAX_USER_TEXT_CHARS). Badi cheez file " +
                     "attachment se bhej do, ya tukdo me bhejo."
             baseUrl.isBlank() || model.isBlank() ||
-                apiKey.isBlank() -> {
+                (snap.kind != ProviderKind.OPENAI_COMPAT &&
+                    apiKey.isBlank()) -> {
             // Key/provider hi nahi hai toh technical boli
             // nahi — Jenna ki boli me seedha ishara ki
             // Settings me Google Gemini key daalni hai.
@@ -1661,8 +1672,18 @@ class AssistantAgent(
                 // toh ek baar bina tool ke koshish — pehla "hi"
                 // isi par atakta tha.
                 val message = error.message ?: ""
-                val badRequest = "HTTP 400" in message ||
-                    "HTTP 422" in message
+                // Asal (primary) HTTP code hi pakka:
+                // beech-stream galti ke sandesh me purana
+                // "HTTP 400" shabd chipka ho sakta hai,
+                // uspar bina-tool dobara POST dohra
+                // kharcha tha (hasDeterministic4xx wala
+                // hi aakar). Generation shuru ho chuka
+                // ho toh bhi dobara nahi.
+                val primaryCode = Regex("""http (\d{3})""")
+                    .find(message.lowercase().take(64))
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                val badRequest = !error.generationStarted &&
+                    primaryCode in setOf(400, 422)
                 // Har 400 tool ki galti nahi hoti: galat key
                 // (Gemini 400 deta hai), quota, lambi baat ya
                 // badi file par bina-tool dobara koshish bhi
@@ -1718,10 +1739,17 @@ class AssistantAgent(
                         "quota", "billing", "too large",
                         "context_length", "safety-block"
                     ).any { it in retryLower }
+                    val retryPrimaryCode =
+                        Regex("""http (\d{3})""")
+                            .find(
+                                retryMessage.lowercase()
+                                    .take(64)
+                            )?.groupValues?.get(1)
+                            ?.toIntOrNull()
                     if (imageBase64 != null && !roundHasVisibleText() &&
                         !retryNotImageCause &&
-                        ("HTTP 400" in retryMessage ||
-                            "HTTP 422" in retryMessage)
+                        !retryError.generationStarted &&
+                        retryPrimaryCode in setOf(400, 422)
                     ) {
                         throw ModelCallException(
                             "arre, yeh tasveer mujhse khul nahi rahi 🥺 " +
@@ -2972,7 +3000,9 @@ class AssistantAgent(
             .filterIndexed { index, route ->
                 index == 0 || (route.url.isNotBlank() &&
                     route.model.isNotBlank() &&
-                    route.apiKey.isNotBlank())
+                    (route.kind ==
+                        ProviderKind.OPENAI_COMPAT ||
+                        route.apiKey.isNotBlank()))
             }
             .distinctBy {
                 listOf(it.kind, it.url, it.model, it.apiKey)
@@ -3385,7 +3415,22 @@ class AssistantAgent(
                 (tool.cronReadAllowed ||
                     name == "goal_list" ||
                     name == "kanban_list" ||
-                    name == "device_info")
+                    // list_files/usage_report cronRead se
+                    // dhake hain, phir bhi naam saaf rakho:
+                    // kal woh nishan hate toh taint na hate.
+                    // backup/checkpoint/self_test aadi
+                    // peeche band hain, yeh dusri parat hai.
+                    name == "list_files" ||
+                    name == "device_info" ||
+                    name == "backup_list" ||
+                    name == "checkpoint_list" ||
+                    name == "usage_report" ||
+                    name == "skill_list" ||
+                    name == "self_test" ||
+                    name == "list_models" ||
+                    name == "clipboard" ||
+                    name == "mcp_list" ||
+                    name == "plugin_list")
             ) {
                 turnScope.markPersonalRead()
             }

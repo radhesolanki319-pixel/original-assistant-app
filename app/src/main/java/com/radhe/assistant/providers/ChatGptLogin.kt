@@ -815,7 +815,17 @@ object ChatGptLogin {
                 if (readRemaining <= 0) {
                     throw IllegalStateException("login-timeout")
                 }
-                socket.soTimeout = minOf(30_000L, readRemaining)
+                // Ek judav ki kul seema ~10 second
+                // (GoogleLogin wala jaal): har akshar
+                // par timeout taaza hone se dheere
+                // tapakta kachra poori khidki rok deta
+                // tha. Asal callback ek maang me pura
+                // aata hai.
+                val connDeadline = minOf(
+                    deadline,
+                    System.currentTimeMillis() + 10_000L
+                )
+                socket.soTimeout = minOf(10_000L, readRemaining)
                     .toInt().coerceAtLeast(1)
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream())
@@ -827,7 +837,8 @@ object ChatGptLogin {
                 val requestLine: String
                 try {
                     requestLine = readLineCapped(
-                        reader, 8_192, deadline, budget
+                        reader, 8_192, connDeadline, budget,
+                        socket
                     ).orEmpty()
                 } catch (junk: LoginJunkException) {
                     continue
@@ -855,7 +866,8 @@ object ChatGptLogin {
                     var guard = 0
                     while (guard++ < 50) {
                         val line = readLineCapped(
-                            reader, 8_192, deadline, budget
+                            reader, 8_192, connDeadline,
+                            budget, socket
                         ) ?: break
                         if (line.isEmpty()) break
                     }
@@ -951,10 +963,27 @@ object ChatGptLogin {
         reader: BufferedReader,
         cap: Int,
         deadline: Long,
-        budget: IntArray
+        budget: IntArray,
+        socket: Socket
     ): String? {
         val builder = StringBuilder()
         while (true) {
+            // Yaha deadline is judav ki kul seema hai:
+            // paar ho toh sirf yeh judav kachra hai,
+            // poora login nahi. Har read se pehle
+            // timeout bachi seema se bandho, warna
+            // akhiri akshar ke baad read seema ke
+            // paar phans sakti thi.
+            val remaining =
+                deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                throw LoginJunkException()
+            }
+            try {
+                socket.soTimeout = minOf(10_000L, remaining)
+                    .toInt().coerceAtLeast(1)
+            } catch (ignored: Throwable) {
+            }
             val ch = reader.read()
             if (ch < 0) {
                 return if (builder.isEmpty()) null
@@ -970,7 +999,7 @@ object ChatGptLogin {
             // sakta tha aur dobara login bhi "pehle se
             // chal raha hai" par rukta tha.
             if (System.currentTimeMillis() > deadline) {
-                throw IllegalStateException("login-timeout")
+                throw LoginJunkException()
             }
             if (ch == '\n'.code) {
                 return builder.toString().trimEnd('\r')

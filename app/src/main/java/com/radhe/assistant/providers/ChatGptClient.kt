@@ -1215,7 +1215,11 @@ class ChatGptClient(
     private fun cleanToolName(raw: String): String {
         val clean = raw.trim()
             .map { ch ->
-                if (ch.isLetterOrDigit() || ch == '_' ||
+                // Sirf ASCII akshar/ank: unicode akshar
+                // server tool-naam me mana ho sakta hai,
+                // woh '_' banega.
+                if (ch in 'a'..'z' || ch in 'A'..'Z' ||
+                    ch in '0'..'9' || ch == '_' ||
                     ch == '-'
                 ) {
                     ch

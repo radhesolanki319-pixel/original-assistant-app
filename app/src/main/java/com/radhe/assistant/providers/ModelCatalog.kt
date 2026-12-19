@@ -209,7 +209,21 @@ object ModelCatalog {
                             }
                             null
                         } else {
-                            parse(text) to snap.model.trim()
+                            // Server suchi me hamari key ko
+                            // hi model id bana kar ghuma de
+                            // toh woh naam Settings/tool
+                            // jawab me khul jata tha — saare
+                            // naam (aur chuna model) har
+                            // kataar-key se scrub karke do,
+                            // key-barabar id gira do.
+                            parse(text).map {
+                                scrubExactSecrets(it, keys)
+                            }.filter {
+                                it.isNotBlank() && it != "***"
+                            }.distinct() to
+                                scrubExactSecrets(
+                                    snap.model.trim(), keys
+                                )
                         }
                     }
                     if (outcome != null) {

@@ -10,6 +10,7 @@ import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
+import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
@@ -84,8 +85,15 @@ private val SUBAGENT_BANNED = setOf(
 private val SUBAGENT_PERSONAL_READS = setOf(
     "memory_search", "read_file", "search_files",
     "goal_list", "kanban_list", "cron_list",
-    "skill_read", "learning_search", "learning_list",
-    "todo_list"
+    "skill_read", "skill_list", "learning_search",
+    "learning_list", "todo_list",
+    // File/phone/backup/checkpoint/usage ki suchi
+    // bhi personal hai — yeh pehle chhoote the,
+    // padh kar web query me bahar ja sakte the.
+    "list_files", "device_info", "backup_list",
+    "checkpoint_list", "usage_report",
+    "self_test", "list_models", "clipboard",
+    "mcp_list", "plugin_list"
 )
 
 /** Subagent ke andar ka taint nishan (turn-scope se
@@ -145,8 +153,11 @@ class DelegateTaskTool(
         // Ek hi tasveer poore subagent ke liye: beech me
         // Settings badle toh key naye host par nahi jayegi.
         val snap = settings.providerSnapshot()
+        // Bina-key local OPENAI_COMPAT (Ollama) bhi
+        // chalega; key shart baaki kind par hi.
         if (snap.url.isBlank() || snap.model.isBlank() ||
-            snap.apiKey.isBlank()
+            (snap.kind != ProviderKind.OPENAI_COMPAT &&
+                snap.apiKey.isBlank())
         ) {
             return "Provider taiyaar nahi hai — subagent nahi chal sakta."
         }
@@ -748,7 +759,8 @@ class MakePlanTool(
         }
         val snap = settings.providerSnapshot()
         if (snap.url.isBlank() || snap.model.isBlank() ||
-            snap.apiKey.isBlank()
+            (snap.kind != ProviderKind.OPENAI_COMPAT &&
+                snap.apiKey.isBlank())
         ) {
             return "Provider taiyaar nahi hai — yojana nahi ban sakti."
         }

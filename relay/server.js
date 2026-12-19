@@ -99,6 +99,12 @@ const MAX_BODY_READERS = 32;
 const MAX_BODY_READERS_PER_IP = 8;
 let pendingReaders = 0;
 const pendingReadersByIp = new Map();
+// Reserved (aakhri 8) slot per-IP seema: taaza-poll
+// nakli kamra bana kar bhi ek IP reserved pool ke
+// 3 se zyada slot nahi gherega — asal Jenna ke
+// ack/reply ke liye jagah bachi rahegi.
+const MAX_RESERVED_READERS_PER_IP = 3;
+const reservedReadersByIp = new Map();
 function readerCapError() {
   const e = new Error("body-readers-bhare");
   e.code = "TOO_MANY_READERS";
@@ -270,7 +276,14 @@ function readBody(req, limit, reserved, deadlineMs) {
   // rakhe hain: bina-chaabi raaste (pair/door)
   // slow-body se pool bhar dein toh bhi asal
   // Jenna ka jawab/ack chalega (§397).
-  const cap = reserved ? MAX_BODY_READERS
+  // Reserved maang bhi per-IP seema paar ho toh
+  // aam pool me jayegi (mana nahi) — asal Jenna ke
+  // 4ve ack/reply par bhi raasta khula rahe, par
+  // ek IP reserved pool pura nahi gherega.
+  const useReserved = reserved &&
+    (reservedReadersByIp.get(ip) || 0) <
+      MAX_RESERVED_READERS_PER_IP;
+  const cap = useReserved ? MAX_BODY_READERS
     : MAX_BODY_READERS - 8;
   if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
@@ -280,6 +293,10 @@ function readBody(req, limit, reserved, deadlineMs) {
   pendingReaders++;
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
+  if (useReserved) {
+    reservedReadersByIp.set(
+      ip, (reservedReadersByIp.get(ip) || 0) + 1);
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     const release = () => {
@@ -289,6 +306,12 @@ function readBody(req, limit, reserved, deadlineMs) {
       const n = (pendingReadersByIp.get(ip) || 1) - 1;
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
+      if (useReserved) {
+        const rn =
+          (reservedReadersByIp.get(ip) || 1) - 1;
+        if (rn <= 0) reservedReadersByIp.delete(ip);
+        else reservedReadersByIp.set(ip, rn);
+      }
     };
     const deadline = setTimeout(() => {
       release();
@@ -462,7 +485,14 @@ async function handlePoll(req, res) {
   // nahi (wahi kamra hai).
   let totalPollers = 0;
   for (const r of rooms.values()) if (r.poller) totalPollers++;
-  if (!room.poller && totalPollers >= 64) {
+  // Aakhri 8 poller jagah waiting-wale/taaza-poll
+  // kamre ke liye rakhi hain: nakli poller 56 bhar
+  // dein toh bhi asal Jenna (maang intezaar me ho
+  // ya abhi-abhi poll kiya ho) jud jayegi.
+  const pollerCap = (room.waiting.size > 0 ||
+    Date.now() - room.lastPollAt < RECENT_POLL_MS)
+    ? 64 : 56;
+  if (!room.poller && totalPollers >= pollerCap) {
     cleanupRoom(room);
     return sendJson(res, 429, {
       ok: false, error: "Bahut zyada poller hain.",
@@ -598,7 +628,14 @@ async function handleAck(req, res) {
   room.pending++;
   room.ackReplyReaders++;
   try {
-    data = JSON.parse(await readBody(req, 4096, true, 5000));
+    // Reserved slot sirf taaza-poll kamre ko: ack
+    // poll ke turant baad aata hai, isliye 2 minute
+    // ki seema kaafi hai. Purana/nakli kamra aam
+    // pool se padhega, mana nahi hoga.
+    const ackReserved =
+      Date.now() - room.lastPollAt < 120_000;
+    data = JSON.parse(
+      await readBody(req, 4096, ackReserved, 5000));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -659,7 +696,13 @@ async function handleReply(req, res) {
   room.pending++;
   room.ackReplyReaders++;
   try {
-    data = JSON.parse(await readBody(req, MAX_REPLY_BODY, true));
+    // Jawab lamba tool-kaam ke baad der se aa sakta
+    // hai, isliye reserved seema naram (10 minute);
+    // usse purana kamra aam pool se padhega.
+    const replyReserved =
+      Date.now() - room.lastPollAt < 600_000;
+    data = JSON.parse(
+      await readBody(req, MAX_REPLY_BODY, replyReserved));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -1455,6 +1498,19 @@ server.on("upgrade", (req, socket, head) => {
     };
     if (url.pathname === "/termux/connect") {
       if (room.idle.length >= 8) return socket.destroy();
+      // Kul idle seema bhi: per-IP/kamra cap ke paar
+      // kai IP ke nakli idle socket 512
+      // maxConnections bhar kar asal judai band kar
+      // sakte the. Asal phone 4 idle rakhta hai.
+      // Waiting wala SSH ho toh socket idle banta hi
+      // nahi, use roka nahi jayega.
+      if (room.waiting.length === 0) {
+        let totalIdle = 0;
+        for (const r of termuxRooms.values()) {
+          totalIdle += r.idle.length;
+        }
+        if (totalIdle >= 64) return socket.destroy();
+      }
       send101();
       const w = room.waiting.shift();
       if (w) { clearTimeout(w.timer); w.send101(); pair(socket, w.socket); }

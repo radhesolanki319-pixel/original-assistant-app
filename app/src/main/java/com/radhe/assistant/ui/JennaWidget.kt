@@ -28,10 +28,20 @@ class JennaWidget : AppWidgetProvider() {
         manager: AppWidgetManager,
         ids: IntArray
     ) {
+        // Sabse pehle sasti jaanch: id ki ginati aur
+        // rate-seema IPC/filter se pehle — nakli spam
+        // main thread par getAppWidgetIds IPC aur
+        // hazaaron id ka filter bhi na karwaye.
+        if (ids.size > 64) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        synchronized(JennaWidget::class.java) {
+            if (nowMs - lastUpdateAt < 3_000L) return
+            lastUpdateAt = nowMs
+        }
         // Receiver exported hai: koi bhi app nakli
-        // APPWIDGET_UPDATE me hazaaron id bhej kar main
-        // thread ko phansa sakti thi. Sirf asal lage
-        // widget id chalenge, woh bhi seema-band.
+        // APPWIDGET_UPDATE me nakli id bhej sakti thi.
+        // Sirf asal lage widget id chalenge, woh bhi
+        // seema-band.
         val realIds = try {
             manager.getAppWidgetIds(
                 ComponentName(context, JennaWidget::class.java)
@@ -42,11 +52,6 @@ class JennaWidget : AppWidgetProvider() {
         val safeIds = ids.filter { it in realIds }
             .distinct().take(32)
         if (safeIds.isEmpty()) return
-        val nowMs = android.os.SystemClock.elapsedRealtime()
-        synchronized(JennaWidget::class.java) {
-            if (nowMs - lastUpdateAt < 3_000L) return
-            lastUpdateAt = nowMs
-        }
         for (id in safeIds) {
             try {
                 fun resId(name: String, type: String) =

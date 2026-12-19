@@ -20653,3 +20653,58 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §403 Taint/provider + service/relay audit jaal (2026-12-19 dopahar, 12:03 run)
+
+Do-agent audit ke 17 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Taint:** subagent + background personal-read suchi me
+  list_files/device_info/backup_list/checkpoint_list/
+  usage_report + skill_list/self_test/list_models/clipboard/
+  mcp_list/plugin_list — personal padh kar web query se
+  bahar bhejna band.
+- **Provider/agent:** aux khaali-jawab par dusra dimag asal
+  me chalega (signal.started wali dead shart hati, forward
+  ho chuka text par switch kabhi nahi); tool-rejected retry
+  primary HTTP code + generationStarted par (substring
+  dohra POST band); bina-key OPENAI_COMPAT (Ollama local)
+  usable, key-shart sirf login/key kind par; login callback
+  per-connection 10s kul seema (slow-drip junk asal login
+  nahi rokega); Anthropic message_start initial text asal
+  stream se badlega (save jawab dohra nahi, live bubble
+  proxy-dohraav seema imaandar); ChatGPT tool naam sirf
+  ASCII; ModelCatalog suchi/chuna model exact-secret scrub;
+  Gemini id-less functionCall replay chunk-seema par gira.
+- **Service/relay:** relay reserved reader sirf taaza-poll
+  kamre ko (ack 2min/reply 10min) + per-IP reserved cap 3,
+  purana kamra aam pool se; poller 64 me 8 reserve
+  waiting/taaza kamre ke liye; Termux idle kul cap 64.
+  CaptureProvider watcher ek shared executor, per-file
+  dedup, cap 8. AssistantService timeout-instance start
+  pendingRestart se onDestroy me dobara. JennaWidget ids
+  cap + rate-jaanch IPC se pehle. MuseRelayClient poll
+  kam-se-kam 1.5s antar. Shizuku timeout par asal haalat
+  dobara jaanch. FeedEngine vishay pehchan poora naam,
+  label sirf dikhane ke liye (purana cache label se milta).
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1408 class, sirf purani warnings.
+node --check relay pass; relay local smoke healthz ok.
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§403 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla), cf-connecting-ip
+live jaanch (push ke baad), JS sandbox WebView seema,
+Jenna bridge concurrent audio/feed seema, Anthropic
+live-bubble proxy-dohraav seema.
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

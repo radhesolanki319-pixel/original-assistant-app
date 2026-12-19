@@ -453,6 +453,25 @@ class AnthropicClient : ModelClient {
         val priorHasContent = priorVisibleText ||
             priorHasToolCalls
         val text = StringBuilder()
+        // message_start me aaya text "initial" hai
+        // (tool initialInput wala andaaz): kuch proxy
+        // poora jawab wahi bhej kar phir aam stream
+        // (content_block_start/delta) me wahi text
+        // dohra dete the. Pehla asal block/delta aate
+        // hi initial hata kar wahi se shuru hoga;
+        // delta aaye hi na toh initial hi jawab hai.
+        var initialTextLength = 0
+        var initialTextPending = false
+        fun dropInitialText() {
+            if (initialTextPending) {
+                initialTextPending = false
+                text.setLength(
+                    (text.length - initialTextLength)
+                        .coerceAtLeast(0)
+                )
+                initialTextLength = 0
+            }
+        }
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
         // Kachche content block waisi hi bacha rakho:
         // pause_turn par yahi partial content server
@@ -648,6 +667,8 @@ class AnthropicClient : ModelClient {
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()
                                 text.append(piece)
+                                initialTextLength += piece.length
+                                initialTextPending = true
                                 onDelta(piece)
                             }
                         }
@@ -688,6 +709,10 @@ class AnthropicClient : ModelClient {
                     // bhej dete hain, delta aata hi nahi.
                     if (block?.get("type").primitiveContent() == "text"
                     ) {
+                        // Asal block shuru: message_start
+                        // wala initial ab badla jayega,
+                        // dohra nahi judega.
+                        dropInitialText()
                         val piece = block?.get("text")
                             .primitiveContent()
                         if (!piece.isNullOrEmpty()) {
@@ -721,6 +746,10 @@ class AnthropicClient : ModelClient {
                     val delta = root["delta"] as? JsonObject ?: continue
                     when (delta["type"].primitiveContent()) {
                         "text_delta" -> {
+                            // Pehla delta bhi initial ko
+                            // badalta hai (block_start bina
+                            // text ke aaya ho toh bhi).
+                            dropInitialText()
                             val piece = delta["text"].primitiveContent()
                             if (!piece.isNullOrEmpty()) {
                                 stallGuard.progressed()

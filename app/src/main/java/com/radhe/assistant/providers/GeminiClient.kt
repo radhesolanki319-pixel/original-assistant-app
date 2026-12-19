@@ -638,6 +638,20 @@ class GeminiClient(
             val parts = ((candidate["content"] as? JsonObject)
                 ?.get("parts") as? JsonArray)
                 ?: JsonArray(emptyList())
+            // Id-less functionCall replay jaal: kuch
+            // proxy wahi call agle chunk me dohra dete
+            // hain, id na ho toh har baar naya id ban
+            // kar tool do baar chal jata tha. Is chunk
+            // se pehle ke id-less (naam+args) yaad rakho;
+            // alag chunk me bilkul wahi aaye toh replay
+            // maan kar girao. Ek hi chunk ke andar ke
+            // parallel ek-jaise call achhute rahenge —
+            // pehchan chunk shuru ki hai, aur har giraya
+            // replay ek pehchan khata hai.
+            val priorIdlessCalls = toolCalls
+                .filter { !it.idFromServer }
+                .map { it.name to it.argumentsJson }
+                .toMutableList()
             for (element in parts) {
                 val part = element as? JsonObject ?: continue
                 // Soch wala hissa chat me nahi dikhana, par
@@ -668,21 +682,28 @@ class GeminiClient(
                         val argsElement = callObject["args"]
                         val valid = argsElement == null ||
                             argsElement is JsonObject
-                        if (toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
+                        val serverId = callObject["id"]
+                            .primitiveContent()
+                        val argsJson = if (valid) {
+                            argsElement?.toString() ?: "{}"
+                        } else {
+                            "{}"
+                        }
+                        val replay = serverId.isNullOrBlank() &&
+                            priorIdlessCalls.remove(
+                                name to argsJson
+                            )
+                        if (!replay &&
+                            toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
-                                id = callObject["id"].primitiveContent()
+                                id = serverId
                                     ?.takeIf { it.isNotBlank() }
                                     ?: "gemini_${toolCalls.size}_" +
                                         System.nanoTime().toString(36),
-                                idFromServer = !callObject["id"]
-                                    .primitiveContent()
-                                    .isNullOrBlank(),
+                                idFromServer =
+                                    !serverId.isNullOrBlank(),
                                 name = name,
-                                argumentsJson = if (valid) {
-                                    argsElement?.toString() ?: "{}"
-                                } else {
-                                    "{}"
-                                },
+                                argumentsJson = argsJson,
                                 argumentsValid = valid,
                                 // Gemini 3: signature agle round
                                 // me echo lazmi, warna 400.

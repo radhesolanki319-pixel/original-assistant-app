@@ -8,6 +8,11 @@ import android.os.ParcelFileDescriptor
 import com.radhe.assistant.core.StoreGuard
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 
 /**
  * Camera app ko photo likhne ke liye ek band darwaza.
@@ -30,6 +35,19 @@ class CaptureProvider : ContentProvider() {
         // Photo JPEG ke liye bahut zyada seema; isse
         // badi file photo nahi, disk bharna hai.
         const val MAX_CAPTURE_BYTES = 32L * 1024L * 1024L
+        // Pahra dedup + kul seema: pehle har openFile
+        // naya thread 15 minute latka deta tha —
+        // baar-baar khulne par thread ka dher. Ab ek
+        // hi scheduled executor, ek file ka ek hi
+        // pahra, kul 8 se zyada nahi.
+        private const val MAX_WATCHED_FILES = 8
+        private val watchLock = Any()
+        private val watchDeadlines =
+            HashMap<String, Long>()
+        private val watchTasks =
+            HashMap<String, ScheduledFuture<*>>()
+        private var watchExecutor:
+            ScheduledExecutorService? = null
     }
 
     private fun fileFor(uri: Uri): File {
@@ -116,34 +134,98 @@ class CaptureProvider : ContentProvider() {
      */
     private fun watchSizeCap(file: File) {
         try {
-            val thread = Thread {
-                try {
-                    val deadline = System.currentTimeMillis() +
-                        15 * 60_000L
-                    while (System.currentTimeMillis() <
-                        deadline && file.exists()
-                    ) {
-                        if (file.length() >
-                            MAX_CAPTURE_BYTES
-                        ) {
+            val key = try {
+                file.canonicalPath
+            } catch (ignored: Throwable) {
+                file.absolutePath
+            }
+            val deadline = System.currentTimeMillis() +
+                15 * 60_000L
+            synchronized(watchLock) {
+                if (watchDeadlines.containsKey(key)) {
+                    // Wahi file phir khuli: pahra ek hi
+                    // rahega, sirf samay aage badhega.
+                    watchDeadlines[key] = deadline
+                    return
+                }
+                if (watchDeadlines.size >=
+                    MAX_WATCHED_FILES
+                ) {
+                    return
+                }
+                watchDeadlines[key] = deadline
+                val executor = watchExecutor ?:
+                    Executors
+                        .newSingleThreadScheduledExecutor(
+                            ThreadFactory { runnable ->
+                                Thread(runnable).apply {
+                                    isDaemon = true
+                                }
+                            }
+                        ).also { watchExecutor = it }
+                val task = executor
+                    .scheduleWithFixedDelay(
+                        {
                             try {
-                                java.io.RandomAccessFile(
-                                    file, "rw"
-                                ).use {
-                                    it.setLength(
-                                        MAX_CAPTURE_BYTES
-                                    )
+                                val until = synchronized(
+                                    watchLock
+                                ) {
+                                    watchDeadlines[key]
+                                }
+                                if (until == null ||
+                                    System.currentTimeMillis() >=
+                                        until ||
+                                    !file.exists()
+                                ) {
+                                    // Samay khatam ya file
+                                    // mit gayi (encode ho
+                                    // gaya): pahra band,
+                                    // jagah khaali. fd band
+                                    // hona is process se
+                                    // dikhta nahi (camera ke
+                                    // paas dup hai), isliye
+                                    // file-mitna hi nishan
+                                    // hai. Band se thik pehle
+                                    // phir jaancho: beech me
+                                    // wahi file phir khuli ho
+                                    // toh pahra nahi katega.
+                                    synchronized(watchLock) {
+                                        val cur =
+                                            watchDeadlines[key]
+                                        if (cur == null ||
+                                            System
+                                                .currentTimeMillis() >=
+                                                cur ||
+                                            !file.exists()
+                                        ) {
+                                            watchDeadlines
+                                                .remove(key)
+                                            watchTasks
+                                                .remove(key)
+                                                ?.cancel(false)
+                                        }
+                                    }
+                                } else if (file.length() >
+                                    MAX_CAPTURE_BYTES
+                                ) {
+                                    try {
+                                        java.io.RandomAccessFile(
+                                            file, "rw"
+                                        ).use {
+                                            it.setLength(
+                                                MAX_CAPTURE_BYTES
+                                            )
+                                        }
+                                    } catch (ignored: Throwable) {
+                                    }
                                 }
                             } catch (ignored: Throwable) {
                             }
-                        }
-                        Thread.sleep(250L)
-                    }
-                } catch (ignored: Throwable) {
-                }
+                        },
+                        250L, 250L, TimeUnit.MILLISECONDS
+                    )
+                watchTasks[key] = task
             }
-            thread.isDaemon = true
-            thread.start()
         } catch (ignored: Throwable) {
         }
     }

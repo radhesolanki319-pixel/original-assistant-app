@@ -86,8 +86,14 @@ object FeedEngine {
 
     private data class Topic(
         val icon: String,
+        // Label sirf dikhane ke liye (24 akshar kata);
+        // pehchan key hai — custom vishay ka poora
+        // naam. Pehle label hi pehchan tha, isliye
+        // kataav par takrane wala dusra vishay gir
+        // jata tha aur khabar bhi takrati thi.
         val label: String,
-        val query: String
+        val query: String,
+        val key: String
     )
 
     /**
@@ -112,30 +118,41 @@ object FeedEngine {
                 .map { name ->
                     Topic(
                         "⭐", BoundedRead.takeSafe(name, 24),
-                        "$name news"
+                        "$name news", name
                     )
                 }
         } catch (ignored: Throwable) {
             emptyList()
         }
-        // Label hi pehchan hai (cache/refresh milan):
-        // user vishay ka label pakke vishay se takraye
-        // (jaise "Android") ya 24 akshar par kat kar
-        // dusre se mile, toh dohra label ek vishay ki
-        // khabar dusre par likh deta tha aur fail
-        // vishay bhi "taaza" maan liya jata tha. User
-        // ka vishay pehle hai, wahi bachega.
+        // Pehchan poora naam (key) hai, label nahi:
+        // 24 akshar par kat kar label takraye toh bhi
+        // dono vishay bachege. Poora naam hi pakke
+        // vishay se mile (jaise "Android") toh user ka
+        // vishay pehle hai, wahi bachega.
         return (custom + TOPICS)
-            .distinctBy { it.label.lowercase() }
+            .distinctBy { it.key.lowercase() }
             .take(4)
     }
 
     private val TOPICS = listOf(
-        Topic("🤖", "AI agents", "AI agent news"),
-        Topic("📱", "Android", "Android update news"),
-        Topic("🎮", "BGMI & gaming", "BGMI update"),
-        Topic("✨", "Hermes & Jenna", "Hermes AI agent")
+        Topic("🤖", "AI agents", "AI agent news", "AI agents"),
+        Topic("📱", "Android", "Android update news", "Android"),
+        Topic(
+            "🎮", "BGMI & gaming", "BGMI update",
+            "BGMI & gaming"
+        ),
+        Topic(
+            "✨", "Hermes & Jenna", "Hermes AI agent",
+            "Hermes & Jenna"
+        )
     )
+
+    // Cache item ki pehchan: naye item me topicKey
+    // (poora naam), purane cache me sirf label wala
+    // topic hai — wahi pehchan maan lo.
+    private fun topicKeyOf(item: JSONObject): String =
+        item.optString("topicKey")
+            .ifBlank { item.optString("topic") }
 
     private const val MAX_PER_TOPIC = 3
     private const val MAX_ITEMS = 12
@@ -346,7 +363,7 @@ object FeedEngine {
                 // network chakkar. Khaali-safal vishay ki
                 // purani khabar ab hate gi, stamp pura hoga.
                 if (got != null) {
-                    freshByTopic[topic.label] = got
+                    freshByTopic[topic.key] = got
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -372,24 +389,31 @@ object FeedEngine {
         // Hataya gaya vishay bhi "taaza nahi aaya" dikhta
         // tha, isliye uski khabar har refresh me wapas
         // save ho jati thi — hatane ka koi asar hi nahi.
-        val currentLabels = topics(ctx).map { it.label }.toSet()
+        val currentTopics = topics(ctx)
+        val currentKeys =
+            currentTopics.map { it.key }.toSet()
+        val currentLabels =
+            currentTopics.map { it.label }.toSet()
         val keptOld = oldItems.filter {
-            it.optString("topic") in currentLabels &&
-                it.optString("topic") !in freshByTopic
+            // Purana cache item (topicKey bina) label
+            // se milega; naya poore naam se.
+            (topicKeyOf(it) in currentKeys ||
+                it.optString("topic") in currentLabels) &&
+                topicKeyOf(it) !in freshByTopic
         }
         val seen = mutableSetOf<String>()
         // Taaza khabar bhi sirf chalu vishayon ki: refresh
         // chalte-chalte vishay hataya gaya ho toh uski
         // khabar cache me wapas nahi jayegi.
         val freshKept = freshByTopic
-            .filterKeys { it in currentLabels }
+            .filterKeys { it in currentKeys }
             .values.flatten()
         val items = (freshKept + keptOld)
             .sortedByDescending { it.optLong("ts") }
             .filter { seen.add(it.optString("title").lowercase()) }
             .take(MAX_ITEMS)
         val now = System.currentTimeMillis()
-        val allTopics = topics(ctx).map { it.label }.toSet()
+        val allTopics = topics(ctx).map { it.key }.toSet()
         // Sab vishay aaye hon tabhi pura taaza; aadha aaya
         // ho toh 30 minute me phir koshish hogi, 6 ghante
         // tak fail vishay band nahi rahega.
@@ -553,6 +577,7 @@ object FeedEngine {
             items += JSONObject()
                 .put("icon", topic.icon)
                 .put("topic", topic.label)
+                .put("topicKey", topic.key)
                 .put("title", title)
                 .put("source", source)
                 .put(
@@ -827,15 +852,21 @@ object FeedEngine {
         // Hataye vishay ki cache khabar dikhegi bhi nahi
         // (Feed card, subah brief, Ideas — teeno yahi se
         // bante hain). Refresh use cache se bhi hata dega.
-        val labels = try {
-            topics(context).map { it.label }.toSet()
+        val currentTopics = try {
+            topics(context)
         } catch (ignored: Throwable) {
-            emptySet()
+            emptyList()
         }
-        val shown = if (labels.isEmpty()) {
+        val keys = currentTopics.map { it.key }.toSet()
+        val labels =
+            currentTopics.map { it.label }.toSet()
+        val shown = if (keys.isEmpty()) {
             items
         } else {
-            items.filter { it.optString("topic") in labels }
+            items.filter {
+                topicKeyOf(it) in keys ||
+                    it.optString("topic") in labels
+            }
         }
         val root = JSONObject()
             .put("updatedAt", updatedAt)
