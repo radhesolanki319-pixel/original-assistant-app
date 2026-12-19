@@ -191,12 +191,18 @@ class GeminiClient(
         // shak hai: sirf project cache saaf karke taaza
         // project se EK koshish; phir bhi 403 toh asal
         // galti waisi hi aage (login-purana nahi banti,
-        // kataar dusra dimag aazmayegi). Cache saaf
+        // kataar dusra dimag aazmayegi). Dono ilaaj
+        // alag-alag ginne hain: pehle ek hi gin-ti thi,
+        // isliye 401 ke baad 403 (ya ulta) aaye toh
+        // dusri galti ko ilaaj milta hi nahi tha. Har
+        // ilaaj ek baar, kul zyada se zyada 2 dobara
+        // koshish. Cache saaf
         // hamesha isi refresh token ke hash se bandha
         // hai — purane account ki der se aayi galti
         // naye login ka cache nahi udayegi.
         val gate = VisibleDeltaGate(onDelta)
-        var attempt = 0
+        var tried401 = false
+        var tried403 = false
         // Pichli nakam koshish ki pehchan: taaza token/
         // project bhi bilkul wahi nikle toh dusri call
         // wahi galti dohrayegi — kharcha/der bekaar.
@@ -212,7 +218,7 @@ class GeminiClient(
                     accessToken, refreshToken,
                     storedLoginHash
                 )
-                if (attempt > 0 &&
+                if ((tried401 || tried403) &&
                     accessToken == failedAccessToken &&
                     project == failedProject
                 ) {
@@ -301,8 +307,20 @@ class GeminiClient(
                     "Server galti HTTP 403:"
                 ) && !isQuotaText(message.lowercase())
                 if (!is401 && !is403) throw error
-                if (attempt == 0 && !gate.forwarded) {
-                    attempt++
+                // Har ilaaj sirf ek baar: 401 wala
+                // ho chuka ho toh 403 wala phir bhi
+                // chalega (aur ulta bhi), par wahi
+                // galti dobara aaye toh dusri koshish
+                // nahi — kul 2 dobara koshish se zyada
+                // kabhi nahi.
+                val canRetry = (is401 && !tried401) ||
+                    (is403 && !tried403)
+                if (canRetry && !gate.forwarded) {
+                    if (is401) {
+                        tried401 = true
+                    } else {
+                        tried403 = true
+                    }
                     failedError = error
                     if (is401) {
                         GoogleLogin.clearCachesForRefresh(

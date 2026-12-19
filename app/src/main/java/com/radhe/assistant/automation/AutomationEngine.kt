@@ -332,28 +332,59 @@ object AutomationEngine {
     @Volatile
     private var memNotifiedBuild: String = ""
 
-    fun notifiedBuild(context: Context): String = try {
+    private fun prefsNotifiedBuild(
+        context: Context
+    ): String = try {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_NOTIFIED_BUILD, "") ?: ""
     } catch (ignored: Throwable) {
         ""
-    }.ifBlank { memNotifiedBuild }
+    }
 
-    fun markBuildNotified(context: Context, tag: String) {
-        memNotifiedBuild =
+    fun notifiedBuild(context: Context): String =
+        prefsNotifiedBuild(context)
+            .ifBlank { memNotifiedBuild }
+
+    /** Is build ki khabar ja chuki hai kya — prefs
+     *  YA yaad wala nishan, dono se milao. Pehle
+     *  sirf notifiedBuild() milta tha: prefs me
+     *  purana build A, naya B khabar ke baad commit
+     *  fail ho toh notifiedBuild() A hi lautata tha
+     *  aur B ki khabar har jaanch me dohra jati thi.
+     *  Yaad wala nishan B pakde hai, wahi rokega. */
+    fun buildAlreadyNotified(
+        context: Context,
+        tag: String
+    ): Boolean {
+        val clean =
             com.radhe.assistant.core.BoundedRead
                 .takeSafe(tag, 64)
+        if (clean.isBlank()) return false
+        return clean == memNotifiedBuild ||
+            clean == prefsNotifiedBuild(context)
+    }
+
+    fun markBuildNotified(context: Context, tag: String) {
+        val clean =
+            com.radhe.assistant.core.BoundedRead
+                .takeSafe(tag, 64)
+        memNotifiedBuild = clean
         try {
-            context.applicationContext
+            val committed = context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(
-                    KEY_NOTIFIED_BUILD,
-                    com.radhe.assistant.core.BoundedRead
-                        .takeSafe(tag, 64)
-                )
+                .edit().putString(KEY_NOTIFIED_BUILD, clean)
                 .commit()
+            if (!committed) {
+                // Likhai fail: prefs me purana build hi
+                // rahega, isliye yaad wala nishan hi
+                // pakka hai — use saaf mat karo, warna
+                // wahi khabar har jaanch me dohra jayegi.
+                memNotifiedBuild = clean
+            }
         } catch (ignored: Throwable) {
+            // Yaha bhi yaad wala nishan hi pakka hai.
+            memNotifiedBuild = clean
         }
     }
 }
@@ -1162,10 +1193,14 @@ class UpdateCheckWorker(
             // Nishan 64 akshar tak kat kar rakha jata hai,
             // milan bhi utna hi — pehle lamba tag kabhi
             // milta hi nahi tha, khabar roz dohra jati thi.
+            // Milan prefs YA yaad wale nishan se:
+            // commit fail par prefs purana build
+            // dikhata rehta tha aur khabar dohra
+            // jati thi (buildAlreadyNotified dekho).
             if (isNewer &&
-                com.radhe.assistant.core.BoundedRead
-                    .takeSafe(tag, 64) !=
-                AutomationEngine.notifiedBuild(ctx)
+                !AutomationEngine.buildAlreadyNotified(
+                    ctx, tag
+                )
             ) {
                 // Bell fail + shade gayi ho toh bhi khabar
                 // mil gayi — sirf bell ginne se wahi khabar

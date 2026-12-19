@@ -657,6 +657,64 @@ private val KEY_PROBLEM_MARKERS = listOf(
 )
 
 /**
+ * 400 par chalne wale pakke nishan (§415): asal
+ * key-galti 400 par aati hai (Gemini
+ * API_KEY_INVALID, Anthropic credit balance,
+ * Google FAILED_PRECONDITION), par validation
+ * wale 400 ke shabdon me aam "quota"/"billing"
+ * bhi aa sakta hai — woh nishan yaha nahi hain.
+ * Chat wali isKeyProblem aur isKeyQuotaRefusal
+ * dono yahi suchi maante hain, taaki dono raaste
+ * ek hi pehchan par chalein.
+ */
+private val STRICT_400_KEY_MARKERS = listOf(
+    "api_key_invalid", "invalid_api_key",
+    "api key not valid", "api_key_expired",
+    "api key expired", "credit balance",
+    "failed_precondition", "permission_error",
+    "authentication_error", "unauthenticated"
+)
+
+/**
+ * Pakke key/quota code-nishan: KEY_PROBLEM_MARKERS
+ * me se woh jo asal code/phrase hain, aam shabd
+ * ("quota", "billing", "rate limit", "too many
+ * requests", "permission denied") nahi. Beech-
+ * stream validation galti ke shabdon me woh aam
+ * shabd aa sakte hain, par yeh nishan aaye hon
+ * toh key/quota hi asal wajah hai.
+ */
+private val DEFINITE_KEY_MARKERS = listOf(
+    "api key not valid", "api_key_invalid",
+    "invalid api key", "api key expired",
+    "api_key_expired", "permission_denied",
+    "authentication_error", "insufficient_quota",
+    "resource_exhausted", "rate_limit",
+    "invalid_api_key", "credit balance",
+    "failed_precondition", "permission_error",
+    "unauthenticated"
+)
+
+/**
+ * Pakki mana wali (deterministic) galti ke code
+ * tag: request hi galat hai, key badalne se wahi
+ * mana phir milega. Beech-stream error me HTTP
+ * code hota nahi, sirf yahi tag rehta hai — aisi
+ * galti ke shabdon me "quota"/"billing"/"rate
+ * limit" aa jaye (jaise "'quota' field is not
+ * supported") toh woh key/quota pehchan nahi hai.
+ */
+private val DETERMINISTIC_ERROR_TAGS = listOf(
+    "invalid_request_error", "invalid_argument",
+    "invalid_request", "validation_error",
+    "bad_request", "context_length_exceeded",
+    "content_policy_violation", "safety-block",
+    "model_not_found", "not_found_error",
+    "not_found", "unimplemented", "out_of_range",
+    "request_too_large", "payload_too_large"
+)
+
+/**
  * Shudh model-na-mile (key/quota nishan bina): backup
  * key usi galat model naam se ghumana bekaar hai
  * (§371) — seedha dusra dimag aazmayega. Key nishan
@@ -719,18 +777,54 @@ private fun isKeyProblem(lowerMessage: String): Boolean {
     // aam "quota"/"billing" shabd nahi (§409 waisa hi).
     val primary = primaryHttpCode(lowerMessage)
     if (primary == 400) {
-        return listOf(
-            "api_key_invalid", "invalid_api_key",
-            "api key not valid", "api_key_expired",
-            "api key expired", "credit balance",
-            "failed_precondition", "permission_error",
-            "authentication_error", "unauthenticated"
-        ).any { it in lowerMessage }
+        return STRICT_400_KEY_MARKERS.any {
+            it in lowerMessage
+        }
     }
     if (primary != null && primary !in
         listOf(401, 402, 403, 429)
     ) {
         return false
+    }
+    if (primary == null) {
+        // Beech-stream galti me HTTP code tag bankar
+        // aata hai ("[400 invalid_argument]") —
+        // wahi niyam jo asal code par hai: 400 par
+        // sirf pakke nishan, 404/422 par key-galti
+        // hai hi nahi. Pehle tag wala 400 aam
+        // shabdon se backup key ghuma deta tha.
+        if (hasErrorTag(lowerMessage, "400")) {
+            return STRICT_400_KEY_MARKERS.any {
+                it in lowerMessage
+            }
+        }
+        if (listOf("404", "422").any {
+                hasErrorTag(lowerMessage, it)
+            }
+        ) {
+            return false
+        }
+        // Pakki mana wala code tag ho toh aam shabd
+        // ("quota"/"billing"/"rate limit") key/
+        // quota pehchan nahi banenge — validation
+        // galti "'quota' field is not supported
+        // [invalid_request_error]" par backup key
+        // aur dusra dimag bekaar ghumta tha, prompt
+        // har fallback provider ko jata tha. Pakka
+        // key/quota code-nishan ya 401/402/403/429
+        // tag saath ho toh wohi asal wajah hai
+        // (Anthropic credit balance invalid_request_
+        // error ke saath hi aata hai), woh chalega.
+        if (DETERMINISTIC_ERROR_TAGS.any {
+                hasErrorTag(lowerMessage, it)
+            }
+        ) {
+            return !isServerSideError(lowerMessage) &&
+                (DEFINITE_KEY_MARKERS.any {
+                    it in lowerMessage
+                } || listOf("401", "402", "403", "429")
+                    .any { hasErrorTag(lowerMessage, it) })
+        }
     }
     return !isServerSideError(lowerMessage) &&
         (KEY_PROBLEM_MARKERS.any { it in lowerMessage } ||
@@ -806,7 +900,16 @@ fun retryBlockedAfterStart(error: ModelCallException): Boolean {
 fun isKeyQuotaRefusal(code: Int, body: String): Boolean =
     code == 401 || code == 402 || code == 403 ||
         code == 429 ||
-        (code == 400 && isKeyProblem(body.lowercase()))
+        // Kachche body me "http 400" prefix hota hi
+        // nahi, isliye isKeyProblem ka 400 wala sakht
+        // jaal (§415) chalta hi nahi tha aur
+        // validation wale 400 ke aam shabd ("quota"/
+        // "billing") backup key ghuma dete the —
+        // chat wale raaste ke bilkul ulta. Prefix
+        // jod kar wahi sakht pehchan chalao.
+        (code == 400 && isKeyProblem(
+            "http 400 " + body.lowercase()
+        ))
 
 /**
  * Safety par ruka jawab (Gemini SAFETY aadi, Anthropic

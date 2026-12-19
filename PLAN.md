@@ -21526,3 +21526,78 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §417 Provider fallback sach + cron sooner-alarm + update nishan (2026-12-19 shaam)
+
+Do-agent audit ke 6 pakke jaal band
+(design/boli/persona achhuta):
+
+- **Beech-stream aadha rahasya:** kata (300-akshar)
+  error message ke peeche tag judne se aadhi key
+  ant me nahi rehti thi aur tail-scrub chhoot
+  jata tha — key ke pehle ~20 akshar wajah-line
+  tak ja sakte the. Ab key ka 8+ akshar wala
+  shuru-tukda message me kahin bhi ho, mit jata
+  hai; 8 se chhota aam shabd nahi chhuta.
+- **Deterministic galti par "quota" shabd:**
+  beech-stream validation galti ("'quota' field
+  is not supported [invalid_request_error]") par
+  aam shabd se backup key + dusra dimag ghum
+  jata tha. Ab deterministic tag ho toh sirf
+  pakke key/quota code-nishan chalenge (credit
+  balance / insufficient_quota waisi hi chalegi);
+  tag-code [400]/[404]/[422] par bhi wahi niyam
+  jo asal HTTP code par hai.
+- **isKeyQuotaRefusal 400 ulta niyam:** kachche
+  JSON body me "http 400" prefix na hone se sakht
+  400 jaal chalta hi nahi tha, tasveer/video
+  raaste par aam shabd se backup ghumta tha. Ab
+  dono raaston par ek hi sakht suchi.
+- **Gemini login 401+403:** ek hi attempt ginati
+  dono wajah ke liye thi — pehle token, phir
+  project atke toh dusri wajah ka ilaaj nahi
+  hota tha. Ab alag nishan, adhiktam 2 koshish,
+  wahi token/project par dohra call rok waisi hi.
+- **Cron sooner-alarm BLOCKED:** purana alarm
+  sirf ENQUEUED ho tab bhi REPLACE, APPEND ban
+  jata tha — band-chalu karke +60s wala alarm
+  kal wale ke peeche atak jata tha. Ab APPEND
+  sirf asal RUNNING par (ya jaanch fail par
+  surakshit taraf); ENQUEUED/BLOCKED par REPLACE.
+- **Update khabar nishan:** prefs me purana tag
+  ho aur naye ka commit fail ho jaye toh khabar
+  har check par dohra jaati thi. Ab milan prefs
+  ya yaad-nishan dono se, commit ka natija
+  jaancha jata hai.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1464 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§417 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke 3 relay commit se merge lagega.
+Bache jaal: cron queue-timeout retry grid anchor
+khisakna, AssistantService taala slow start/stop
+ANR, subah brief ek-nishan (chhoot/dohra),
+retryTransient band phir bhi chalu, Drive
+resumable upload (>5MB zip phone test pehle),
+cloud worker Idempotency-Key (worker repo),
+cloud_run worker authentication (user faisla),
+Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent),
+same-URL DOM badlav par browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

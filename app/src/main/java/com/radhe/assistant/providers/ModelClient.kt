@@ -2121,14 +2121,24 @@ internal fun scrubExactSecret(
             }
         }
         // §409: galti-sandes 300 par kata ho toh key
-        // ka aadha hissa ant me bachta tha aur
-        // exact-match use pakadta nahi tha. Ant me
-        // key ka 8+ akshar wala tukda ho toh kato.
+        // ka aadha hissa bachta tha aur exact-match
+        // use pakadta nahi tha. Pehle sirf ant wala
+        // tukda kat-ta tha, par beech-stream galti
+        // me ProviderErrorText kata sandes ke BAAD
+        // wajah ke tag ("[invalid_request_error]"
+        // aadi) jod deta hai — aadhi key tab ant me
+        // hoti hi nahi aur waisi hi nikal jati thi.
+        // Isliye key ke shuru ka 8+ akshar wala
+        // tukda sandes me kahin bhi ho toh kato,
+        // sabse lamba pehle (chhota pehle kata toh
+        // bacha hua hissa phir bhi rahasya kholta).
+        // 8 se chhota tukda nahi kat-ta: woh aam
+        // shabd/ank ho sakta hai, sandes bigdega.
         var tail = minOf(candidate.length - 1, result.length)
         while (tail >= 8) {
-            if (result.endsWith(candidate.take(tail))) {
-                result = result.dropLast(tail) + "***"
-                break
+            val fragment = candidate.take(tail)
+            if (fragment in result) {
+                result = result.replace(fragment, "***")
             }
             tail--
         }

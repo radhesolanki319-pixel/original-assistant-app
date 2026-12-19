@@ -567,22 +567,38 @@ object CronScheduler {
                 // alarm gin kar anath saaf kar sakta hai.
                 .addTag(jobTag(job.id))
                 .build()
+            // APPEND sirf asal RUNNING par: chalta turn
+            // REPLACE se kat jata tha, isliye uske peeche
+            // naya alarm lagega, turn katega nahi.
+            // Sirf ENQUEUED/BLOCKED ho toh REPLACE hi
+            // rahega — pehle woh bhi APPEND ban jata tha
+            // aur paas wala naya alarm door wale purane
+            // alarm ke peeche BLOCKED atka rehta tha
+            // (roz wala kaam kal ka, band-chalu karke
+            // 60 second wala alarm kal tak ruka; cancel
+            // async hai, purana ENQUEUED dikhta rehta
+            // hai). Kataar wala alarm katna hi sahi hai,
+            // naya samay wahi lega.
             // Jaanch fail (null) par bhi APPEND: pehle
             // fail = false maan kar REPLACE chalta turn
             // kaat deta tha aur wahi kaam dobara chalta
             // tha. REPLACE sirf pakke "nahi chal raha"
-            // par.
-            // Sirf RUNNING nahi: kataar wala
-            // (ENQUEUED/BLOCKED) alarm bhi REPLACE se
-            // kat jata tha — koi bhi non-terminal kaam
-            // ho toh APPEND_OR_REPLACE, purana alarm/
-            // turn katega nahi. replaceRunning wala
-            // andar ka raasta (worker ki aakhri likhai)
-            // hi REPLACE rakhega.
+            // par. replaceRunning wala andar ka raasta
+            // (worker ki aakhri likhai) hi REPLACE
+            // rakhega.
+            val states = if (
+                policy == ExistingWorkPolicy.REPLACE &&
+                !replaceRunning
+            ) {
+                workStates(context, job.id)
+            } else {
+                null
+            }
             val effectivePolicy = if (
                 policy == ExistingWorkPolicy.REPLACE &&
                 !replaceRunning &&
-                workNonTerminal(context, job.id) != false
+                (states == null ||
+                    WorkInfo.State.RUNNING in states)
             ) {
                 ExistingWorkPolicy.APPEND_OR_REPLACE
             } else {
@@ -902,25 +918,24 @@ object CronScheduler {
         }
     }
 
-    /** Is id ka koi non-terminal kaam hai kya —
-     *  ENQUEUED/BLOCKED/RUNNING teeno. REPLACE in
-     *  teeno ko kaat deta hai, isliye schedule()
-     *  in par APPEND_OR_REPLACE lega. Jaanch fail
-     *  ho toh null — bulane wala fail-safe APPEND
-     *  lega. Seema-band intezaar, bulane wala
-     *  thread atka nahi rahega. */
-    private fun workNonTerminal(
+    /** Is id ke kaam ki haalatein alag-alag —
+     *  schedule() ko RUNNING aur sirf kataar wala
+     *  (ENQUEUED/BLOCKED) alag pehchanna hai: APPEND
+     *  sirf RUNNING par, kataar wale par REPLACE
+     *  (warna paas wala alarm door wale ke peeche
+     *  atka rehta tha). Jaanch fail ho toh null —
+     *  bulane wala fail-safe APPEND lega. Seema-band
+     *  intezaar, bulane wala thread atka nahi
+     *  rahega. */
+    private fun workStates(
         context: Context,
         id: String
-    ): Boolean? = try {
+    ): Set<WorkInfo.State>? = try {
         WorkManager.getInstance(context.applicationContext)
             .getWorkInfosForUniqueWork(workName(id))
             .get(500L, TimeUnit.MILLISECONDS)
-            .any { info ->
-                info.state == WorkInfo.State.ENQUEUED ||
-                    info.state == WorkInfo.State.BLOCKED ||
-                    info.state == WorkInfo.State.RUNNING
-            }
+            .map { info -> info.state }
+            .toSet()
     } catch (ignored: Throwable) {
         null
     }
