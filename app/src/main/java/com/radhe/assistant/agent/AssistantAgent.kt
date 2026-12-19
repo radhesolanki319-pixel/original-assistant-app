@@ -16,6 +16,7 @@ import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.OpenAiClient
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.ToolCall
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.providers.clearToolsOnSafetyStop
 import com.radhe.assistant.providers.hasDeterministic4xx
@@ -28,6 +29,7 @@ import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.retryAfterSeconds
+import com.radhe.assistant.providers.retryBlockedAfterStart
 import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.EmptyToolRegistry
@@ -71,8 +73,8 @@ private const val TRIMMED_TOOL_ARGS =
  * shareer chhote nishan se badal do, phir bhi upar ho
  * toh purane bade arguments ka shareer bhi. Jodi
  * (tool_call id/naam, tool natije ka toolCallId, role)
- * kabhi nahi toot-ti, sabse taaza round poora bachta
- * hai, aur system/history/user turn ko haath nahi
+ * kabhi nahi toot-ti, taaza round sabse aakhir me
+ * kat-ta hai, aur system/history/user turn ko haath nahi
  * lagta — woh apne budget me pehle se bandhe hain.
  * Tasveer ka base64 ginati me nahi: woh chalu user
  * turn ka hai, kaatna yaha mumkin hi nahi.
@@ -84,59 +86,180 @@ internal fun trimToolBodiesToBudget(
     fun sizeOf(message: ChatMessage): Int =
         message.content.length + message.toolCalls.sumOf {
             it.argumentsJson.length +
+                (it.thoughtSignature?.length ?: 0) +
                 (it.responseState?.length ?: 0)
         }
     var total = messages.sumOf { sizeOf(it) }
     if (total <= budgetChars) return
     // Taaza round = aakhri tool-maang wala assistant
-    // turn aur uske baad ke natije; usse pehle ka hi
-    // kata jayega.
+    // turn aur uske baad ke natije. Pehle purane
+    // round kat-te hain; phir bhi budget paar ho toh
+    // taaza round ke natije/arguments bhi kat sakte
+    // hain (jodi id/naam hamesha bachi rahegi) — pehle
+    // taaza round kabhi nahi kat-ta tha, isliye ek hi
+    // bada round agle POST ko context_length 400 par
+    // maar deta tha, saare tool chal chukne ke baad.
     val freshRoundStart = messages.indexOfLast {
         it.toolCalls.isNotEmpty()
     }
-    if (freshRoundStart <= 0) return
-    // Pehle sabse purane tool natije.
-    for (index in 0 until freshRoundStart) {
-        if (total <= budgetChars) return
-        val message = messages[index]
-        if (message.role != "tool" ||
-            message.content.length <=
-            TRIMMED_TOOL_RESULT.length
+    if (freshRoundStart < 0) return
+
+    fun trimResults(range: IntRange) {
+        // Sabse bade natije pehle: chhote natije kaam
+        // ke hote hain, woh bachein.
+        val order = range.filter {
+            messages[it].role == "tool" &&
+                messages[it].content.length >
+                TRIMMED_TOOL_RESULT.length
+        }.sortedByDescending { messages[it].content.length }
+        for (index in order) {
+            if (total <= budgetChars) return
+            val message = messages[index]
+            total -= message.content.length -
+                TRIMMED_TOOL_RESULT.length
+            messages[index] = message.copy(
+                content = TRIMMED_TOOL_RESULT
+            )
+        }
+    }
+
+    fun trimArgs(range: IntRange) {
+        for (index in range) {
+            if (total <= budgetChars) return
+            val message = messages[index]
+            if (message.toolCalls.none {
+                    it.argumentsJson.length >
+                        TRIMMED_TOOL_ARGS.length
+                }
+            ) {
+                continue
+            }
+            // Sabse bade arguments pehle kataav par:
+            // ek bada file-args poora budget kha raha
+            // ho toh chhote args bache rahein.
+            val order = message.toolCalls.indices
+                .sortedByDescending {
+                    message.toolCalls[it].argumentsJson.length
+                }
+            val trimmed = message.toolCalls.toMutableList()
+            for (callIndex in order) {
+                if (total <= budgetChars) break
+                val call = trimmed[callIndex]
+                if (call.argumentsJson.length >
+                    TRIMMED_TOOL_ARGS.length
+                ) {
+                    total -= call.argumentsJson.length -
+                        TRIMMED_TOOL_ARGS.length
+                    trimmed[callIndex] = call.copy(
+                        argumentsJson = TRIMMED_TOOL_ARGS
+                    )
+                }
+            }
+            messages[index] =
+                message.copy(toolCalls = trimmed)
+        }
+    }
+
+    fun dropState(range: IntRange, onlyHuge: Boolean) {
+        // thoughtSignature/responseState purane round
+        // me bojh hi hai (agle round ka replay taaza
+        // round se hota hai) — pehle woh ginati me
+        // tha hi nahi (signature 2M tak) aur kataav
+        // me bhi kabhi nahi aata tha.
+        for (index in range) {
+            if (total <= budgetChars) return
+            val message = messages[index]
+            if (message.toolCalls.none {
+                    (it.thoughtSignature?.length ?: 0) +
+                        (it.responseState?.length ?: 0) > 0
+                }
+            ) {
+                continue
+            }
+            val trimmed = message.toolCalls.map { call ->
+                val stateChars =
+                    (call.thoughtSignature?.length ?: 0) +
+                        (call.responseState?.length ?: 0)
+                if (stateChars > 0 &&
+                    (!onlyHuge || stateChars > budgetChars)
+                ) {
+                    total -= stateChars
+                    call.copy(
+                        thoughtSignature = null,
+                        responseState = null
+                    )
+                } else {
+                    call
+                }
+            }
+            messages[index] =
+                message.copy(toolCalls = trimmed)
+        }
+    }
+
+    val oldRange = 0 until freshRoundStart
+    val freshRange = freshRoundStart until messages.size
+    // Kram: purane natije, purane arguments, purani
+    // signature/haalat, phir taaza natije, taaza
+    // arguments. Taaza signature/haalat sirf aakhri
+    // ilaaj me aur sirf jab woh akele budget se badi
+    // ho — use rakhna pakka context 400 hai, hatana
+    // kam se kam mauka deta hai.
+    trimResults(oldRange)
+    trimArgs(oldRange)
+    dropState(oldRange, onlyHuge = false)
+    trimResults(freshRange)
+    trimArgs(freshRange)
+    dropState(freshRange, onlyHuge = true)
+}
+
+/**
+ * History me rakhi tool maangein kul budget ke andar:
+ * pehle sirf ek maang 32k se badi ho tabhi kataav tha,
+ * isliye 32 maang x ~32k = ~1M akshar history ban
+ * jati thi aur agla POST context_length par marta
+ * tha. Ab kul (arguments + signature + haalat gin
+ * kar) budget paar ho toh sabse bade arguments pehle
+ * kataav-nishan se badalte hain. Chalana hamesha asal
+ * maang se hota hai; kata roop sirf rakhi history ka
+ * hai, aur sahi JSON hai warna server 400 deta.
+ * Signature/haalat yaha nahi hat-ti: taaza round ke
+ * agle POST me woh lazmi ho sakti hai — purani hone
+ * par trimToolBodiesToBudget use hatata hai.
+ */
+internal fun historyToolCalls(
+    calls: List<ToolCall>,
+    budgetChars: Int = 48_000
+): List<ToolCall> {
+    fun sizeOf(
+        call: ToolCall
+    ): Int = call.argumentsJson.length +
+        (call.thoughtSignature?.length ?: 0) +
+        (call.responseState?.length ?: 0)
+    var total = calls.sumOf { sizeOf(it) }
+    val order = calls.indices.sortedByDescending {
+        calls[it].argumentsJson.length
+    }
+    val result = calls.toMutableList()
+    for (index in order) {
+        val call = result[index]
+        val singleTooBig =
+            call.argumentsJson.length > 32_768
+        if (!singleTooBig && total <= budgetChars) {
+            continue
+        }
+        if (call.argumentsJson.length <=
+            TRIMMED_TOOL_ARGS.length
         ) {
             continue
         }
-        total -= message.content.length -
-            TRIMMED_TOOL_RESULT.length
-        messages[index] = message.copy(
-            content = TRIMMED_TOOL_RESULT
+        total -= call.argumentsJson.length -
+            TRIMMED_TOOL_ARGS.length
+        result[index] = call.copy(
+            argumentsJson = TRIMMED_TOOL_ARGS
         )
     }
-    // Phir bhi upar ho toh purane bade arguments.
-    // thoughtSignature/responseState/id/naam waisi hi
-    // — copy sirf argumentsJson badalta hai.
-    for (index in 0 until freshRoundStart) {
-        if (total <= budgetChars) return
-        val message = messages[index]
-        if (message.toolCalls.none {
-                it.argumentsJson.length >
-                    TRIMMED_TOOL_ARGS.length
-            }
-        ) {
-            continue
-        }
-        val trimmedCalls = message.toolCalls.map { call ->
-            if (call.argumentsJson.length >
-                TRIMMED_TOOL_ARGS.length
-            ) {
-                total -= call.argumentsJson.length -
-                    TRIMMED_TOOL_ARGS.length
-                call.copy(argumentsJson = TRIMMED_TOOL_ARGS)
-            } else {
-                call
-            }
-        }
-        messages[index] = message.copy(toolCalls = trimmedCalls)
-    }
+    return result
 }
 
 /**
@@ -231,7 +354,21 @@ internal suspend fun streamWithRouteDeadlines(
     val startNs = System.nanoTime()
     val deadlineNs = startNs + totalTimeoutMs * 1_000_000L
     var lastError: ModelCallException? = null
+    // Asthaayi galti/khaali jawab par isi raaste ki
+    // bachi chaabiyan nahi ghumengi: server bheed/
+    // network chaabi badalne se nahi sudharta, aur har
+    // chaabi apni retry samet budget kha kar dusre
+    // dimag ko mauka hi nahi deti thi. Backup chaabi
+    // sirf key/quota/login mana par (asal chat wala
+    // niyam). Peeche dusra raasta hi na ho toh bachi
+    // chaabi hi aakhri mauka hai, woh chalegi.
+    val exhaustedRoutes = mutableSetOf<Int>()
+    fun hasLaterRoute(routeIndex: Int): Boolean =
+        attempts.any { it.routeIndex > routeIndex }
     for ((attemptIndex, attempt) in attempts.withIndex()) {
+        if (attempt.routeIndex in exhaustedRoutes) {
+            continue
+        }
         val remainingMs =
             (deadlineNs - System.nanoTime()) / 1_000_000L
         if (remainingMs <= 0L) {
@@ -241,7 +378,10 @@ internal suspend fun streamWithRouteDeadlines(
                     "aazmaye nahi gaye"
             )
         }
-        val attemptsLeft = attempts.size - attemptIndex
+        val attemptsLeft = attempts
+            .drop(attemptIndex)
+            .count { it.routeIndex !in exhaustedRoutes }
+            .coerceAtLeast(1)
         val firstProgressMs = if (attemptsLeft == 1) {
             remainingMs
         } else {
@@ -284,7 +424,12 @@ internal suspend fun streamWithRouteDeadlines(
                             (retryRateLimit ?:
                                 (attempt.routeIndex ==
                                     routes.lastIndex)) &&
-                                attempt.isLastKey
+                                attempt.isLastKey,
+                        // Peeche dusra dimag ho toh
+                        // asthaayi retry isi raaste par
+                        // budget nahi khayegi.
+                        retryTransient =
+                            !hasLaterRoute(attempt.routeIndex)
                     ) { piece ->
                         forwarded.set(true)
                         lastProgressNs.set(System.nanoTime())
@@ -324,6 +469,9 @@ internal suspend fun streamWithRouteDeadlines(
                 result.toolCalls.isEmpty() &&
                 !hasVisibleText(result.text)
             ) {
+                if (hasLaterRoute(attempt.routeIndex)) {
+                    exhaustedRoutes.add(attempt.routeIndex)
+                }
                 continue
             }
             return result
@@ -347,7 +495,11 @@ internal suspend fun streamWithRouteDeadlines(
                 "Server jawab nahi de raha — stream rok " +
                     "diya gaya"
             )
-            // Agli chaabi/raasta bache budget me chalega.
+            // Atka raasta: bachi chaabiyan wahi server
+            // ghumayengi — dusra dimag pehle.
+            if (hasLaterRoute(attempt.routeIndex)) {
+                exhaustedRoutes.add(attempt.routeIndex)
+            }
         } catch (error: ModelCallException) {
             lastError = error
             val lowerError =
@@ -357,11 +509,23 @@ internal suspend fun streamWithRouteDeadlines(
             // koshish (pool wala niyam), warna wahi
             // galti upar.
             if (forwarded.get() ||
+                retryBlockedAfterStart(error) ||
                 attemptIndex == attempts.lastIndex ||
                 !(isRouteProblem(lowerError) ||
                     isTransientRouteProblem(lowerError))
             ) {
                 throw error
+            }
+            // Shudh model-na-mile ya asthaayi galti par
+            // isi raaste ki bachi chaabi bekaar hai;
+            // key/quota/login mana par backup chaabi hi
+            // ilaaj hai, woh chalegi.
+            if ((isPureModelNotFound(lowerError) ||
+                    (isTransientRouteProblem(lowerError) &&
+                        !isRouteProblem(lowerError))) &&
+                hasLaterRoute(attempt.routeIndex)
+            ) {
+                exhaustedRoutes.add(attempt.routeIndex)
             }
         }
     }
@@ -1218,6 +1382,11 @@ class AssistantAgent(
         }
 
         val fullText = StringBuilder()
+        // Poore turn ka rakha text seema-band: pehle har
+        // round ka jawab bina seema judta tha (provider
+        // seema 8M/round x 8 round) aur safai har batch
+        // me poora text dobara saaf karti thi.
+        var fullTextTruncated = false
         // Mood tag jawab ke shuru me aata hai aur user ko kabhi
         // nahi dikhta — pehle tukde rok kar tag kaat-te hain,
         // mood Settings me bacha rehta hai (Rin wala tareeka).
@@ -1305,8 +1474,24 @@ class AssistantAgent(
             force: Boolean = false
         ): Boolean {
             if (piece.isNotEmpty()) {
-                fullText.append(piece)
-                pendingSinceClean += piece.length
+                val room = MAX_FULL_TEXT_CHARS -
+                    fullText.length
+                if (room <= 0) {
+                    fullTextTruncated = true
+                } else {
+                    val kept = if (piece.length <= room) {
+                        piece
+                    } else {
+                        fullTextTruncated = true
+                        piece.take(
+                            BoundedRead.chunkEnd(
+                                piece, 0, room
+                            )
+                        )
+                    }
+                    fullText.append(kept)
+                    pendingSinceClean += kept.length
+                }
             }
             if (pendingSinceClean == 0) return false
             val nowMs = System.currentTimeMillis()
@@ -1397,6 +1582,7 @@ class AssistantAgent(
             moodPending = StringBuilder()
             moodResolved = false
             fullText.setLength(attemptBaseLength)
+            fullTextTruncated = false
             lastCleanSent = attemptBaseClean
             // Kata adrishya hissa batch hisaab me bhi
             // gaya — agli koshish ka batch taaza.
@@ -1581,6 +1767,7 @@ class AssistantAgent(
                 // sirf round ke hisse ka, pehle round ki
                 // preamble aur uska dikha roop bacha rahe.
                 fullText.setLength(attemptBaseLength)
+                fullTextTruncated = false
                 lastCleanSent = attemptBaseClean
                 pendingSinceClean = 0
                 lastCleanAtMs = System.currentTimeMillis()
@@ -1613,6 +1800,10 @@ class AssistantAgent(
                     answer.isEmpty() ->
                         "arre, jawab khaali aa gaya 🥺 ek baar " +
                             "phir bolo na"
+                    fullTextTruncated ->
+                        answer + "\n\n[Jawab bahut lamba " +
+                            "ho gaya tha, isliye yahi rok " +
+                            "diya gaya.]"
                     else -> answer
                 }
                 // Khaali-jawab wali fallback line history me
@@ -1706,22 +1897,12 @@ class AssistantAgent(
                     // hui history ke liye hai — aur woh
                     // bhi sahi JSON, warna server agle
                     // round me 400 deta.
-                    toolCalls = result.toolCalls.map {
-                        if (it.argumentsJson.length >
-                            32_768
-                        ) {
-                            it.copy(
-                                argumentsJson =
-                                    "{\"_kata_gaya\":true," +
-                                        "\"wajah\":\"arguments " +
-                                        "bahut bade the, " +
-                                        "history me nahi " +
-                                        "rakhe\"}"
-                            )
-                        } else {
-                            it
-                        }
-                    }
+                    // Kul budget bhi: 32 maang x ~32k
+                    // history phula deti thi
+                    // (historyToolCalls dekho).
+                    toolCalls = historyToolCalls(
+                        result.toolCalls
+                    )
                 )
             )
             // Poore round ka kul budget: sirf har natije ki
@@ -2678,6 +2859,7 @@ class AssistantAgent(
                 )
             } catch (error: ModelCallException) {
                 if (streamedAny ||
+                    retryBlockedAfterStart(error) ||
                     // Shudh model-404 par backup key usi
                     // galat naam se bekaar ghumti thi
                     // (§371) — seedha dusra dimag.
@@ -2710,6 +2892,9 @@ class AssistantAgent(
                             )
                         } catch (poolError: ModelCallException) {
                             if (streamedAny ||
+                                retryBlockedAfterStart(
+                                    poolError
+                                ) ||
                                 isPureModelNotFound(
                                     (poolError.message ?: "")
                                         .lowercase()
@@ -2798,6 +2983,7 @@ class AssistantAgent(
                 val lowerError =
                     (error.message ?: "").lowercase()
                 if (streamedAny ||
+                    retryBlockedAfterStart(error) ||
                     !(isRouteProblem(lowerError) ||
                         isTransientRouteProblem(lowerError))
                 ) {
@@ -3002,7 +3188,9 @@ class AssistantAgent(
                 // retry nahi banayenge — jaal poori
                 // pehchan par hai (ModelFallback
                 // wala hi niyam).
-                val retryable = !streamedAny && attempt <= 2 &&
+                val retryable = !streamedAny &&
+                    !retryBlockedAfterStart(error) &&
+                    attempt <= 2 &&
                     !hasDeterministic4xx(lowerRetry) &&
                     (!keyProblem ||
                         (retryRateLimit && rateLimitProblem)) &&
@@ -3379,7 +3567,9 @@ class AssistantAgent(
          *  jama hon tabhi poora text dobara saaf hota
          *  hai (emitClean dekho). */
         private const val EMIT_BATCH_CHARS = 384
-        private const val EMIT_BATCH_MAX_CHARS = 8192
+        private const val EMIT_BATCH_MAX_CHARS = 32_768
+        /** Poore turn me rakha kul text (akshar). */
+        private const val MAX_FULL_TEXT_CHARS = 262_144
         /** Batch se chhota hissa bhi itni der ruka ho
          *  toh saaf karke dikha do — dheemi stream par
          *  bulbula khaali na lage. */

@@ -173,6 +173,19 @@ class AnthropicClient : ModelClient {
                     (!hasVisibleText(mergedText) &&
                         mergedToolCalls.isEmpty())
                 ) {
+                    // Pehle segment ka kaam ho chuka hai:
+                    // asthaayi galti par poori maang dobara
+                    // nahi ghumegi (retry jaal).
+                    if (continuations > 0 &&
+                        !error.generationStarted
+                    ) {
+                        throw ModelCallException(
+                            error.message.orEmpty(),
+                            generationStarted = true,
+                            streamDeadlineExceeded =
+                                error.streamDeadlineExceeded
+                        )
+                    }
                     // Kharcha streamChat ke finally me
                     // hisaab me jayega — pehle ke segment
                     // ka bhi, is gire segment ka bhi
@@ -282,6 +295,7 @@ class AnthropicClient : ModelClient {
         // segment usage bhej chuka ho toh uska
         // kharcha bhi hisaab me rahega.
         val segmentUsage = UsageLedger("")
+        val stallGuard = StreamStallGuard()
         val request = try {
             val builder = Request.Builder()
             .url(url)
@@ -358,7 +372,8 @@ class AnthropicClient : ModelClient {
                     )
                 }
                 readStream(
-                    responseBody, segmentUsage, onDelta,
+                    responseBody, segmentUsage, stallGuard,
+                    onDelta,
                     allowPauseContinuation,
                     priorVisibleText,
                     priorHasToolCalls
@@ -370,8 +385,18 @@ class AnthropicClient : ModelClient {
         } catch (error: ModelCallException) {
             val message = error.message.orEmpty()
             val clean = scrubExactSecret(message, apiKey)
-            if (clean == message) throw error
-            throw ModelCallException(clean)
+            val started = error.generationStarted ||
+                stallGuard.generationStarted
+            val deadline = error.streamDeadlineExceeded ||
+                (stallGuard.overallExceeded() &&
+                    "jawab nahi de raha" in message)
+            if (clean == message &&
+                started == error.generationStarted &&
+                deadline == error.streamDeadlineExceeded
+            ) {
+                throw error
+            }
+            throw ModelCallException(clean, started, deadline)
         } catch (error: IOException) {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
@@ -379,7 +404,9 @@ class AnthropicClient : ModelClient {
             throw ModelCallException(
                 "Network galti: " + scrubExactSecret(
                     cleanNetworkError(error), apiKey
-                )
+                ),
+                generationStarted =
+                    stallGuard.generationStarted
             )
         } finally {
             ledger.addSegment(segmentUsage)
@@ -390,6 +417,7 @@ class AnthropicClient : ModelClient {
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
         ledger: UsageLedger,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit,
         allowPauseContinuation: Boolean,
         priorVisibleText: Boolean,
@@ -414,14 +442,64 @@ class AnthropicClient : ModelClient {
         // aur server ya toh 400 dega ya kaam dohraega.
         val rawBlocks = linkedMapOf<Int, RawBlockBuilder>()
         var rawOverflow = false
+        // Ek hi index dobara istemal ho (block band hone
+        // ke baad naya start, ya alag tool id) toh naya
+        // khana: pehle dusri maang ke id/naam pehli par
+        // chadh jate the par arguments/initialInput
+        // pehli ke hi rehte the — mili-juli kharab maang
+        // chal sakti thi. Delta asal (active) khane me
+        // jayega, purana khana waisa hi bacha rahega.
+        val activeRawKey = mutableMapOf<Int, Int>()
+        val activeToolKey = mutableMapOf<Int, Int>()
+        fun rawKey(index: Int): Int =
+            activeRawKey[index] ?: index
+        fun toolKey(index: Int): Int =
+            activeToolKey[index] ?: index
         fun rawBlock(index: Int): RawBlockBuilder? {
-            rawBlocks[index]?.let { return it }
+            val key = rawKey(index)
+            if (key == Int.MIN_VALUE) {
+                rawOverflow = true
+                return null
+            }
+            rawBlocks[key]?.let { return it }
             if (rawBlocks.size >= MAX_RAW_BLOCKS) {
                 rawOverflow = true
                 return null
             }
             val builder = RawBlockBuilder()
-            rawBlocks[index] = builder
+            rawBlocks[key] = builder
+            return builder
+        }
+        fun beginBlock(index: Int, block: JsonObject?) {
+            val raw = rawBlocks[rawKey(index)]
+            val tool = toolBlocks[toolKey(index)]
+            val newId = block?.get("id")
+                .primitiveContent()
+            val reused = raw?.stopped == true ||
+                tool?.stopped == true ||
+                (tool != null && tool.id.isNotBlank() &&
+                    !newId.isNullOrBlank() &&
+                    tool.id != newId)
+            if (!reused) return
+            activeRawKey[index] =
+                if (rawBlocks.size < MAX_RAW_BLOCKS) {
+                    (rawBlocks.keys.maxOrNull() ?: -1) + 1
+                } else {
+                    Int.MIN_VALUE
+                }
+            activeToolKey[index] =
+                (toolBlocks.keys.maxOrNull() ?: -1) + 1
+        }
+        fun toolBuilder(index: Int): ToolBlockBuilder? {
+            val key = toolKey(index)
+            toolBlocks[key]?.let { return it }
+            if (toolBlocks.size >=
+                BoundedRead.MAX_TOOL_CALLS
+            ) {
+                return null
+            }
+            val builder = ToolBlockBuilder()
+            toolBlocks[key] = builder
             return builder
         }
         var finishReason: String? = null
@@ -453,9 +531,7 @@ class AnthropicClient : ModelClient {
         // Antim nishan: message_stop ya stop_reason. Dono
         // ke bina EOF ho toh jawab aadha hai, pura nahi.
         var sawStop = false
-        // Slow-drip jaal: ping aata rahe par jawab na badhe
-        // toh stream kata maana jayega (tool nahi chalega).
-        val stallGuard = StreamStallGuard()
+        // Slow-drip jaal bulane wale ka hai.
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -494,9 +570,11 @@ class AnthropicClient : ModelClient {
             }
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) {
+                if (trimmed.isNotEmpty()) stallGuard.alive()
                 if (trimmed.startsWith("{") ||
                     plainJson.isNotEmpty()
                 ) {
+                    stallGuard.markStarted()
                     plainJson.append(line).append('\n')
                 }
                 continue
@@ -511,6 +589,15 @@ class AnthropicClient : ModelClient {
                 continue
             }
 
+            // Ping sirf zinda-nishan hai: lambi soch uske
+            // sahare stall jaal se bachegi, par kaam-shuru
+            // nahi ginna jayega. Baaki har event kaam
+            // shuru ka nishan hai.
+            if (root["type"].primitiveContent() == "ping") {
+                stallGuard.alive()
+            } else {
+                stallGuard.markStarted()
+            }
             when (root["type"].primitiveContent()) {
                 "message_start" -> {
                     // Cache se padhe/likhe token bhi
@@ -530,6 +617,7 @@ class AnthropicClient : ModelClient {
                         startBlocks.withIndex()) {
                         val block = element as? JsonObject
                             ?: continue
+                        beginBlock(blockIndex, block)
                         rawBlock(blockIndex)
                             ?.mergeBase(block)
                         if (block["type"].primitiveContent() == "text"
@@ -551,15 +639,11 @@ class AnthropicClient : ModelClient {
                         // khaali object par delta tukde
                         // asal args banayenge.
                         if (block["type"].primitiveContent() ==
-                            "tool_use" &&
-                            (blockIndex in toolBlocks ||
-                                toolBlocks.size <
-                                BoundedRead.MAX_TOOL_CALLS)
+                            "tool_use"
                         ) {
-                            val builder = toolBlocks
-                                .getOrPut(blockIndex) {
-                                    ToolBlockBuilder()
-                                }
+                            val builder =
+                                toolBuilder(blockIndex)
+                                    ?: continue
                             builder.id = block["id"]
                                 .primitiveContent() ?: ""
                             builder.name = block["name"]
@@ -573,7 +657,9 @@ class AnthropicClient : ModelClient {
                 }
                 "content_block_start" -> {
                     val index = root["index"].primitiveInt() ?: 0
+                    if (index < 0) continue
                     val block = root["content_block"] as? JsonObject
+                    beginBlock(index, block)
                     if (block != null) {
                         rawBlock(index)?.mergeBase(block)
                     }
@@ -589,13 +675,11 @@ class AnthropicClient : ModelClient {
                             onDelta(piece)
                         }
                     }
-                    if (block?.get("type").primitiveContent() == "tool_use" &&
-                        (index in toolBlocks ||
-                            toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
+                    if (block?.get("type").primitiveContent() == "tool_use"
                     ) {
-                        val builder = toolBlocks.getOrPut(index) { ToolBlockBuilder() }
-                        builder.id = block?.get("id").primitiveContent() ?: ""
-                        builder.name = block?.get("name").primitiveContent() ?: ""
+                        val builder = toolBuilder(index)
+                        builder?.id = block?.get("id").primitiveContent() ?: ""
+                        builder?.name = block?.get("name").primitiveContent() ?: ""
                         // Kuch server/proxy input poora object
                         // yahi bhej dete hain aur partial_json
                         // tukde aate hi nahi — pehle woh args
@@ -603,13 +687,16 @@ class AnthropicClient : ModelClient {
                         // chal sakta tha. Khaali object asal
                         // Anthropic bhi bhejta hai; use chhodo
                         // taaki tukde hi asal args banein.
-                        applyToolInput(
-                            builder, block?.get("input")
-                        )
+                        if (builder != null) {
+                            applyToolInput(
+                                builder, block?.get("input")
+                            )
+                        }
                     }
                 }
                 "content_block_delta" -> {
                     val index = root["index"].primitiveInt() ?: 0
+                    if (index < 0) continue
                     val delta = root["delta"] as? JsonObject ?: continue
                     when (delta["type"].primitiveContent()) {
                         "text_delta" -> {
@@ -708,15 +795,15 @@ class AnthropicClient : ModelClient {
                                     }
                                 }
                             }
-                            if ((!piece.isNullOrEmpty() ||
-                                    malformed) &&
-                                (index in toolBlocks ||
-                                    toolBlocks.size < BoundedRead.MAX_TOOL_CALLS)
+                            val builder = if (
+                                !piece.isNullOrEmpty() ||
+                                malformed
                             ) {
-                                val builder = toolBlocks
-                                    .getOrPut(index) {
-                                        ToolBlockBuilder()
-                                    }
+                                toolBuilder(index)
+                            } else {
+                                null
+                            }
+                            if (builder != null) {
                                 // Shuru wala poora input aur
                                 // tukde dono aayein toh tukde
                                 // hi asal hain — dono jodkar
@@ -749,7 +836,9 @@ class AnthropicClient : ModelClient {
                 "content_block_stop" -> {
                     val index =
                         root["index"].primitiveInt() ?: 0
-                    rawBlocks[index]?.stopped = true
+                    if (index < 0) continue
+                    rawBlocks[rawKey(index)]?.stopped = true
+                    toolBlocks[toolKey(index)]?.stopped = true
                 }
                 "message_delta" -> {
                     // Naye server antim usage me input
@@ -851,6 +940,7 @@ class AnthropicClient : ModelClient {
                     blocks.withIndex()) {
                     val block = element as? JsonObject
                         ?: continue
+                    beginBlock(index, block)
                     rawBlock(index)?.mergeBase(block)
                     when (block["type"].primitiveContent()) {
                         "text" -> {
@@ -862,14 +952,8 @@ class AnthropicClient : ModelClient {
                             }
                         }
                         "tool_use" -> {
-                            if (index in toolBlocks ||
-                                toolBlocks.size <
-                                BoundedRead.MAX_TOOL_CALLS
-                            ) {
-                                val builder = toolBlocks
-                                    .getOrPut(index) {
-                                        ToolBlockBuilder()
-                                    }
+                            val builder = toolBuilder(index)
+                            if (builder != null) {
                                 builder.id = block["id"]
                                     .primitiveContent() ?: ""
                                 builder.name = block["name"]
@@ -1595,6 +1679,7 @@ class AnthropicClient : ModelClient {
         val arguments = StringBuilder()
         var initialInput: Boolean = false
         var argumentsInvalid: Boolean = false
+        var stopped: Boolean = false
     }
 
     companion object {

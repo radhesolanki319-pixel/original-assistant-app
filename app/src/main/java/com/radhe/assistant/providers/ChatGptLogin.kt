@@ -562,9 +562,21 @@ object ChatGptLogin {
                             requirePlanScope = true,
                             expectedSubject = ""
                         )
-                        validated to fetchFirstModel(
-                            validated.accessToken
-                        )
+                        // Stored model kabhi kuchla nahi
+                        // jayega: suchi ka pehla slug har
+                        // phir-login par user ka chuna
+                        // model badal deta tha. Suchi sirf
+                        // tab jab stored khaali ho.
+                        validated to if (
+                            settings.chatGptModel()
+                                .trim().isBlank()
+                        ) {
+                            fetchFirstModel(
+                                validated.accessToken
+                            )
+                        } else {
+                            null
+                        }
                         } finally {
                             if (loginJob === job) {
                                 loginJob = null
@@ -590,9 +602,10 @@ object ChatGptLogin {
                     // par /models ek baar atke toh chalta
                     // model khokar taiyaar naam lag jata
                     // tha, jo account par ho hi na.
-                    val model = fetchedModel
-                        ?: settings.chatGptModel().trim()
-                        .ifBlank { DEFAULT_MODEL }
+                    val model = settings.chatGptModel()
+                        .trim().ifBlank {
+                            fetchedModel ?: DEFAULT_MODEL
+                        }
                     // Save aur cancel ek hi taale me:
                     // cancel pehle aaya ho toh save nahi,
                     // save pehle ho toh logout uske baad
@@ -1418,6 +1431,16 @@ object ChatGptLogin {
                 grant.accessToken, grant.expiresInSeconds,
                 generation
             )
+            // Refresh ke beech logout/account badal gaya
+            // ho toh purane account ka token wapas nahi
+            // jayega — warna agli POST purane account
+            // par jaati thi, cache saaf hone ke bawjood.
+            if (generation != cacheGeneration.get()) {
+                throw ModelCallException(
+                    "chatgpt-login-expired: login " +
+                        "purana pad gaya"
+                )
+            }
             grant.accessToken
         }
     }

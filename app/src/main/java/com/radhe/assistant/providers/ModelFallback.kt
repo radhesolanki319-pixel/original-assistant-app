@@ -73,6 +73,10 @@ suspend fun streamWithKeyPool(
     // hai. Null = purana niyam (aakhri raaste par hi
     // retry).
     retryRateLimit: Boolean? = null,
+    // Peeche dusra dimag ho toh asthaayi galti par isi
+    // raaste ki andar-wali retry bhi band: woh budget
+    // kha kar dusre dimag ko der se laati thi.
+    retryTransient: Boolean = true,
     onDelta: (String) -> Unit = {}
 ): ChatResult {
     // Adrishya shuruaat (mood tag/soch) gate me rukti
@@ -119,7 +123,9 @@ suspend fun streamWithKeyPool(
                 // se aata tha (asal chat wala hi niyam).
                 // Aakhri/akele raaste par retry waisa hi.
                 retryRateLimit = retryRateLimit
-                    ?: (index == routes.lastIndex)
+                    ?: (index == routes.lastIndex),
+                retryTransient = retryTransient ||
+                    index == routes.lastIndex
             )
             // Khaali jawab safal nahi — dusra dimag
             // khada ho toh wahi aazmayega; aakhri par
@@ -146,6 +152,7 @@ suspend fun streamWithKeyPool(
             val lowerError =
                 (error.message ?: "").lowercase()
             if (gate.forwarded ||
+                retryBlockedAfterStart(error) ||
                 index == routes.lastIndex ||
                 !(isRouteProblem(lowerError) ||
                     isTransientRouteProblem(lowerError))
@@ -171,14 +178,16 @@ private suspend fun streamWithKeyPoolRoute(
     tools: List<ToolSpec>,
     fallbackModel: String?,
     gate: VisibleDeltaGate,
-    retryRateLimit: Boolean = true
+    retryRateLimit: Boolean = true,
+    retryTransient: Boolean = true
 ): ChatResult {
     try {
         return streamWithKeyPoolOnce(
             client, snap, model, messages, tools,
             stopOnModelNotFound = fallbackModel != null,
             gate = gate,
-            retryRateLimit = retryRateLimit
+            retryRateLimit = retryRateLimit,
+            retryTransient = retryTransient
         )
     } catch (error: CancellationException) {
         throw error
@@ -190,6 +199,7 @@ private suspend fun streamWithKeyPoolRoute(
             normalizedModelName(snap.kind, fallback) ==
             normalizedModelName(snap.kind, model)
         if (gate.forwarded || sameModel ||
+            retryBlockedAfterStart(error) ||
             !isModelNotFound((error.message ?: "").lowercase())
         ) {
             throw error
@@ -198,7 +208,8 @@ private suspend fun streamWithKeyPoolRoute(
             client, snap, fallback, messages, tools,
             stopOnModelNotFound = false,
             gate = gate,
-            retryRateLimit = retryRateLimit
+            retryRateLimit = retryRateLimit,
+            retryTransient = retryTransient
         )
     }
 }
@@ -212,7 +223,8 @@ private suspend fun streamWithKeyPoolOnce(
     tools: List<ToolSpec>,
     stopOnModelNotFound: Boolean,
     gate: VisibleDeltaGate,
-    retryRateLimit: Boolean = true
+    retryRateLimit: Boolean = true,
+    retryTransient: Boolean = true
 ): ChatResult {
     // keyPoolOf hi kataar hai: bina key wala local
     // provider (asal chat waha chalti hai) peeche wali
@@ -240,6 +252,13 @@ private suspend fun streamWithKeyPoolOnce(
                 throw error
             } catch (error: ModelCallException) {
                 if (gate.forwarded) throw error
+                // Kaam shuru hone ke baad asthaayi galti:
+                // isi key par retry bhi nahi, backup key
+                // bhi nahi — dohra kharcha. Key/quota mana
+                // is jaal se bahar hai (helper dekho).
+                if (retryBlockedAfterStart(error)) {
+                    throw error
+                }
                 lastError = error
                 val message = (error.message ?: "").lowercase()
                 // Naam hi galat hai aur peeche asal model
@@ -310,7 +329,8 @@ private suspend fun streamWithKeyPoolOnce(
                 // retry nahi banayenge — jaal poori
                 // pehchan par hai, sirf aam shabdon
                 // par nahi.
-                val retryable = attempt <= 2 &&
+                val retryable = retryTransient &&
+                    attempt <= 2 &&
                     !hasDeterministic4xx(message) &&
                     (listOf(
                     "network galti", "stream beech me kat",
@@ -621,6 +641,28 @@ fun keyPoolOf(snap: ProviderSnapshot): List<String> {
         .filter { it.isNotEmpty() }
         .distinct()
     return keys.ifEmpty { listOf("") }
+}
+
+/**
+ * Kaam shuru hone ke baad dobara bhejna roko kya.
+ * Server asal event/soch/tool tukda bhej chuka ho aur
+ * phir asthaayi galti (network/stall/5xx) aaye toh wahi
+ * maang isi key, backup key ya dusre dimag par dobara
+ * bhejna dohra kharcha hai — pehla kaam server par ho
+ * chuka/bill ho chuka ho sakta hai. Key/quota/login/
+ * model-na-mile mana isse bahar hai: server ne aage kaam
+ * mana kiya hai, dusra raasta wahi asal ilaaj hai
+ * (teen-dimag kataar ka pakka niyam). Kul stream seema
+ * paar ho toh bhi dobara nahi — wahi lambi call phir
+ * ghumegi. Pehle-event se pehle ki galti par purana
+ * retry waisa hi hai.
+ */
+fun retryBlockedAfterStart(error: ModelCallException): Boolean {
+    if (error.streamDeadlineExceeded) return true
+    if (!error.generationStarted) return false
+    val lower = (error.message ?: "").lowercase()
+    return !(isRouteProblem(lower) &&
+        !isTransientRouteProblem(lower))
 }
 
 /**

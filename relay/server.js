@@ -229,7 +229,7 @@ function cleanupRoom(room) {
 }
 
 function sendJson(res, code, obj) {
-  if (res.writableEnded) return;
+  if (res.writableEnded || res.destroyed) return;
   const body = Buffer.from(JSON.stringify(obj), "utf8");
   res.writeHead(code, {
     "Content-Type": "application/json; charset=utf-8",
@@ -240,7 +240,7 @@ function sendJson(res, code, obj) {
 
 // 204 ke saath body nahi jati — khaali jawab saaf bhejo.
 function sendEmpty(res) {
-  if (res.writableEnded) return;
+  if (res.writableEnded || res.destroyed) return;
   res.writeHead(204);
   res.end();
 }
@@ -398,6 +398,15 @@ function pollerCountForIp(ip, exceptRoom) {
   return n;
 }
 
+// Khaali-body raaste par body framing koi bhi ho toh
+// mana: sirf content-length jaanchne se chunked
+// trickle reader slot 15s latka deta tha (4 IP x 8 =
+// saare 32 slot, asal Jenna ko 429).
+function hasBodyFraming(req) {
+  return Number(req.headers["content-length"] || 0) > 0 ||
+    req.headers["transfer-encoding"] !== undefined;
+}
+
 async function handlePoll(req, res) {
   const found = roomFor(req.headers.authorization);
   if (!found.room) {
@@ -416,7 +425,7 @@ async function handlePoll(req, res) {
   // Poll khaali body wala hai (Jenna 0 byte bhejti
   // hai) — body wala poll reader slot latkane ke
   // liye hi hai, pehle hi mana.
-  if (Number(req.headers["content-length"] || 0) > 0) {
+  if (hasBodyFraming(req)) {
     cleanupRoom(room);
     return sendJson(res, 400, {
       ok: false, error: "Poll me body nahi hoti.",
@@ -424,14 +433,30 @@ async function handlePoll(req, res) {
   }
   room.pending++;
   let readerFull = false;
+  let bodyFailed = false;
   try {
     await readBody(req);
   } catch (e) {
-    // Cap wali galti 429 hai; baaki purani tarah
-    // niglo — poll aage badhe.
+    // Cap wali galti 429 hai. Baaki galti (kataav/
+    // der) par poller mare socket par darj nahi
+    // hoga — pehle galti nigal kar poller dead
+    // socket par lag jata tha aur maang pump me
+    // usi par jaakar kho jati thi.
     readerFull = isReaderCap(e);
+    bodyFailed = !readerFull;
   } finally {
     room.pending--;
+  }
+  // req.destroyed nahi jaanchna: body pura padhne
+  // par stream autoDestroy se woh sehatmand poll
+  // par bhi true ho jata hai. Kataav readBody ki
+  // galti (bodyFailed) aur res ki haalat se pakda
+  // jata hai.
+  if (bodyFailed || res.writableEnded || res.destroyed) {
+    cleanupRoom(room);
+    return sendJson(res, 400, {
+      ok: false, error: "Poll kataav ho gaya, phir karo.",
+    });
   }
   if (readerFull) {
     cleanupRoom(room);
@@ -841,7 +866,8 @@ async function handlePairCancel(req, res) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   // Cancel khaali body wala hai (Jenna 0 byte).
-  if (Number(req.headers["content-length"] || 0) > 0) {
+  // Chunked framing bhi mana (poll wala hi jaal).
+  if (hasBodyFraming(req)) {
     return sendJson(res, 400, { ok: false, error: "Cancel me body nahi hoti." });
   }
   try {

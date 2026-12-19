@@ -79,6 +79,39 @@ class JennaActivity : Activity() {
     // emulator par page banne me samay lagta hai).
     private var splashView: android.view.View? = null
     private val approvalUi = ApprovalUi(this)
+    // Muse Connection ke khule dabbe: tala lagte hi
+    // band honge — pehle dabba tala ke peeche zinda
+    // rehta tha aur chaabi/pairing/darwaza badla ja
+    // sakta tha bina PIN ke.
+    private val museDialogs =
+        mutableSetOf<android.app.AlertDialog>()
+
+    private fun trackMuseDialog(
+        dialog: android.app.AlertDialog
+    ): android.app.AlertDialog {
+        museDialogs.add(dialog)
+        dialog.setOnDismissListener {
+            museDialogs.remove(dialog)
+        }
+        return dialog
+    }
+
+    private fun dismissMuseDialogs() {
+        val open = museDialogs.toList()
+        museDialogs.clear()
+        for (dialog in open) {
+            try { dialog.dismiss() } catch (ignored: Throwable) {}
+        }
+    }
+
+    /** Muse Connection ka koi bhi kaam sirf tala
+     *  khula + screen saamne + zinda ho tabhi. */
+    private fun museActionAllowed(): Boolean = try {
+        resumed && !isFinishing && !isDestroyed &&
+            !AppLock.isLocked(this)
+    } catch (ignored: Throwable) {
+        false
+    }
     // Screen saamne hai ya nahi: jawab peeche pura ho toh
     // awaaz achanak peeche se nahi bolegi.
     @Volatile private var resumed = false
@@ -2375,6 +2408,7 @@ class JennaActivity : Activity() {
             // chalega jab tak PIN na khule. Pehle yeh sab
             // relock se pehle chal jata tha.
             try { approvalUi.detach() } catch (ignored: Throwable) {}
+            dismissMuseDialogs()
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
             // Atka wake/mic kaam chhod do — PIN khulne par
             // purana kaam apne aap nahi chalega.
@@ -2505,6 +2539,7 @@ class JennaActivity : Activity() {
         }
         // App band toh awaaz bhi band — peeche bolti nahi rahegi.
         try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+        dismissMuseDialogs()
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         turnGeneration.incrementAndGet()
         turnJob?.cancel()
@@ -3908,6 +3943,7 @@ class JennaActivity : Activity() {
         }
 
         private fun showMuseConnectionDialog() {
+            if (!museActionAllowed()) return
             val settings =
                 AssistantApp.from(this@JennaActivity).settings
             val enabled = settings.museDoorEnabled
@@ -3982,6 +4018,9 @@ class JennaActivity : Activity() {
                     else "Darwaza chalu karo"
                 ) { _, _ ->
                     try {
+                        if (!museActionAllowed()) {
+                            return@setPositiveButton
+                        }
                         // §385: band karte samay revoke
                         // setting badalne se PEHLE —
                         // chalta kaam band darwaze ke
@@ -4015,6 +4054,9 @@ class JennaActivity : Activity() {
                 // liye yahi ilaaj hai.
                 .setNeutralButton("Chaabi") { _, _ ->
                     try {
+                        if (!museActionAllowed()) {
+                            return@setNeutralButton
+                        }
                         android.app.AlertDialog.Builder(
                             this@JennaActivity
                         )
@@ -4026,6 +4068,9 @@ class JennaActivity : Activity() {
                                 )
                             ) { _, which ->
                                 try {
+                                    if (!museActionAllowed()) {
+                                        return@setItems
+                                    }
                                     if (which == 0) {
                                         com.radhe.assistant
                                             .gateway
@@ -4035,6 +4080,14 @@ class JennaActivity : Activity() {
                                             ) { code ->
                                                 runOnUiThread {
                                                     try {
+                                                        // Tala lag
+                                                        // gaya ho
+                                                        // toh code
+                                                        // dikhega
+                                                        // hi nahi.
+                                                        if (!museActionAllowed()) {
+                                                            return@runOnUiThread
+                                                        }
                                                         android.app
                                                             .AlertDialog
                                                             .Builder(
@@ -4057,6 +4110,9 @@ class JennaActivity : Activity() {
                                                                 null
                                                             )
                                                             .show()
+                                                                .also {
+                                                                    trackMuseDialog(it)
+                                                                }
                                                     } catch (
                                                         ignored: Throwable
                                                     ) {
@@ -4119,17 +4175,21 @@ class JennaActivity : Activity() {
                                                 "Band karo", null
                                             )
                                             .show()
+                                                .also {
+                                                    trackMuseDialog(it)
+                                                }
                                     }
                                 } catch (ignored: Throwable) {
                                 }
                             }
                             .setNegativeButton("Band karo", null)
                             .show()
+                            .also { trackMuseDialog(it) }
                     } catch (ignored: Throwable) {
                     }
                 }
                 .setNegativeButton("Band karo", null)
-            builder.show()
+            trackMuseDialog(builder.show())
         }
 
         @JavascriptInterface

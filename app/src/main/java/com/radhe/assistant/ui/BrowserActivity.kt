@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.tools.BrowserBridge
@@ -38,9 +39,47 @@ class BrowserActivity : Activity() {
     private lateinit var addressView: TextView
 
 
+    /**
+     * Tala laga ho toh page/bridge/resume kuch nahi
+     * chalega — PIN wali screen par jao aur band ho
+     * jao. Central guard resume par hai, par woh
+     * onCreate ke load aur onResume ke bridge ke
+     * BAAD aata tha: page ka JS/network/beacon PIN
+     * se pehle chal jata tha.
+     */
+    private fun redirectIfLocked(): Boolean {
+        val locked = try {
+            AppLock.isLocked(this)
+        } catch (ignored: Throwable) {
+            true
+        }
+        if (!locked) return false
+        try {
+            webView?.onPause()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            webView?.stopLoading()
+        } catch (ignored: Throwable) {
+        }
+        try {
+            startActivity(
+                Intent(this, JennaActivity::class.java)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+            )
+        } catch (ignored: Throwable) {
+        }
+        finish()
+        return true
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
         super.onResume()
+        if (redirectIfLocked()) return
         approvalUi.attach()
         // Dikhai dene wali screen hi bridge se bandhi ho.
         // Upar wali copy band hone par neeche wali screen
@@ -78,6 +117,7 @@ class BrowserActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (redirectIfLocked()) return
         try {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -430,6 +470,7 @@ class BrowserActivity : Activity() {
      */
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        if (redirectIfLocked()) return
         try {
             setIntent(intent)
             loadIntentUrl(intent)
@@ -475,6 +516,7 @@ class BrowserActivity : Activity() {
         source: Intent?,
         savedState: Bundle? = null
     ) {
+        if (redirectIfLocked()) return
         val view = webView ?: return
         BrowserBridge.attach(view)
         currentInstance = java.lang.ref.WeakReference(this)

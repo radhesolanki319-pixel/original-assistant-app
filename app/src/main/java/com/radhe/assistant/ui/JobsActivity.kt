@@ -1,6 +1,7 @@
 package com.radhe.assistant.ui
 
 import android.app.Activity
+import com.radhe.assistant.core.AppLock
 import android.app.AlertDialog
 import android.widget.Toast
 import android.os.Bundle
@@ -59,6 +60,31 @@ class JobsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tala laga ho toh data/UI banne se pehle hi
+        // Jenna (PIN) par — central guard resume par
+        // hai, par onCreate usse pehle chalta tha.
+        if (try {
+                AppLock.isLocked(this)
+            } catch (ignored: Throwable) {
+                true
+            }
+        ) {
+            try {
+                startActivity(
+                    android.content.Intent(
+                        this, JennaActivity::class.java
+                    ).addFlags(
+                        android.content.Intent
+                            .FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent
+                                .FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                )
+            } catch (ignored: Throwable) {
+            }
+            finish()
+            return
+        }
         try {
             buildUi()
             refresh()

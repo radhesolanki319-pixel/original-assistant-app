@@ -342,6 +342,7 @@ class GeminiClient(
         // ki har koshish ka apna khata hai
         // (executeStream har baar naya).
         val usage = UsageLedger(model)
+        val stallGuard = StreamStallGuard()
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -415,7 +416,9 @@ class GeminiClient(
                 }
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
-                readStream(responseBody, usage, onDelta)
+                readStream(
+                    responseBody, usage, stallGuard, onDelta
+                )
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -426,8 +429,18 @@ class GeminiClient(
             // kar naya sandesh, warna waisa hi.
             val message = error.message ?: ""
             val clean = scrubExactSecrets(message, secrets)
-            if (clean != message) {
-                throw ModelCallException(clean)
+            val started = error.generationStarted ||
+                stallGuard.generationStarted
+            val deadline = error.streamDeadlineExceeded ||
+                (stallGuard.overallExceeded() &&
+                    "jawab nahi de raha" in message)
+            if (clean != message ||
+                started != error.generationStarted ||
+                deadline != error.streamDeadlineExceeded
+            ) {
+                throw ModelCallException(
+                    clean, started, deadline
+                )
             }
             throw error
         } catch (error: IOException) {
@@ -437,7 +450,9 @@ class GeminiClient(
             throw ModelCallException(
                 "Network galti: " + scrubExactSecrets(
                     cleanNetworkError(error), secrets
-                )
+                ),
+                generationStarted =
+                    stallGuard.generationStarted
             )
         } finally {
             usage.recordOnce()
@@ -448,16 +463,20 @@ class GeminiClient(
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Khata bulane wale ka hai — wahi har ant par
         // recordOnce se band karta hai.
-        return readStreamInner(body, usage, onDelta)
+        return readStreamInner(
+            body, usage, stallGuard, onDelta
+        )
     }
 
     private suspend fun readStreamInner(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
@@ -488,9 +507,7 @@ class GeminiClient(
         // Antim nishan: finishReason (ya [DONE]). Dono ke
         // bina EOF ho toh jawab aadha hai, pura nahi.
         var sawDone = false
-        // Slow-drip jaal: tukde aate rahein par jawab na badhe
-        // toh stream kata maana jayega (tool nahi chalega).
-        val stallGuard = StreamStallGuard()
+        // Slow-drip jaal bulane wale ka hai.
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -523,16 +540,22 @@ class GeminiClient(
             }
             val trimmed = line.trim()
             if (!trimmed.startsWith("data:")) {
+                if (trimmed.isNotEmpty()) stallGuard.alive()
                 if (trimmed.startsWith("{") ||
                     plainJson.isNotEmpty()
                 ) {
+                    stallGuard.markStarted()
                     plainJson.append(line).append('\n')
                 }
                 continue
             }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
-            if (data == "[DONE]") { sawDone = true; break }
+            if (data == "[DONE]") {
+                stallGuard.alive()
+                sawDone = true
+                break
+            }
             sawAnyData = true
 
             val parsedRoot = try {
@@ -546,6 +569,7 @@ class GeminiClient(
             val root = (parsedRoot["response"] as? JsonObject)
                 ?: parsedRoot
 
+            stallGuard.markStarted()
             // Usage error se PEHLE padho: error wale
             // chunk me bhi usageMetadata ho sakta hai —
             // peeche rakha toh fail hui call ki ginati

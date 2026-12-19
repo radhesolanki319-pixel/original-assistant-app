@@ -1383,7 +1383,9 @@ object DriveSyncManager {
                 // band nahi hoga — warna baad wala
                 // auto-sync cloud copy ko kuchal deta
                 // jisme woh filein ab bhi hain.
-                if (restoreResult.secretSkipped == 0) {
+                if (restoreResult.secretSkipped == 0 &&
+                    restoreResult.chatSkipped == 0
+                ) {
                     // Restore sabit ho gaya — dohri copy
                     // trash me jayengi (permanent delete
                     // kabhi auto nahi, 30-din grace).
@@ -1402,7 +1404,8 @@ object DriveSyncManager {
                     putString(KEY_FILE_ID, existing.id)
                     putBoolean(
                         KEY_NEEDS_RESTORE_CHECK,
-                        restoreResult.secretSkipped > 0
+                        restoreResult.secretSkipped > 0 ||
+                            restoreResult.chatSkipped > 0
                     )
                     putLong(
                         KEY_LAST_SYNC_AT,

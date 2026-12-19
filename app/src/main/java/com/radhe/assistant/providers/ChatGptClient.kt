@@ -253,6 +253,7 @@ class ChatGptClient(
         // baar (UsageLedger dekho). 401-retry ki har
         // koshish ka apna khata hai.
         val usage = UsageLedger(model)
+        val stallGuard = StreamStallGuard()
         return try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -306,7 +307,8 @@ class ChatGptClient(
                     )
                 }
                 readStream(
-                    responseBody, usage, toolNames, onDelta
+                    responseBody, usage, toolNames,
+                    stallGuard, onDelta
                 )
             }
         } catch (error: CancellationException) {
@@ -318,8 +320,18 @@ class ChatGptClient(
             // kar naya sandesh, warna waisa hi.
             val message = error.message ?: ""
             val clean = scrubExactSecrets(message, secrets)
-            if (clean != message) {
-                throw ModelCallException(clean)
+            val started = error.generationStarted ||
+                stallGuard.generationStarted
+            val deadline = error.streamDeadlineExceeded ||
+                (stallGuard.overallExceeded() &&
+                    "jawab nahi de raha" in message)
+            if (clean != message ||
+                started != error.generationStarted ||
+                deadline != error.streamDeadlineExceeded
+            ) {
+                throw ModelCallException(
+                    clean, started, deadline
+                )
             }
             throw error
         } catch (error: IOException) {
@@ -330,7 +342,9 @@ class ChatGptClient(
             throw ModelCallException(
                 "Network galti: " + scrubExactSecrets(
                     cleanNetworkError(error), secrets
-                )
+                ),
+                generationStarted =
+                    stallGuard.generationStarted
             )
         } finally {
             usage.recordOnce()
@@ -345,12 +359,13 @@ class ChatGptClient(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
         toolNames: Map<String, String>,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Khata bulane wale ka hai — wahi har ant par
         // recordOnce se band karta hai.
         return readStreamInner(
-            body, usage, toolNames, onDelta
+            body, usage, toolNames, stallGuard, onDelta
         )
     }
 
@@ -358,6 +373,7 @@ class ChatGptClient(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
         toolNames: Map<String, String>,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
@@ -384,10 +400,13 @@ class ChatGptClient(
         var serverError: String? = null
         var streamChars = 0L
         var streamTruncated = false
-        // Slow-drip jaal: keepalive aata rahe par jawab
-        // na badhe toh stream kata maana jayega (tool
-        // nahi chalega).
-        val stallGuard = StreamStallGuard()
+        // Slow-drip jaal bulane wale ka hai.
+        // Item se pehle aaye arguments tukde: pehle woh
+        // gir jate the aur maang khaali {} args se chal
+        // sakti thi. Item aane par yahi tukde judenge;
+        // terminal me bhi yahi bacha raasta hai.
+        val orphanArgs = linkedMapOf<String, StringBuilder>()
+        val orphanDoneArgs = mutableMapOf<String, String>()
         val source = SseReassemblingInputStream(
             body.byteStream().buffered()
         )
@@ -431,14 +450,20 @@ class ChatGptClient(
                 break
             }
             val trimmed = line.trim()
-            if (!trimmed.startsWith("data:")) continue
+            if (!trimmed.startsWith("data:")) {
+                if (trimmed.isNotEmpty()) stallGuard.alive()
+                continue
+            }
             val data = trimmed.removePrefix("data:").trim()
             if (data.isEmpty()) continue
             // [DONE] terminal hai: completed na aaya ho
             // toh neeche streamCut banta hi hai; padhai
             // jaari rakhne se khula connection turn ko
             // stall seema tak phansa deta tha.
-            if (data == "[DONE]") break
+            if (data == "[DONE]") {
+                stallGuard.alive()
+                break
+            }
 
             val root = try {
                 json.parseToJsonElement(data) as? JsonObject
@@ -446,6 +471,11 @@ class ChatGptClient(
                 null
             } ?: continue
             val type = root["type"].primitiveContent()
+            // created/queued/in_progress bhi kaam-shuru
+            // hai (server ne maang le li) aur zinda-nishan
+            // bhi — lambi queue/soch stall jaal me nahi
+            // phansegi, kul seema phir bhi bandhegi.
+            stallGuard.markStarted()
 
             when (type) {
                 "response.output_text.delta" -> {
@@ -541,6 +571,27 @@ class ChatGptClient(
                                 item["name"].primitiveContent()
                                     ?.takeIf { it.isNotBlank() }
                                     ?.let { builder.name = it }
+                                // Item se pehle aaye tukde
+                                // yahi judenge (orphan jaal).
+                                if (builder.arguments
+                                        .isEmpty()
+                                ) {
+                                    val orphan =
+                                        orphanDoneArgs
+                                            .remove(itemId)
+                                            ?: orphanDoneArgs
+                                                .remove(callId)
+                                            ?: orphanArgs
+                                                .remove(itemId)
+                                                ?.toString()
+                                            ?: orphanArgs
+                                                .remove(callId)
+                                                ?.toString()
+                                    if (!orphan.isNullOrEmpty()) {
+                                        builder.arguments
+                                            .append(orphan)
+                                    }
+                                }
                                 if (type ==
                                     "response.output_item.done"
                                 ) {
@@ -570,8 +621,30 @@ class ChatGptClient(
                         .primitiveContent().orEmpty()
                     if (piece.isNotEmpty()) {
                         stallGuard.progressed()
-                        partialCalls[itemId]?.arguments
-                            ?.append(piece)
+                        val target =
+                            partialCalls[itemId]
+                                ?: if (itemId.isBlank() &&
+                                    partialCalls.size == 1
+                                ) {
+                                    partialCalls.values
+                                        .first()
+                                } else {
+                                    null
+                                }
+                        if (target != null) {
+                            target.arguments.append(piece)
+                        } else if (itemId.isNotBlank() &&
+                            (itemId in orphanArgs ||
+                                orphanArgs.size <
+                                BoundedRead.MAX_TOOL_CALLS)
+                        ) {
+                            // Ajnabi item ke tukde phenko
+                            // mat — item baad me aaye toh
+                            // wahi asal args hain.
+                            orphanArgs.getOrPut(itemId) {
+                                StringBuilder()
+                            }.append(piece)
+                        }
                     }
                 }
                 "response.function_call_arguments.done" -> {
@@ -582,6 +655,13 @@ class ChatGptClient(
                     if (args != null && builder != null) {
                         builder.arguments.setLength(0)
                         builder.arguments.append(args)
+                        stallGuard.progressed()
+                    } else if (args != null &&
+                        itemId.isNotBlank() &&
+                        orphanDoneArgs.size <
+                        BoundedRead.MAX_TOOL_CALLS
+                    ) {
+                        orphanDoneArgs[itemId] = args
                         stallGuard.progressed()
                     }
                 }
@@ -798,6 +878,18 @@ class ChatGptClient(
                         ) {
                             rawArgs =
                                 partial.arguments.toString()
+                        }
+                        if (rawArgs.isNullOrBlank()) {
+                            // Item kabhi aaya hi nahi par
+                            // uske tukde aaye the: wahi
+                            // args hain, khaali {} nahi.
+                            rawArgs = orphanDoneArgs[itemId]
+                                ?: orphanDoneArgs[serverCallId]
+                                ?: orphanArgs[itemId]
+                                    ?.toString()
+                                ?: orphanArgs[serverCallId]
+                                    ?.toString()
+                                ?: rawArgs
                         }
                         val valid = rawArgs != null &&
                             validToolArgs(

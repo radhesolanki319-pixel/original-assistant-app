@@ -300,10 +300,19 @@ object GatewayServer {
             // (streaming samet) isse bahar hai.
             val readDeadlineMs = System.currentTimeMillis() +
                 REQUEST_READ_DEADLINE_MS
+            // Header ki seema alag, chhoti (15s): bina
+            // token wala local app slow header/body se
+            // 16 ke 16 slot 60s tak rok kar asal chat/
+            // ACP/MCP/webhook band kar sakta tha, baar-
+            // baar. Asal client header turant bhejta
+            // hai (MuseDoor wala hi niyam).
+            val headerDeadlineMs =
+                System.currentTimeMillis() +
+                    HEADER_READ_DEADLINE_MS
             // Kachche byte padho: Content-Length byte me hota hai,
             // Hindi (UTF-8) body akshar gin kar padhne se atakti thi.
             val input = BufferedInputStream(client.getInputStream())
-            val requestLine = readLineBytes(input, client, readDeadlineMs) ?: return
+            val requestLine = readLineBytes(input, client, headerDeadlineMs) ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
             val method = parts[0]
@@ -320,7 +329,7 @@ object GatewayServer {
             while (true) {
                 // Header khatm hue bina connection kat jaye toh
                 // aadhi request par kaam nahi hoga.
-                val line = readLineBytes(input, client, readDeadlineMs)
+                val line = readLineBytes(input, client, headerDeadlineMs)
                     ?: throw HttpBadRequest(400, "Header adhoora hai.")
                 if (line.isEmpty()) break
                 // Header ginati seema-band: bina seema ke dheere-
@@ -392,7 +401,57 @@ object GatewayServer {
                     400, "Chunked aur Content-Length dono aaye."
                 )
             }
+            // Token jaanch body padhne se PEHLE (chat/
+            // ACP/MCP): galat-token wali slow body slot
+            // nahi rokegi. WhatsApp signature ko body
+            // chahiye, woh raasta waisa hi hai. Handler
+            // apni jaanch phir karta hai — body padhte
+            // rotate ho toh purana token aage nahi
+            // badhega.
+            val settings = AssistantApp.from(context).settings
+            val authFail: Pair<Int, String>? = when {
+                method == "POST" &&
+                    (path == "/v1/chat/completions" ||
+                        path == "/acp") ->
+                    if (tokenMatches(
+                            authorization,
+                            settings.gatewayToken()
+                        )
+                    ) {
+                        null
+                    } else {
+                        401 to errorJson(
+                            "Token galat ya gayab hai."
+                        )
+                    }
+                method == "POST" && path == "/mcp" -> when {
+                    !settings.mcpEnabled -> 403 to errorJson(
+                        "MCP band hai — Jobs screen se chalu " +
+                            "karke naya MCP token dalo."
+                    )
+                    !tokenMatches(
+                        authorization,
+                        settings.mcpTokenOrBlank()
+                    ) -> 401 to errorJson(
+                        "Token galat ya gayab hai."
+                    )
+                    else -> null
+                }
+                else -> null
+            }
+            if (authFail != null) {
+                respond(client, authFail.first, authFail.second)
+                return
+            }
+            // Body sirf un raaston par padho jinhe
+            // chahiye: health/verify/anjaan raaste par
+            // slow body slot nahi rokegi.
+            val needsBody = method == "POST" && path in setOf(
+                "/v1/chat/completions", "/acp", "/mcp",
+                "/whatsapp/webhook"
+            )
             val bodyBytes = when {
+                !needsBody -> ByteArray(0)
                 chunked -> readChunkedBody(input, client, readDeadlineMs)
                 contentLength == null || contentLength == 0L ->
                     ByteArray(0)
@@ -657,7 +716,10 @@ object GatewayServer {
         // lagta aur kataar dusre peeche wale kaamon ke liye
         // atki rehti thi. Rakhwala sirf isi request ke job
         // ko rokta hai — chat/cron ka turn kabhi nahi.
-        val watch = DisconnectWatch(client, input)
+        val watch = DisconnectWatch(client, input) {
+            com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch == epoch
+        }
         watch.start()
         val answer = try {
             runBlocking {
@@ -741,7 +803,10 @@ object GatewayServer {
         } catch (ignored: Throwable) {
             return
         }
-        val watch = DisconnectWatch(client, input)
+        val watch = DisconnectWatch(client, input) {
+            com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch == epoch
+        }
         val lock = Any()
         var broken = false
         fun send(payload: String) {
@@ -917,7 +982,10 @@ object GatewayServer {
         // AcpBridge turn ka job yaha deta hai, rakhwala sirf
         // usi ko rokta hai. Chhote tareeke (ping/initialize)
         // par job bandhta hi nahi, koi asar nahi.
-        val watch = DisconnectWatch(client, input)
+        val watch = DisconnectWatch(client, input) {
+            com.radhe.assistant.core.SettingsStore
+                .gatewayTokenEpoch == epoch
+        }
         watch.start()
         val reply = try {
             AcpBridge.handle(context, body) { job ->
@@ -977,7 +1045,11 @@ object GatewayServer {
         // connection jagah atki rehti thi. Chhote tareeke
         // (ping/initialize/tools/list) par job bandhta hi
         // nahi, koi asar nahi.
-        val watch = DisconnectWatch(client, input)
+        val watch = DisconnectWatch(client, input) {
+            settings.mcpEnabled &&
+                com.radhe.assistant.core.SettingsStore
+                    .mcpTokenEpoch == epoch
+        }
         watch.start()
         val reply = try {
             com.radhe.assistant.mcp.McpServerEndpoint
@@ -1083,7 +1155,13 @@ object GatewayServer {
      */
     private class DisconnectWatch(
         private val client: Socket,
-        private val input: BufferedInputStream
+        private val input: BufferedInputStream,
+        // Token peedhi jaanch: rotate/revoke par
+        // chalta turn turant ruke — pehle sirf jawab
+        // rukta tha, turn/tool 10 minute tak chalta
+        // rehta tha (kharcha + asar). MuseDoor
+        // epoch-poll wala hi niyam.
+        private val stillValid: () -> Boolean = { true }
     ) {
         val disconnected =
             java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1099,6 +1177,10 @@ object GatewayServer {
                 Thread {
                     var extra = 0
                     while (!stopped) {
+                        if (!stillValid()) {
+                            clientGone()
+                            return@Thread
+                        }
                         try {
                             client.soTimeout = WATCH_POLL_MS
                             val b = input.read()
@@ -1119,6 +1201,12 @@ object GatewayServer {
                             }
                         } catch (timeout: java.net.SocketTimeoutException) {
                             // Client zinda hai, phir jaancho.
+                            // Token rotate bhi yahi pakda
+                            // jayega (1s ke andar).
+                            if (!stillValid()) {
+                                clientGone()
+                                return@Thread
+                            }
                         } catch (ignored: Throwable) {
                             // Reset = client gaya. Apna band
                             // kiya socket ho toh stopped pehle
@@ -1144,6 +1232,7 @@ object GatewayServer {
          *  ho toh yahi cancel kar do. */
         fun bind(job: Job?) {
             turnJob.set(job)
+            if (!stillValid()) clientGone()
             if (disconnected.get()) {
                 try {
                     job?.cancel()
@@ -1211,6 +1300,7 @@ object GatewayServer {
     private const val MAX_CONNECTIONS = 16
     private const val MAX_ACCEPT_FAILS = 20
     private const val REQUEST_READ_DEADLINE_MS = 60_000L
+    private const val HEADER_READ_DEADLINE_MS = 15_000L
     // Padhai (60s) + sabse lamba turn (10 min) + likhai
     // ki chhoot — isse aage connection watchdog band karega.
     private const val CONNECTION_DEADLINE_MS = 12 * 60_000L

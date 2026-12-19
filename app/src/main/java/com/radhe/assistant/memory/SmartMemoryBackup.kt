@@ -215,7 +215,13 @@ object SmartMemoryBackup {
      *  hain. */
     class RestoreResult(
         val message: String,
-        val secretSkipped: Int
+        val secretSkipped: Int,
+        // Alag-badhi chat session jo backup se jud
+        // nahi payi (naye message samet chhooti) —
+        // >0 ho toh restore adhura hai, bulane wala
+        // restore-check band nahi karega warna
+        // auto-sync cloud wali baat kuchal dega.
+        val chatSkipped: Int = 0
     )
 
     // SettingsStore in key ko Boolean padhta hai —
@@ -2364,6 +2370,12 @@ object SmartMemoryBackup {
     ): IntArray {
         var sessionsAdded = 0
         var messagesAdded = 0
+        // Maujood session backup se alag badhi hui
+        // hai aur backup me usse zyada baat hai —
+        // woh session (naye message samet) chhoot
+        // gayi. Ginati natije me jayegi, chup-chaap
+        // "Restore poora" nahi bolega.
+        var divergentSkipped = 0
         // Transaction asal me commit hua ya nahi —
         // beech me fail par rollback hota hai, phir
         // ginati "jod diya" ka jhooth nahi bolegi.
@@ -2371,7 +2383,7 @@ object SmartMemoryBackup {
         try {
             val root = JSONObject(text)
             val sessions = root.optJSONArray("sessions")
-                ?: return intArrayOf(0, 0)
+                ?: return intArrayOf(0, 0, 0)
             // Kul ginati seema (§384): per-message
             // cap tha, kul nahi — lakhon chhote
             // message wala export/restore poora
@@ -2587,6 +2599,7 @@ object SmartMemoryBackup {
                                         clean, existing
                                     )
                                 ) {
+                                    divergentSkipped++
                                     continue
                                 }
                                 skipFirst = existing
@@ -2672,17 +2685,41 @@ object SmartMemoryBackup {
             // bol deta tha — phir auto-sync bina chat
             // wali haalat se cloud backup bhi badal
             // sakta tha.
-            if (!committed) return intArrayOf(-1, -1)
+            if (!committed) return intArrayOf(-1, -1, 0)
         }
-        return intArrayOf(sessionsAdded, messagesAdded)
+        return intArrayOf(
+            sessionsAdded, messagesAdded, divergentSkipped
+        )
+    }
+
+    /**
+     * Export wala saaf roop: scrub + 32768 par kata.
+     * DB ki asal baat aur backup ki baat dono isi
+     * roop me milengi.
+     */
+    private fun exportNormalized(content: String): String {
+        val scrubbed = SecretGuard.scrub(content)
+        return if (scrubbed.length >
+            MAX_JSON_CONTENT_CHARS
+        ) {
+            BoundedRead.takeSafe(
+                scrubbed, MAX_JSON_CONTENT_CHARS
+            )
+        } else {
+            scrubbed
+        }
     }
 
     /**
      * Maujood session ki baat (id kram me) backup ki
      * saaf suchi ke pehle [existing] message se
-     * hu-ba-hu milti hai ya nahi. Sirf tab sach jab
-     * har role/content/samay barabar ho — aadhe
-     * restore ki pehchan yahi hai. Padhai fail ho
+     * milti hai ya nahi. Tulna export-normalized
+     * roop me hai: pehle hu-ba-hu tulna thi, isliye
+     * lamba/rahasya-aakar wala purana message DB me
+     * asal aur backup me scrub/kata hone par prefix
+     * fail ho jata tha aur poori session naye
+     * message samet chhoot jati thi. Role bhi scrub
+     * roop me, samay hu-ba-hu. Padhai fail ho
      * (hadd-badi row) toh jhooth: woh session
      * achhuta rahega, pura import nahi girega.
      */
@@ -2702,10 +2739,14 @@ object SmartMemoryBackup {
         ).use { cursor ->
             while (prefix && cursor.moveToNext()) {
                 if (index >= existing ||
-                    cursor.getString(0) !=
-                    clean[index].first ||
-                    cursor.getString(1) !=
-                    clean[index].second ||
+                    SecretGuard.scrub(
+                        cursor.getString(0) ?: ""
+                    ) != clean[index].first ||
+                    exportNormalized(
+                        cursor.getString(1) ?: ""
+                    ) != exportNormalized(
+                        clean[index].second
+                    ) ||
                     cursor.getLong(2) !=
                     clean[index].third
                 ) {
@@ -3060,7 +3101,8 @@ object SmartMemoryBackup {
                     "Plugin: ${plugins.size} (" +
                         plugins.joinToString(", ") +
                         ") — inke auzaar bahar data bhej " +
-                        "sakte hain."
+                        "sakte hain. Backup me na hone " +
+                        "wale purane plugin mit jayenge."
                 )
             } else if ("plugins" in tops) {
                 lines.add(
@@ -3074,7 +3116,9 @@ object SmartMemoryBackup {
                     "Skills: ${skills.size} (" +
                         skills.joinToString(", ") +
                         ") — yeh agent ka vyavhaar " +
-                        "badalti hain."
+                        "badalti hain. Backup me na " +
+                        "hone wali purani skills mit " +
+                        "jayengi."
                 )
             } else if ("skills" in tops) {
                 lines.add(
@@ -3576,7 +3620,7 @@ object SmartMemoryBackup {
         // "Restore poora" bolta tha.
         var secretSkipped = 0
         var settingsApplied = false
-        var chatResult = intArrayOf(0, 0)
+        var chatResult = intArrayOf(0, 0, 0)
         // Cron alarm reconcile ki taiyaari: zip me
         // jobs.json aaye toh alarm milenge — file
         // hu-ba-hu wahi ho tab bhi, warna pehle se
@@ -3599,6 +3643,20 @@ object SmartMemoryBackup {
         // purani suchi se nahi kuchlega.
         val cronAlarmIds = LinkedHashSet<String>()
         var cronJobsPresent = false
+        // Exact-replace hisse (plugins/skills/cron/
+        // mcp): backup me hissa aaya toh phone par
+        // us hisse ki woh filein jo backup me nahi
+        // hain mitengi — pehle sirf upar likhai hoti
+        // thi, mita plugin/skill/cron zinda reh kar
+        // agle backup me wapas chadh jata tha, aur
+        // dabba "mit sakte hain" bolta tha. Keep
+        // suchi lagne wali + rahasya-aakar par
+        // chhodi fileon ki hai (chhodi file ka phone
+        // wala roop nahi mitega — woh adhura wala
+        // sach ginati me pehle se hai).
+        val exactSections = LinkedHashSet<String>()
+        val exactKeepRels = HashSet<String>()
+        var exactDeleted = 0
         var cronAlarmsOk: Boolean? = null
         smartRestoreActive.set(true)
         try {
@@ -3656,6 +3714,11 @@ object SmartMemoryBackup {
                                     "backup bahut bada hai"
                                 )
                             }
+                            val exactTop =
+                                rel.substringBefore('/')
+                            if (exactTop in EXACT_REPLACE_DIRS) {
+                                exactSections.add(exactTop)
+                            }
                             // §386: andar rahasya-aakar
                             // wali file nahi lagegi (chat
                             // chhod kar — woh scrub hokar
@@ -3679,6 +3742,7 @@ object SmartMemoryBackup {
                                 // adhuri nahi ginni jayegi.
                                 if (written.add(rel)) {
                                     secretSkipped++
+                                    exactKeepRels.add(rel)
                                 }
                                 entry = zip.nextEntry
                                 continue
@@ -3772,6 +3836,7 @@ object SmartMemoryBackup {
                                     cronJobsPresent = true
                                 }
                                 written.add(rel)
+                                exactKeepRels.add(rel)
                                 filesRestored++
                             }
                         } else {
@@ -3790,6 +3855,26 @@ object SmartMemoryBackup {
                         entry = zip.nextEntry
                     }
                 }
+            // Exact-replace: backup wale hisso ki
+            // phone par bachi purani filein mitao.
+            // Har mitne wali file pehle journal
+            // snapshot me jati hai — fail/maut par
+            // rollback/recovery use wapas rakhega.
+            // Cron hissa aaya ho toh jobs.json backup
+            // me na ho tab bhi purani suchi mitegi
+            // aur alarm reconcile hoga.
+            requireContinue()
+            if (exactSections.isNotEmpty()) {
+                val exact = exactReplaceSections(
+                    context, filesDir, rollbackDir,
+                    backedUp, exactSections,
+                    exactKeepRels, cronAlarmIds
+                )
+                exactDeleted = exact.first
+                if (exact.second) {
+                    cronJobsPresent = true
+                }
+            }
             requireContinue()
             val settings = settingsText
             if (settings != null) {
@@ -3904,8 +3989,9 @@ object SmartMemoryBackup {
         // mirror karne se woh shared Downloads me
         // pad jati thi. Saaf karke hi mirror hoga.
         val mirrorOk = mirrorRestoreZip(context, zipFile)
+        val chatSkipped = chatResult.getOrElse(2) { 0 }
         return RestoreResult(
-            (if (secretSkipped > 0) {
+            (if (secretSkipped > 0 || chatSkipped > 0) {
                 "Restore adhura raha! "
             } else {
                 "Restore poora! "
@@ -3940,10 +4026,177 @@ object SmartMemoryBackup {
             } else {
                 ""
             } +
+            if (chatSkipped > 0) {
+                " $chatSkipped chat phone wali baat se " +
+                    "alag badhi hui thi, isliye backup " +
+                    "ke naye message usme nahi jude — " +
+                    "woh cloud copy me hi hain, Drive " +
+                    "restore-check chalu rakha gaya hai."
+            } else {
+                ""
+            } +
+            if (exactDeleted > 0) {
+                " Backup me na hone par $exactDeleted " +
+                    "purani plugin/skill/cron/MCP file " +
+                    "mit gayi."
+            } else {
+                ""
+            } +
             " App dobara kholne par saari purani chat " +
             "dikhengi.",
-            secretSkipped
+            secretSkipped,
+            chatSkipped
         )
+    }
+
+    /**
+     * Backup me aaye hisso (plugins/skills/cron/mcp)
+     * ki phone par bachi woh filein mitao jo backup
+     * me nahi hain. Har file mitne se pehle journal
+     * snapshot me jati hai (snapshotForRollback),
+     * isliye fail/process-maut par rollback/recovery
+     * purana wapas rakhta hai. Rahasya-raaste wali
+     * phone file (.env/token naam aadi — backup me
+     * kabhi jati hi nahi) nahi mit-ti; plugin/
+     * skill/cron/MCP ki asal suchi wali file phir
+     * bhi mit-ti hai, isliye mita hissa zinda nahi
+     * rehta. Symlink ke peeche kabhi nahi jata:
+     * link khud ek entry hai, snapshot uska asal
+     * raasta na mile toh restore rukega, bahar ki
+     * file kabhi nahi mitegi.
+     * Natija: [miti filein, cron hissa chhua].
+     */
+    private fun exactReplaceSections(
+        context: Context,
+        filesDir: File,
+        rollbackDir: File,
+        backedUp: MutableMap<String, Boolean>,
+        sections: Set<String>,
+        keepRels: Set<String>,
+        cronAlarmIds: MutableSet<String>
+    ): Pair<Int, Boolean> {
+        var deleted = 0
+        var cronTouched = false
+        for (section in sections) {
+            val sectionDeleted = withStoreLock(
+                context, section
+            ) {
+                if (section == "cron") {
+                    cronAlarmIds.addAll(
+                        cronJobIds(context)
+                    )
+                }
+                val root = File(filesDir, section)
+                if (!root.exists() &&
+                    !java.nio.file.Files.isSymbolicLink(
+                        root.toPath()
+                    )
+                ) {
+                    0
+                } else {
+                    // Hissa khud symlink ho ya asal
+                    // raasta alag ho toh ruk jao —
+                    // bahar ki filein nahi mitengi.
+                    if (java.nio.file.Files
+                            .isSymbolicLink(root.toPath()) ||
+                        restoredTarget(filesDir, section) ==
+                        null && root.isDirectory
+                    ) {
+                        throw IllegalStateException(
+                            "restore roka gaya — " +
+                                section +
+                                " folder ka raasta " +
+                                "surakshit nahi hai"
+                        )
+                    }
+                    if (!root.isDirectory) {
+                        // Hissa file ke roop me pada hai:
+                        // backup ki filein lag hi nahi
+                        // payi hongi (likhai fail), yaha
+                        // kuch mitana nahi hai.
+                        0
+                    } else {
+                        val doomed = mutableListOf<String>()
+                        val dirs = mutableListOf<File>()
+                        fun walk(dir: File, prefix: String) {
+                            val children =
+                                dir.listFiles() ?: return
+                            for (child in children) {
+                                val rel = prefix + "/" +
+                                    child.name
+                                if (java.nio.file.Files
+                                        .isSymbolicLink(
+                                            child.toPath()
+                                        ) || child.isFile
+                                ) {
+                                    if (rel !in keepRels &&
+                                        !isSecretRelPath(rel) &&
+                                        !isBlockedRestoreRel(rel)
+                                    ) {
+                                        doomed.add(rel)
+                                    }
+                                } else if (child.isDirectory) {
+                                    dirs.add(child)
+                                    walk(child, rel)
+                                }
+                            }
+                        }
+                        walk(root, section)
+                        var count = 0
+                        for (rel in doomed) {
+                            val target =
+                                restoredTarget(filesDir, rel)
+                            if (target == null ||
+                                !snapshotForRollback(
+                                    filesDir, rollbackDir,
+                                    rel, backedUp
+                                )
+                            ) {
+                                throw IllegalStateException(
+                                    "restore roka gaya — " +
+                                        "purani file ki " +
+                                        "suraksha copy " +
+                                        "nahi bani"
+                                )
+                            }
+                            if (target.exists() &&
+                                !target.delete() &&
+                                target.exists()
+                            ) {
+                                throw IllegalStateException(
+                                    "restore roka gaya — " +
+                                        "purani file miti nahi"
+                                )
+                            }
+                            count++
+                        }
+                        // Khaali bache folder saaf karo
+                        // (gehra pehle); rollback inhe
+                        // wapas nahi banata, khaali
+                        // folder ka koi asar nahi hota.
+                        for (dir in dirs.sortedByDescending {
+                            it.path.length
+                        }) {
+                            try {
+                                if (dir.listFiles()
+                                        ?.isEmpty() == true
+                                ) {
+                                    dir.delete()
+                                }
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                        count
+                    }
+                }
+            }
+            deleted += sectionDeleted
+            if (section == "cron") {
+                cronTouched = true
+                cronAlarmIds.addAll(cronJobIds(context))
+            }
+        }
+        return deleted to cronTouched
     }
 
     /** Abhi ki cron suchi ke id; suchi kharab ho
@@ -4484,6 +4737,13 @@ object SmartMemoryBackup {
     private val SNAPSHOT_DIRS = setOf(
         "memory", "skills", "workspace", "cron",
         "plugins", "mcp", "checkpoints"
+    )
+
+    // Restore par exact-replace wale hisse: backup
+    // me hissa ho toh phone ki us hisse ki baaki
+    // filein mitengi (dabba yahi bolta hai).
+    private val EXACT_REPLACE_DIRS = setOf(
+        "plugins", "skills", "cron", "mcp"
     )
     private val SNAPSHOT_FILES = setOf(
         "goals.json", "kanban.json", "learnings.json",

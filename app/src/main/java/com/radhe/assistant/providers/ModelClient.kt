@@ -1237,30 +1237,76 @@ interface ModelClient {
  * Slow-drip jaal: readTimeout har tukde par taaza ho jata hai,
  * isliye server sirf keepalive/ping bhejta rahe toh stream
  * kabhi nahi rukti aur turn (agent taala samet) phansa rehta
- * hai. Yeh jaal asal pragati (jawab/tool/soch ka tukda) ginata
- * hai — seema tak koi pragati na ho toh stream kata maana
- * jayega. Seema wahi hai jo khaamoshi par readTimeout deta
- * hai, isliye asal lambi soch par naya nuksan nahi.
+ * hai. Do seemayein alag hain: khaamoshi-seema kisi bhi
+ * event (ping/queued samet) se taaza hoti hai — lambi soch
+ * ping ke sahare chalti rahegi, pehle woh 300s par katkar
+ * dobara call (quota) kha jati thi. Kul seema (overall)
+ * har haal me bandhti hai — ping/drip par stream bina
+ * seema nahi phansegi.
  */
 class StreamStallGuard(
-    private val stallLimitMs: Long = STALL_LIMIT_MS
+    private val stallLimitMs: Long = STALL_LIMIT_MS,
+    private val overallLimitMs: Long = OVERALL_LIMIT_MS
 ) {
     // Monotonic ghadi: phone ki ghadi peeche/aage set
     // ho toh wall-clock seema badh/ghat jati thi —
     // asal lambi soch kat sakti thi ya atki stream
     // bina seema chal sakti thi.
-    private var lastProgressNs = System.nanoTime()
+    private val startNs = System.nanoTime()
+    private var lastAliveNs = startNs
+    private var lastProgressNs = startNs
 
-    fun progressed() {
-        lastProgressNs = System.nanoTime()
+    /**
+     * Server ne kaam shuru kar diya hai kya (asal event/
+     * soch/tool tukda aaya) — sirf ping/keepalive isme
+     * nahi ginna jata. Shuru hone ke baad asthaayi galti
+     * par wahi maang dobara bhejna dohra kharcha hai,
+     * isliye retry jaal yahi nishan padhta hai
+     * (ModelFallback dekho).
+     */
+    var generationStarted: Boolean = false
+        private set
+
+    /** Koi bhi event aaya (ping/queued samet): server
+     *  zinda hai, khaamoshi-seema taaza. Asal pragati
+     *  nahi hai — lambi soch/queue ping ke sahare
+     *  stall jaal me nahi phansegi, par kul seema
+     *  (overall) use phir bhi bandhegi. */
+    fun alive() {
+        lastAliveNs = System.nanoTime()
     }
 
+    /** Asal event aaya: kaam shuru, par jawab ka tukda
+     *  abhi nahi (message_start/created/queued aadi). */
+    fun markStarted() {
+        alive()
+        generationStarted = true
+    }
+
+    fun progressed() {
+        alive()
+        lastProgressNs = lastAliveNs
+        generationStarted = true
+    }
+
+    /** Kul seema paar: 1 akshar/299s wala drip bhi
+     *  yahi rukega, chahe har tukda pragati lage. */
+    fun overallExceeded(): Boolean =
+        (System.nanoTime() - startNs) /
+            1_000_000L > overallLimitMs
+
     fun stalled(): Boolean =
-        (System.nanoTime() - lastProgressNs) /
+        overallExceeded() ||
+            (System.nanoTime() - lastAliveNs) /
             1_000_000L > stallLimitMs
 
     companion object {
         const val STALL_LIMIT_MS = 300_000L
+
+        // Ek stream ki kul seema (20 minute): asal
+        // lambi soch ke liye badi, par drip/keepalive
+        // par bina seema phansna band.
+        const val OVERALL_LIMIT_MS = 1_200_000L
     }
 }
 

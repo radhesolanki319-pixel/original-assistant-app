@@ -20053,3 +20053,93 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §394 Stream/retry/AppLock/restore/gateway jaal (2026-12-19 subah, 06:03 run)
+
+Do-agent audit ke 20 pakke jaal band (design/boli/persona
+achhuta; §393 me adhoora agent/providers audit is baar pura):
+
+- **Stall guard liveness alag:** Anthropic ping aur ChatGPT
+  queued/in_progress ab liveness dete hain — 300s se lambi
+  soch/queue "jawab nahi de raha" bankar retry me quota
+  nahi jalayegi. Kul stream seema 20 minute — 1-akshar
+  drip bhi hamesha nahi atkayega; kul-seema stall retry
+  band.
+- **Generation ke baad dohra POST band:** chaaro client
+  asal event/soch/tool tukde par generationStarted nishan
+  lagate hain; asthaayi galti par wahi chaabi/raasta
+  dobara POST nahi (dohra billing band). Key/quota/login
+  mana par dusra dimag ab bhi chalega (teen-dimag niyam);
+  pehle event se pehle ka retry waisa hi.
+- **Tool-call index reuse:** OpenAI/Anthropic me ek index
+  par dusri maang alag khane me (naam/args nahi judenge),
+  negative index band; ChatGPT orphan argument tukde
+  item_id se buffer — khaali {} args se tool nahi chalega.
+- **Taaza round kul budget:** history tool args kul 48k
+  (subagent 32k) seema me, signature/haalat gin kar;
+  trim taaza round bhi kaat sakta hai (jodi bachi) —
+  32x32k args se context_length 400 band. Chalana asal
+  args se hi.
+- **fullText seema:** rakha jawab 262k akshar bandha,
+  paar par kata-note; safai batch bada — chaukor
+  re-clean/OOM jaal band.
+- **Aux chaabi-jalan band:** streamWithRouteDeadlines me
+  asthaayi galti/khaali jawab par bachi backup chaabi
+  skip, seedha dusra dimag; backup sirf key/quota/login
+  mana par. Subagent ko per-attempt deadline mila
+  (5-minute kul budget bant kar), MoA kul 180s budget
+  aur quota-mara dimag synthesis me dobara nahi.
+- **Token generation jaanch:** ChatGPT/Google refresh
+  lautane se pehle generation dobara jaanchta hai —
+  logout/account-badal ke baad purane account par POST
+  nahi. ChatGPT phir-login stored model nahi kuchalta
+  (fetch sirf khaali ho tab).
+- **AppLock dialog jaal:** Muse Connection ke saare
+  dialog relock par band, har action/async pairing
+  callback me locked recheck — bina PIN pairing code/
+  chaabi rotate band. BrowserActivity aur baaki
+  sensitive screen PIN redirect se pehle page load/
+  resume nahi karte.
+- **Provider save commit-fail:** teeno save raaste
+  (provider/Google/ChatGPT) commit fail par in-memory
+  prefs bhi purani value par — naya host + purani key
+  ki jodi nahi bachegi.
+- **Smart restore exact-state:** backup me maujood
+  plugins/skills/cron/mcp hisse exact-replace (journal
+  snapshot ke saath, rollback surakshit) — mitaya
+  plugin/skill/cron restore ke baad zinda nahi rahega,
+  dobara upload nahi hoga. Chat prefix milan export-
+  normalized roop se; divergent session skip ho toh
+  "Restore adhura" ginati ke saath, chup safalta nahi.
+- **Gateway slot/rotate:** 15s header seema, token
+  jaanch body se pehle (WhatsApp signature wala raasta
+  waisa hi) — bina-token local app 16 slot band nahi
+  karega. Token rotate/MCP band par chalta chat/ACP/
+  MCP turn ~1s me rukta hai, sirf jawab nahi rukta.
+- **OTP masking + cron + relay:** screen-read secret
+  keyword window 40→160 akshar (door wala OTP bhi
+  mask); cron taaza claim par dohra run band; relay
+  chunked body framing khaali-body raaston par mana,
+  mare socket par poller darj nahi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, sirf purani
+warnings (ek toota import compile me pakda aur theek
+hua). node --check relay pass; relay live smoke pass
+(chunked poll turant jawab, hang nahi). git diff
+--check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§394 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla — chaabi badalna
+update-chain todta hai, data-bachav plan ke saath hi
+hoga; chhua nahi gaya).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

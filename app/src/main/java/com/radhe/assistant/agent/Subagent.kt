@@ -8,9 +8,9 @@ import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.SettingsStore
 import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.modelClientFor
-import com.radhe.assistant.providers.streamWithKeyPool
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.Tool
@@ -138,8 +138,13 @@ class DelegateTaskTool(
             }
         }
         try {
+            val deadlineNs = System.nanoTime() +
+                TIMEOUT_MS * 1_000_000L
             val result = withTimeoutOrNull(TIMEOUT_MS) {
-                runSubagent(task, args, snap, attemptedTools)
+                runSubagent(
+                    task, args, snap, attemptedTools,
+                    deadlineNs
+                )
             }
             return result
                 ?: "Subagent samay seema (5 minute) me pura nahi hua. " +
@@ -161,7 +166,8 @@ class DelegateTaskTool(
         task: String,
         args: kotlinx.serialization.json.JsonObject,
         snap: ProviderSnapshot,
-        attemptedTools: MutableList<String>
+        attemptedTools: MutableList<String>,
+        deadlineNs: Long
     ): String {
         val context = ToolArgs.string(args, "context").trim()
         // 128-seema yahi lagegi: jo offer nahi hua woh
@@ -210,8 +216,34 @@ class DelegateTaskTool(
                 messages, MAX_CONTEXT_CHARS
             )
             val text = StringBuilder()
-            val result = streamWithKeyPool(
-                client, snap, snap.model, messages, toolSpecs
+            // Per-attempt deadline (aux/MoA/plan wala
+            // jaal, subagent me bacha tha): pehli atki
+            // chaabi/raasta poore 5 minute kha jata tha,
+            // backup/dusra dimag aazmaya hi nahi jata
+            // tha. Har model call ko bache budget ka
+            // hissa milega; kataar ke andar har koshish
+            // ki pehle-tukde/khaamoshi seema hai.
+            val remainingMs =
+                (deadlineNs - System.nanoTime()) /
+                    1_000_000L
+            if (remainingMs <= 0L) {
+                throw ModelCallException(
+                    "Server jawab nahi de raha — samay " +
+                        "seema khatm"
+                )
+            }
+            val callTimeoutMs = if (round >= MAX_ROUNDS) {
+                remainingMs
+            } else {
+                minOf(
+                    remainingMs,
+                    maxOf(60_000L, remainingMs / 2)
+                )
+            }
+            val result = streamWithRouteDeadlines(
+                snap, snap.model, messages, toolSpecs,
+                totalTimeoutMs = callTimeoutMs,
+                clientForRoute = { client }
             ) { piece ->
                 // Antim natija 8k akshar hai — lamba
                 // jawab poora memory me mat rakho.
@@ -288,22 +320,12 @@ class DelegateTaskTool(
                     // jaal): chalana neeche asal maang
                     // se hota hai, kata roop sirf rakhi
                     // history ke liye, sahi JSON me.
-                    toolCalls = result.toolCalls.map {
-                        if (it.argumentsJson.length >
-                            32_768
-                        ) {
-                            it.copy(
-                                argumentsJson =
-                                    "{\"_kata_gaya\":true," +
-                                        "\"wajah\":\"arguments " +
-                                        "bahut bade the, " +
-                                        "history me nahi " +
-                                        "rakhe\"}"
-                            )
-                        } else {
-                            it
-                        }
-                    }
+                    // Kul budget bhi (main loop wala
+                    // jaal, historyToolCalls dekho).
+                    toolCalls = historyToolCalls(
+                        result.toolCalls,
+                        budgetChars = MAX_TOOL_ROUND_CHARS
+                    )
                 )
             )
             // Poore round ka kul budget (main loop wala hi

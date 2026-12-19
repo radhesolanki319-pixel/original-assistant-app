@@ -72,8 +72,20 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 "Settings me 'Kai model (MoA)' me comma se alag model naam " +
                 "dalo (usi provider ke), ya chhota model alag rakho."
         }
+        // Kul MoA seema: pehle collect 90s + har
+        // fallback raasta taaza 90s + synthesis 90s
+        // milkar ~360s ban jata tha. Ab ek hi budget
+        // teeno hisso me bant-ta hai.
+        val deadlineNs = System.nanoTime() +
+            TOTAL_TIMEOUT_MS * 1_000_000L
+        fun remainingMs(): Long =
+            ((deadlineNs - System.nanoTime()) /
+                1_000_000L).coerceAtLeast(0L)
         val collected = try {
-            collectAnswers(snap, models, question)
+            collectAnswers(
+                snap, models, question,
+                minOf(MODEL_TIMEOUT_MS, remainingMs())
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
@@ -83,6 +95,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         }
         var answers = collected.answers
         var fallbackUsed = false
+        var fallbackRouteIndex = -1
         // Pehla dimag quota/key/login par atka ho aur
         // do rai bhi na bani hon toh dusre dimag se
         // EK hi jawab laao. Pehle chaaro parallel
@@ -100,7 +113,17 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             snap.fallbacks.isNotEmpty()
         ) {
             val fallbackAnswer = try {
-                askFallbackOnce(snap, question)
+                // Synthesis ke liye hissa bacha rakho.
+                val reserveMs = if (remainingMs() > 60_000L) {
+                    30_000L
+                } else {
+                    remainingMs() / 2
+                }
+                askFallbackOnce(
+                    snap, question,
+                    (remainingMs() - reserveMs)
+                        .coerceAtLeast(0L)
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (ignored: Throwable) {
@@ -109,8 +132,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             if (fallbackAnswer != null &&
                 fallbackAnswer.second.isNotBlank()
             ) {
-                answers = answers + fallbackAnswer
+                answers = answers +
+                    (fallbackAnswer.first to
+                        fallbackAnswer.second)
                 fallbackUsed = true
+                fallbackRouteIndex = fallbackAnswer.third
             }
         }
         val good = answers.filter { it.second.isNotBlank() }
@@ -137,7 +163,30 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             "--- Model: ${PromptFence.strip(model)} ---\n" +
                 BoundedRead.takeSafe(text, perModelCap)
         }
-        val synthesis = synthesize(snap, question, joined)
+        // Synthesis quota/auth-mare pehle dimag se
+        // shuru nahi hogi: collect me woh atka tha,
+        // wahi call phir quota kha kar der karti thi.
+        // Jo fallback raasta jawab de chuka hai wahi
+        // pehle, uske baad ke raaste peeche.
+        val synthSnap = if (
+            collected.primaryDead &&
+            snap.fallbacks.isNotEmpty()
+        ) {
+            val start = if (fallbackRouteIndex >= 0) {
+                fallbackRouteIndex
+            } else {
+                0
+            }
+            snap.fallbacks[start].copy(
+                fallbacks = snap.fallbacks.drop(start + 1)
+            )
+        } else {
+            snap
+        }
+        val synthesis = synthesize(
+            synthSnap, question, joined,
+            minOf(SYNTH_TIMEOUT_MS, remainingMs())
+        )
         // Kuch model mare hon toh aadhi rai ko poori toli
         // hui rai mat batao — ginati saaf bolo. Dusre
         // dimag wala jawab ginati me alag se dikhe:
@@ -173,11 +222,21 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         }
     }
 
+    private class CollectOne(
+        val model: String,
+        val text: String,
+        val routeProblem: Boolean,
+        val primaryDead: Boolean
+    )
+
     private class CollectResult(
         val answers: List<Pair<String, String>>,
         /** Koi call quota/key/login par atki thi —
          *  dusre dimag se ek jawab laana banta hai. */
-        val routeProblem: Boolean
+        val routeProblem: Boolean,
+        /** Pehla dimag quota/auth par mara hai —
+         *  synthesis use dobara nahi aazmayegi. */
+        val primaryDead: Boolean
     )
 
     /**
@@ -197,18 +256,21 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     private suspend fun collectAnswers(
         snap: ProviderSnapshot,
         models: List<String>,
-        question: String
+        question: String,
+        timeoutMs: Long
     ): CollectResult = coroutineScope {
         val primary = snap.copy(fallbacks = emptyList())
         val client = moaClientFor(primary)
         val results = models.map { model ->
             async {
                 var routeProblem = false
+                var primaryDead = false
                 val text = try {
                     askOne(
                         client, primary, model, question,
                         retryRateLimit =
-                            snap.fallbacks.isEmpty()
+                            snap.fallbacks.isEmpty(),
+                        timeoutMs = timeoutMs
                     )
                 } catch (error: CancellationException) {
                     throw error
@@ -221,20 +283,23 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                         (error.message ?: "").lowercase()
                     routeProblem = isRouteProblem(lower) ||
                         isTransientRouteProblem(lower)
+                    primaryDead = isRouteProblem(lower)
                     ""
                 }
                 // Khaali jawab (timeout/khaali stream)
                 // bhi dusre dimag layak hai —
                 // §345 me chat/aux par yahi niyam hai.
-                Triple(
+                CollectOne(
                     model, text,
-                    routeProblem || text.isBlank()
+                    routeProblem || text.isBlank(),
+                    primaryDead
                 )
             }
         }.map { it.await() }
         CollectResult(
-            results.map { it.first to it.second },
-            results.any { it.third }
+            results.map { it.model to it.text },
+            results.any { it.routeProblem },
+            results.any { it.primaryDead }
         )
     }
 
@@ -248,9 +313,19 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
      */
     private suspend fun askFallbackOnce(
         snap: ProviderSnapshot,
-        question: String
-    ): Pair<String, String>? {
+        question: String,
+        budgetMs: Long
+    ): Triple<String, String, Int>? {
+        // Har raaste ko taaza 90s nahi: kul bacha
+        // budget hi seema hai, raaste usi me bant-te
+        // hain.
+        val deadlineNs = System.nanoTime() +
+            budgetMs * 1_000_000L
         for ((index, route) in snap.fallbacks.withIndex()) {
+            val remainingMs =
+                (deadlineNs - System.nanoTime()) /
+                    1_000_000L
+            if (remainingMs <= 0L) return null
             val single = route.copy(fallbacks = emptyList())
             try {
                 val text = askOne(
@@ -260,10 +335,13 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     // peeche agla dimag ho toh turant
                     // wahi aazmaye (kataar wala niyam).
                     retryRateLimit =
-                        index == snap.fallbacks.lastIndex
+                        index == snap.fallbacks.lastIndex,
+                    timeoutMs = minOf(
+                        MODEL_TIMEOUT_MS, remainingMs
+                    )
                 )
                 if (text.isNotBlank()) {
-                    return single.model to text
+                    return Triple(single.model, text, index)
                 }
                 // Khaali jawab par agla dimag (§345) —
                 // pehle yahi ruk jata tha, kataar ke
@@ -298,8 +376,15 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         snap: ProviderSnapshot,
         model: String,
         question: String,
-        retryRateLimit: Boolean
+        retryRateLimit: Boolean,
+        timeoutMs: Long = MODEL_TIMEOUT_MS
     ): String {
+        if (timeoutMs <= 0L) {
+            throw ModelCallException(
+                "Server jawab nahi de raha — samay " +
+                    "seema khatm"
+            )
+        }
         val builder = StringBuilder()
         streamWithRouteDeadlines(
             snap, model,
@@ -318,7 +403,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             ),
             emptyList(),
             retryRateLimit = retryRateLimit,
-            totalTimeoutMs = MODEL_TIMEOUT_MS,
+            totalTimeoutMs = timeoutMs,
             clientForRoute = { client }
         ) { piece ->
             // Antim istemal 6k akshar hai;
@@ -347,9 +432,12 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     private suspend fun synthesize(
         snap: ProviderSnapshot,
         question: String,
-        joined: String
+        joined: String,
+        timeoutMs: Long
     ): String? =
-        try {
+        if (timeoutMs <= 0L) {
+            null
+        } else try {
             val builder = StringBuilder()
             // Jod wali call par bhi per-attempt
             // seema: atka pehla dimag poore 90s kha
@@ -371,7 +459,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     )
                 ),
                 emptyList(),
-                totalTimeoutMs = SYNTH_TIMEOUT_MS,
+                totalTimeoutMs = timeoutMs,
                 clientForRoute = { moaClientFor(it) }
             ) { piece ->
                 // Antim istemal 6k akshar hai;
@@ -401,6 +489,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
     private companion object {
         const val MODEL_TIMEOUT_MS = 90_000L
         const val SYNTH_TIMEOUT_MS = 90_000L
+        /** Poori MoA call ki kul seema. */
+        const val TOTAL_TIMEOUT_MS = 180_000L
         const val MAX_ANSWER_CHARS = 6_000
         const val MAX_JOINED_CHARS = 16_000
         const val MAX_QUESTION_CHARS = 8_000

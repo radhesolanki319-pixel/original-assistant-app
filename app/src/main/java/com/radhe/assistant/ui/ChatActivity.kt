@@ -476,6 +476,31 @@ class ChatActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Tala laga ho toh data/UI banne se pehle hi
+        // Jenna (PIN) par — central guard resume par
+        // hai, par onCreate usse pehle chalta tha.
+        if (try {
+                AppLock.isLocked(this)
+            } catch (ignored: Throwable) {
+                true
+            }
+        ) {
+            try {
+                startActivity(
+                    android.content.Intent(
+                        this, JennaActivity::class.java
+                    ).addFlags(
+                        android.content.Intent
+                            .FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent
+                                .FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                )
+            } catch (ignored: Throwable) {
+            }
+            finish()
+            return
+        }
         try {
             appliedSkinId = AssistantApp.from(this).settings.skinId
             Theme.apply(appliedSkinId)

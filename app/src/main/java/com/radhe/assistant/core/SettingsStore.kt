@@ -78,6 +78,56 @@ class SettingsStore(context: Context) {
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val vault = KeyVault(context)
 
+    /**
+     * commit() fail ho toh bhi SharedPreferences ka
+     * memory-wala naksha badal chuka hota hai — sirf
+     * tijori wapas karne se nayi host + purani key
+     * ki jodi memory me reh jati thi aur agla turn
+     * purani key naye host ko bhej sakta tha. Isliye
+     * badlav se pehle purani value/ maujoodgi pakdo,
+     * fail par memory bhi wapas karo (dusra commit
+     * disk par fail ho tab bhi memory sudhar jati
+     * hai, kyunki memory pehle badalti hai).
+     */
+    private fun snapshotPrefs(
+        keys: List<String>
+    ): Map<String, Any?> {
+        val all = prefs.all
+        val snap = HashMap<String, Any?>()
+        for (key in keys) {
+            if (all.containsKey(key)) snap[key] = all[key]
+        }
+        return snap
+    }
+
+    private fun restorePrefs(
+        keys: List<String>,
+        snap: Map<String, Any?>
+    ) {
+        try {
+            val editor = prefs.edit()
+            for (key in keys) {
+                if (snap.containsKey(key)) {
+                    when (val value = snap[key]) {
+                        is String ->
+                            editor.putString(key, value)
+                        is Boolean ->
+                            editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float ->
+                            editor.putFloat(key, value)
+                        else -> editor.remove(key)
+                    }
+                } else {
+                    editor.remove(key)
+                }
+            }
+            editor.commit()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     // Lambe token yaad me bhi — har gateway request par tijori
     // kholna mehnga hai, aur tijori fail ho toh bhi ek hi token
     // is process me chale (Jobs me dikha = gateway wala).
@@ -296,12 +346,20 @@ class SettingsStore(context: Context) {
         kindId: String?,
         key: String?
     ): Boolean = synchronized(SHARED_LOCK) {
+        val prefKeys = listOf(
+            KEY_PROVIDER_URL, KEY_MODEL, KEY_PROVIDER_KIND
+        )
+        val prefSnap = snapshotPrefs(prefKeys)
+        var vaultOldKey: String? = null
+        var vaultChanged = false
         try {
             val cleanKey = key?.let { SecretClean.clean(it) }
                 .orEmpty()
             val oldKey = vault.get()
             val keyChanged =
                 cleanKey.isNotBlank() && cleanKey != oldKey
+            vaultOldKey = oldKey
+            vaultChanged = keyChanged
             if (keyChanged &&
                 !(vault.put(cleanKey) && vault.get() == cleanKey)
             ) {
@@ -338,6 +396,9 @@ class SettingsStore(context: Context) {
                 // bane. Purani key thi hi nahi toh nayi
                 // mita do. Yeh bhi fail ho toh natija
                 // jhootha "save ho gaya" kabhi nahi.
+                // Memory-wala naksha bhi wapas: warna
+                // naya host + purani key chalti rehti.
+                restorePrefs(prefKeys, prefSnap)
                 if (keyChanged) {
                     if (oldKey.isNotBlank()) {
                         vault.put(oldKey)
@@ -348,6 +409,20 @@ class SettingsStore(context: Context) {
                 false
             }
         } catch (ignored: Throwable) {
+            // Beech me galti par bhi aadhi jodi nahi:
+            // memory + tijori dono purane.
+            restorePrefs(prefKeys, prefSnap)
+            if (vaultChanged) {
+                try {
+                    val old = vaultOldKey.orEmpty()
+                    if (old.isNotBlank()) {
+                        vault.put(old)
+                    } else {
+                        vault.clear(KeyVault.SLOT_MAIN)
+                    }
+                } catch (ignored2: Throwable) {
+                }
+            }
             false
         }
     }
@@ -2079,10 +2154,19 @@ class SettingsStore(context: Context) {
         baseUrl: String,
         defaultModel: String
     ): Boolean = synchronized(SHARED_LOCK) {
+        val prefKeys = listOf(
+            KEY_PROVIDER_URL, KEY_PROVIDER_KIND,
+            KEY_GOOGLE_LOGIN_EMAIL, KEY_MODEL
+        )
+        val prefSnap = snapshotPrefs(prefKeys)
+        var vaultOldToken: String? = null
+        var vaultChanged = false
         try {
             val clean = refreshToken.trim()
             if (clean.isBlank()) return@synchronized false
             val oldToken = vault.get(KeyVault.SLOT_GOOGLE_LOGIN)
+            vaultOldToken = oldToken
+            vaultChanged = true
             if (!(vault.put(clean, KeyVault.SLOT_GOOGLE_LOGIN) &&
                     vault.get(KeyVault.SLOT_GOOGLE_LOGIN) == clean)
             ) {
@@ -2117,6 +2201,8 @@ class SettingsStore(context: Context) {
             } else {
                 // Prefs pakki nahi hui — purana token
                 // wapas, aadhi haalat nahi bachegi.
+                // Memory-wala naksha bhi wapas.
+                restorePrefs(prefKeys, prefSnap)
                 if (oldToken.isNotBlank()) {
                     vault.put(oldToken, KeyVault.SLOT_GOOGLE_LOGIN)
                 } else {
@@ -2125,6 +2211,22 @@ class SettingsStore(context: Context) {
                 false
             }
         } catch (ignored: Throwable) {
+            restorePrefs(prefKeys, prefSnap)
+            if (vaultChanged) {
+                try {
+                    val old = vaultOldToken.orEmpty()
+                    if (old.isNotBlank()) {
+                        vault.put(
+                            old, KeyVault.SLOT_GOOGLE_LOGIN
+                        )
+                    } else {
+                        vault.clear(
+                            KeyVault.SLOT_GOOGLE_LOGIN
+                        )
+                    }
+                } catch (ignored2: Throwable) {
+                }
+            }
             false
         }
     }
@@ -2206,6 +2308,15 @@ class SettingsStore(context: Context) {
         model: String,
         subject: String
     ): Boolean = synchronized(SHARED_LOCK) {
+        val prefKeys = listOf(
+            KEY_CHATGPT_CLIENT_ID, KEY_CHATGPT_HOST_ID,
+            KEY_CHATGPT_EMAIL, KEY_CHATGPT_SUBJECT,
+            KEY_CHATGPT_MODEL, KEY_PROVIDER_URL,
+            KEY_PROVIDER_KIND, KEY_MODEL
+        )
+        val prefSnap = snapshotPrefs(prefKeys)
+        var vaultOldToken: String? = null
+        var vaultChanged = false
         try {
             val clean = refreshToken.trim()
             val cleanClient = clientId.trim()
@@ -2218,6 +2329,8 @@ class SettingsStore(context: Context) {
                 googleRefreshToken().isBlank() &&
                 chatGptRefreshToken().isBlank()
             val oldToken = vault.get(KeyVault.SLOT_CHATGPT_LOGIN)
+            vaultOldToken = oldToken
+            vaultChanged = true
             if (!(vault.put(clean, KeyVault.SLOT_CHATGPT_LOGIN) &&
                     vault.get(KeyVault.SLOT_CHATGPT_LOGIN) == clean)
             ) {
@@ -2260,6 +2373,8 @@ class SettingsStore(context: Context) {
             } else {
                 // Prefs pakki nahi hui — purana token
                 // wapas, aadhi haalat nahi bachegi.
+                // Memory-wala naksha bhi wapas.
+                restorePrefs(prefKeys, prefSnap)
                 if (oldToken.isNotBlank()) {
                     vault.put(oldToken, KeyVault.SLOT_CHATGPT_LOGIN)
                 } else {
@@ -2268,6 +2383,22 @@ class SettingsStore(context: Context) {
                 false
             }
         } catch (ignored: Throwable) {
+            restorePrefs(prefKeys, prefSnap)
+            if (vaultChanged) {
+                try {
+                    val old = vaultOldToken.orEmpty()
+                    if (old.isNotBlank()) {
+                        vault.put(
+                            old, KeyVault.SLOT_CHATGPT_LOGIN
+                        )
+                    } else {
+                        vault.clear(
+                            KeyVault.SLOT_CHATGPT_LOGIN
+                        )
+                    }
+                } catch (ignored2: Throwable) {
+                }
+            }
             false
         }
     }

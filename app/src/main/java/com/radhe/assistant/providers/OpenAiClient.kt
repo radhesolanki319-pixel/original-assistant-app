@@ -112,8 +112,21 @@ data class ChatResult(
     val completionTokens: Int? = null
 )
 
-/** Model call ki imaandar galti — wajah ke saath. */
-open class ModelCallException(message: String) : Exception(message)
+/**
+ * Model call ki imaandar galti — wajah ke saath.
+ * [generationStarted]: server kaam shuru kar chuka tha
+ * (asal event/soch/tool tukda aaya tha) — asthaayi galti
+ * par wahi maang dobara bhejna dohra kharcha hoga, retry
+ * jaal isiliye rukta hai. Key/quota/login mana par dusra
+ * raasta phir bhi chal sakta hai (server ne aage kaam
+ * mana kiya hai). [streamDeadlineExceeded]: kul stream
+ * seema paar hui — dobara wahi lambi call nahi ghumegi.
+ */
+open class ModelCallException(
+    message: String,
+    val generationStarted: Boolean = false,
+    val streamDeadlineExceeded: Boolean = false
+) : Exception(message)
 
 /**
  * OpenAI-compatible chat client — SSE streaming ke saath.
@@ -213,6 +226,10 @@ class OpenAiClient : ModelClient {
         // woh kharcha hisaab me rahega; record ek hi
         // baar (UsageLedger dekho).
         val usage = UsageLedger(model)
+        // Guard bahar banta hai taaki beech-stream galti
+        // par "kaam shuru ho chuka tha" nishan catch me
+        // lag sake — retry jaal usi par rukta hai.
+        val stallGuard = StreamStallGuard()
         try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -255,7 +272,9 @@ class OpenAiClient : ModelClient {
                         )
                     )
                 }
-                readStream(responseBody, usage, onDelta)
+                readStream(
+                    responseBody, usage, stallGuard, onDelta
+                )
             }
         } catch (error: CancellationException) {
             call.cancel()
@@ -265,8 +284,18 @@ class OpenAiClient : ModelClient {
             // key ka ghumaya roop ho sakta hai.
             val message = error.message.orEmpty()
             val clean = scrubExactSecret(message, apiKey)
-            if (clean == message) throw error
-            throw ModelCallException(clean)
+            val started = error.generationStarted ||
+                stallGuard.generationStarted
+            val deadline = error.streamDeadlineExceeded ||
+                (stallGuard.overallExceeded() &&
+                    "jawab nahi de raha" in message)
+            if (clean == message &&
+                started == error.generationStarted &&
+                deadline == error.streamDeadlineExceeded
+            ) {
+                throw error
+            }
+            throw ModelCallException(clean, started, deadline)
         } catch (error: IOException) {
             // Cancel par call band hoti hai aur IOException aata
             // hai — woh network galti nahi, rukna hai.
@@ -274,7 +303,9 @@ class OpenAiClient : ModelClient {
             throw ModelCallException(
                 "Network galti: " + scrubExactSecret(
                     cleanNetworkError(error), apiKey
-                )
+                ),
+                generationStarted =
+                    stallGuard.generationStarted
             )
         } finally {
             usage.recordOnce()
@@ -285,20 +316,28 @@ class OpenAiClient : ModelClient {
     private suspend fun readStream(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Khata bulane wale ka hai — wahi har ant par
         // recordOnce se band karta hai.
-        return readStreamInner(body, usage, onDelta)
+        return readStreamInner(
+            body, usage, stallGuard, onDelta
+        )
     }
 
     private suspend fun readStreamInner(
         body: okhttp3.ResponseBody,
         usage: UsageLedger,
+        stallGuard: StreamStallGuard,
         onDelta: (String) -> Unit
     ): ChatResult {
         val text = StringBuilder()
         val toolCalls = linkedMapOf<Int, ToolCallBuilder>()
+        // Index -> asal khana: ek hi index par dusri
+        // maang aaye toh uske bina-id tukde bhi naye
+        // khane me jayein, pehli maang me nahi.
+        val activeToolSlot = mutableMapOf<Int, Int>()
         var finishReason: String? = null
         var sawAnyData = false
         // Kuch model asal jawab reasoning_content me rakh dete
@@ -351,9 +390,8 @@ class OpenAiClient : ModelClient {
         // hissa nahi, aur server connection khula
         // rakhe toh pura jawab atka nahi rahega.
         var finishSeen = false
-        // Slow-drip jaal: keepalive aata rahe par jawab na
-        // badhe toh stream kata maana jayega (tool nahi chalega).
-        val stallGuard = StreamStallGuard()
+        // Slow-drip jaal bulane wale ka hai (wahi galti
+        // par kaam-shuru nishan lagata hai).
         while (true) {
             currentCoroutineContext().ensureActive()
             val line = try {
@@ -410,7 +448,9 @@ class OpenAiClient : ModelClient {
                 break
             }
             if (!trimmed.startsWith("data:")) {
+                if (trimmed.isNotEmpty()) stallGuard.alive()
                 if (trimmed.startsWith("{") || plainJson.isNotEmpty()) {
+                    stallGuard.markStarted()
                     plainJson.append(line).append('\n')
                 }
                 continue
@@ -420,7 +460,11 @@ class OpenAiClient : ModelClient {
                 if (finishSeen) break
                 continue
             }
-            if (data == "[DONE]") { sawDone = true; break }
+            if (data == "[DONE]") {
+                stallGuard.alive()
+                sawDone = true
+                break
+            }
             sawAnyData = true
 
             val root = try {
@@ -432,6 +476,8 @@ class OpenAiClient : ModelClient {
                 continue
             }
 
+            // Asal chunk aaya: kaam shuru ho chuka hai.
+            stallGuard.markStarted()
             // Usage error/choices se PEHLE padho: asal
             // OpenAI ka antim usage chunk khaali choices
             // ke saath aata hai, aur error wale chunk me
@@ -668,10 +714,41 @@ class OpenAiClient : ModelClient {
                     } else {
                         toolCalls.keys.maxOrNull() ?: 0
                     }
-                if (index !in toolCalls &&
+                // Index seema ke bahar (negative samet:
+                // woh purane function_call ke -1 khane se
+                // takrata tha) toh tukda chhodo — galat
+                // khane me judkar dusri maang kharab
+                // nahi hogi.
+                if (index !in 0 until
+                    BoundedRead.MAX_TOOL_CALLS
+                ) {
+                    return@forEachIndexed
+                }
+                // Ek hi index par dusri maang (alag id):
+                // pehli ke naam/args me dusri ke tukde
+                // jud jate the aur ek hi kharab maang
+                // banti thi. Alag id = nayi maang, naya
+                // khana.
+                val existing = toolCalls[index]
+                val byId = callId?.let { id ->
+                    toolCalls.entries
+                        .firstOrNull { it.value.id == id }
+                        ?.key
+                }
+                val slot = when {
+                    byId != null -> byId
+                    existing != null &&
+                        existing.id.isNotBlank() &&
+                        callId != null &&
+                        existing.id != callId ->
+                        (toolCalls.keys.maxOrNull() ?: -1) + 1
+                    else -> activeToolSlot[index] ?: index
+                }
+                activeToolSlot[index] = slot
+                if (slot !in toolCalls &&
                     toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
                 ) return@forEachIndexed
-                val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
+                val builder = toolCalls.getOrPut(slot) { ToolCallBuilder() }
                 callId?.let { builder.id = it }
                 val function = callObject["function"] as? JsonObject
                 function?.get("name").primitiveContent()?.let {

@@ -1193,6 +1193,18 @@ class CronWorker(
             scheduledFor = current.nextRunAt
             when {
                 !current.enabled -> null
+                // Taaza daawa pehle se hai: dusri
+                // koshish/worker wahi baari dohra nahi
+                // chalayega. Pehle agla grid bindu grace
+                // (60s) ke andar ho toh dusra worker use
+                // "samay aa gaya" maan kar daawa karke
+                // wahi kaam phir chala deta tha, chahe
+                // pehla daawa abhi-abhi hua ho. Daawa
+                // purana (grace se bahar) ho toh asal
+                // retry/chhooti baari waisi hi chalegi.
+                current.claimAt > 0L &&
+                    claimNow - current.claimAt in
+                    0..CLAIM_GRACE_MS -> null
                 // Samay abhi aaya nahi (ya pehli koshish daawa
                 // kar chuki hai) — yeh koshish nahi chalegi.
                 // 1 minute ki chhoot: WorkManager ghadi ke

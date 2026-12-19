@@ -958,6 +958,14 @@ object GoogleLogin {
             val expiresIn = (root["expires_in"] as? JsonPrimitive)
                 ?.contentOrNull?.toLongOrNull() ?: 3_600L
             cacheAccess(refresh, access, expiresIn, generation)
+            // Refresh ke beech logout/account badal gaya
+            // ho toh purane account ka token wapas nahi
+            // jayega (ChatGptLogin wala hi jaal).
+            if (generation != cacheGeneration.get()) {
+                throw ModelCallException(
+                    "google-login-expired: login purana pad gaya"
+                )
+            }
             access
         }
     }
@@ -1146,6 +1154,13 @@ object GoogleLogin {
                     cachedProjectAtMs =
                         System.currentTimeMillis()
                 }
+            }
+            // Beech me logout/account badla ho toh
+            // purane account ka project wapas nahi.
+            if (generation != cacheGeneration.get()) {
+                throw ModelCallException(
+                    "google-login-expired: login purana pad gaya"
+                )
             }
             project
         }

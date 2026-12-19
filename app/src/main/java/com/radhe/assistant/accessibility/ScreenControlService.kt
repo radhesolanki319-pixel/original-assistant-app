@@ -1198,12 +1198,17 @@ class ScreenControlService : AccessibilityService() {
         // Rahasya shabd ank se pehle bhi aata hai ("Your code
         // is 482913") aur baad me bhi ("482913 is your OTP")
         // — dono kram pakdo. Sirf "code"/"pin" bhi kaafi hai.
+        // Khidki 160 akshar: lamba bank vaakya ("482913 —
+        // please do not share this with anyone, it is your
+        // OTP") pehle 40 wali khidki se bahar nikal kar
+        // OTP model tak bhej deta tha. Rahasya shabd wale
+        // node me hi lagta hai, aam ank wale node par nahi.
         private val SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
                 "code|pin|cvv|cvc|password|passcode|authentication|" +
-                "authenticator|login|2fa|totp)\\b[^0-9]{0,40}" +
+                "authenticator|login|2fa|totp)\\b[^0-9]{0,160}" +
                 "(?:[0-9][ -]?){3,8}" +
-                "|(?:[0-9][ -]?){3,8}[^0-9]{0,40}" +
+                "|(?:[0-9][ -]?){3,8}[^0-9]{0,160}" +
                 "\\b(otp|one[\\s-]?time|" +
                 "verification|security|code|pin|cvv|cvc|passcode|" +
                 "authentication|authenticator|login|2fa|totp)\\b)"
@@ -1211,18 +1216,18 @@ class ScreenControlService : AccessibilityService() {
         private val ALNUM_SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
                 "code|pin|cvv|cvc|passcode|authentication|" +
-                "authenticator|login|2fa|totp)\\b[^0-9]{0,40}" +
+                "authenticator|login|2fa|totp)\\b[^0-9]{0,160}" +
                 "(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])" +
                 "[A-Za-z0-9]{4,8}\\b" +
                 "|\\b(?=[A-Za-z0-9]*[0-9])" +
                 "(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,8}" +
-                "[^0-9]{0,40}" +
+                "[^0-9]{0,160}" +
                 "\\b(otp|one[\\s-]?time|verification|security|" +
                 "code|pin|cvv|cvc|passcode|authentication|" +
                 "authenticator|login|2fa|totp)\\b)"
         )
         private val VALID_DIGIT_SECRET = Regex(
-            "(?i)(?:[0-9][ -]?){3,8}[^0-9]{0,40}" +
+            "(?i)(?:[0-9][ -]?){3,8}[^0-9]{0,160}" +
                 "\\b(valid|expires|expiry)\\b"
         )
         private val SPACED_DIGIT_SECRET = Regex(
