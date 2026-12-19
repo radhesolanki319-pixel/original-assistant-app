@@ -388,6 +388,18 @@ function flushCancelled(room) {
   // bhejna surakshit hai.
   room.cancelSent = { ids, res };
   res.on("close", () => {
+    // §423: res "close" safal jawab ke baad bhi
+    // aata hai (writableFinished) — bina jaanch
+    // har cancel khabar wapas kataar me jaati thi
+    // aur har agla poll wahi dohrata tha; pump
+    // cancel pehle bhejta hai isliye asal maang
+    // kataar me hamesha atki rehti thi (local
+    // smoke me poll2-poll5 ek hi id). Sirf adhoora
+    // band (jawab pura gaya hi nahi) par wapas
+    // rakho; pura gaya jawab agle poll se pakka
+    // hota hai (handlePoll cancelSent saaf karta
+    // hai).
+    if (res.writableFinished) return;
     if (room.cancelSent && room.cancelSent.res === res) {
       room.cancelSent = null;
       for (const id of ids) {

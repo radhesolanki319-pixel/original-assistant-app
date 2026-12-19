@@ -21952,3 +21952,53 @@ migration latent, widget phone jaanch.
 gaane ka naam proof, teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §423 Relay cancel-khabar dohraana band (2026-12-19 raat)
+
+§422 me atka jaal pura — asal bug nikla, sirf
+dohraana nahi, maang-bhookh bhi thi.
+
+- **Jad:** flushCancelled ka res "close" handler
+  safal jawab ke baad bhi chalta tha (Node me
+  close pura hone par bhi aata hai) — har cancel
+  khabar wapas kataar me, har agla poll wahi id
+  dohrata, aur pump cancel pehle bhejta hai
+  isliye asal maang kataar me hamesha atki
+  rehti. Local smoke me pakka: poll2–poll5 ek
+  hi cancelled id, maang kabhi nahi gayi.
+- **Fix:** close par sirf adhoora band
+  (!writableFinished — jawab pura gaya hi nahi)
+  ho tab ids wapas; pura gaya jawab agle poll
+  se pakka (handlePoll cancelSent saaf karta
+  hai). §409 ki khoya-jawab suraksha adhoore
+  band par bani rehti hai. Imaandar seema:
+  jawab kernel tak gaya par phone app tak na
+  pahuncha ho toh khabar kho sakti hai — purana
+  bartav (hamesha dohraana + maang-bhookh) usse
+  kahin bura tha.
+- Baaki close handler jaanche: poller (guard),
+  waiter (pehle delete), readBody (settled),
+  tunnel waiting (idempotent) — wahi jaal kahin
+  aur nahi.
+- SessionDb jaanch: version 1 +
+  fallbackToDestructiveMigration maujood —
+  migration latent hi hai, schema badle tab
+  lagega, abhi kuch karna nahi.
+
+Jaanch: node --check saaf; local relay smoke
+2/2 — cancel ek hi baar, uske baad asal maang
+gayi aur jawab caller ko mila, aam jawab ke
+baad nakli cancel nahi (poll 204).
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§423 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke 3 relay commit se merge lagega.
+Bache jaal: Drive resumable upload (phone test
+pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof, teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.
