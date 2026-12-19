@@ -26,8 +26,12 @@ object UrlShown {
     )
 
     fun shown(url: String): String {
+        // Password me @ ho toh userinfo aakhri @ par
+        // khatam hota hai — pehle @ par rukne se baaki
+        // password host jaisa dikh jata tha. Authority
+        // pehle / ? # par khatam, uske paar nahi.
         val noUserInfo = url.replace(
-            Regex("(?i)^(https?://)[^/@\\s]+@"), "$1***@"
+            Regex("(?i)^(https?://)[^/\\s?#]+@"), "$1***@"
         )
         val hashAt = noUserInfo.indexOf('#')
         val beforeHash = if (hashAt >= 0) {
@@ -55,8 +59,25 @@ object UrlShown {
             pairs.split('&').joinToString("&") { pair ->
                 val eqAt = pair.indexOf('=')
                 when {
-                    eqAt > 0 -> pair.substring(0, eqAt) +
-                        if (eqAt == pair.lastIndex) "=" else "=***"
+                    // Naam par bhi wahi seema jo bina-mulya
+                    // wale tukde par hai: lamba/ajeeb naam
+                    // khud token ho sakta hai ("?<token>=x"
+                    // me naam hi rahasya tha).
+                    eqAt > 0 -> {
+                        val name = pair.substring(0, eqAt)
+                        (if (name.matches(
+                                Regex("[A-Za-z0-9_.-]{1,32}")
+                            )
+                        ) {
+                            name
+                        } else {
+                            "***"
+                        }) + if (eqAt == pair.lastIndex) {
+                            "="
+                        } else {
+                            "=***"
+                        }
+                    }
                     // Bina-mulya wala chhota naam (flag/
                     // anchor) waisa hi; lamba/ajeeb tukda
                     // khud token ho sakta hai.

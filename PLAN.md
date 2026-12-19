@@ -20210,3 +20210,65 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §396 Service/music/feed + core/tools audit jaal (2026-12-19 subah, 07:33 run)
+
+Do-agent audit ke 19 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Morning brief injection:** RSS headline saved assistant-
+  history me ab WEB-DATA bandhi + PromptFence strip ke saath;
+  notification/visible boli waisi hi.
+- **Music galat app/jhootha daawa:** generic media-button
+  play sirf pakke Lark nishane par; Lark khula hi na ho toh
+  imaandar nakami, "khola" daawa sirf asal khulne par.
+  MusicListener title-only "tap to play" par contentIntent
+  nahi chalega — asal play action ya pakki media
+  notification lazmi.
+- **Video:** resume_id schema me (prompt required hata,
+  approval pin resume ko pehle se bandhta hai); download
+  retry sirf network/5xx/khaali par, kul 6-minute deadline.
+- **ScreenVision:** stop() restart-race band (session
+  pehchan + stop-request; invoke taale ke bahar deadlock
+  kram se bachne ko); capture sabse lambi side 1280 cap.
+- **Feed:** `<item` hote hue parsed khaali = fail (null),
+  purani khabar bachi, jhootha taaza stamp nahi.
+- **Transcribe TOCTOU:** approval par private snapshot
+  (25MB bandha, hash+size upload se pehle dobara jaanch),
+  upload snapshot se, baad me saaf; 2-ghante purani copy
+  taiyaari par saaf.
+- **Maintenance bhooka jaal:** backups ke teen scan par
+  5,000 visited-cap (cap paar = backup due, prune chhoda);
+  cache walk top-level shaakhaon me round-robin + rotation.
+- **Settings:** purani plaintext key vault bhara hote hi
+  mit ti hai; bot token badlav/clear me pairing/cursor
+  pehle reset (crash par naya token + purana malik nahi);
+  setPowerEnabled/useChatGptFirst commit-fail par memory
+  purani haalat par.
+- **Fence/scrub:** PromptFence me AAWAZ/WEB/CLIPBOARD
+  nishan; clipboard natija bandhi me; base64 (+/ wala)
+  secret net looksSecret+scrub dono me (path/URL/UUID/
+  slug bache, seema comment me); userinfo redaction aakhri
+  @ tak (password me @ ho toh bhi); UrlShown param-naam
+  cap dono raaston par.
+- **open_url:** run() me launch se thik pehle DNS dobara
+  jaanch (rebinding khidki tang, band nahi — comment me).
+- **Terminal varnan:** double-fork seam imaandari se —
+  "kuch chalta nahi bacha" ka pakka daawa hata.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, sirf purani
+warnings. git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§396 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

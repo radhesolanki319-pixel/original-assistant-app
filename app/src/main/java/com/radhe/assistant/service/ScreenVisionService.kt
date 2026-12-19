@@ -51,6 +51,10 @@ object ScreenVision {
     // + niji-screen dono ka kharcha hai — service
     // idle seema par khud band ho jati hai.
     @Volatile private var lastUseAtMs: Long = 0L
+    // Chalti shuruaat kab puri hui — band ki maang
+    // aur nayi shuruaat ka kram yahi tay karta hai
+    // (stop() dekho).
+    @Volatile private var sessionStartedAtMs: Long = 0L
 
     internal fun started(stop: () -> Unit): Long {
             startErrorWord = ""
@@ -67,7 +71,9 @@ object ScreenVision {
             frameAtMs = 0L
             stopper = stop
             running = true
-            lastUseAtMs = SystemClock.elapsedRealtime()
+            sessionStartedAtMs =
+                SystemClock.elapsedRealtime()
+            lastUseAtMs = sessionStartedAtMs
             return session
         }
     }
@@ -103,6 +109,7 @@ object ScreenVision {
             frameBase64 = null
             frameAtMs = 0L
             stopper = null
+            sessionStartedAtMs = 0L
         }
     }
 
@@ -172,25 +179,47 @@ object ScreenVision {
         }
 
     fun stop() {
-        val current = stopper
-        // Restart ke beech band manga jaye toh maang
-        // hamesha likho: pehle stopper purana hone par
-        // maang likhi hi nahi jati thi aur queued
-        // restart vision wapas chalu kar deta tha —
-        // user ka "band karo" ulta padta tha. Taaza
-        // shuruaat na ho toh purani maang agli asal
-        // shuruaat ko nahi maregi (consumeStopRequest
-        // ki 15s + kram jaanch).
+        // Faisla ek hi taale me, session pehchan ke
+        // saath: pehle stopper taale ke bahar padha
+        // jata tha aur band-maang bina-shart likhi
+        // jati thi — restart beech me aa jaye toh
+        // purana stopper nayi shuruaat par be-asar
+        // padta tha (generation jaanch) aur band-maang
+        // ya toh kha jati thi (vision chalu reh jata)
+        // ya agli asal shuruaat ko maar deti thi.
+        // Ab niyam saaf hai:
+        // - Chalti shuruaat hai toh usi ka stopper
+        //   chalega; band-maang sirf tab likhegi jab
+        //   chalti shuruaat se nayi shuruaat kataar me
+        //   ho (markStarting uske baad aaya ho) —
+        //   restart band ko nahi khayega, aur purani
+        //   maang agli shuruaat ko nahi maregi.
+        // - Koi shuruaat chal hi nahi rahi, par nayi
+        //   shuruaat taaza kataar me hai, toh band-
+        //   maang likhegi; shuruaat puri hote hi
+        //   consumeStopRequest use band karega.
+        // Stopper taale ke BAHAR chalega: woh service
+        // ka taala leta hai, aur shuruaat wala raasta
+        // service-taala pakad kar yahi taala leta hai
+        // (started/consumeStopRequest) — andar chalana
+        // ulta kram bankar deadlock kar sakta tha.
+        // Pehchan isliye pakki hai: kataar wali nayi
+        // shuruaat band-maang se marti hai, aur band
+        // ke BAAD maangi gayi shuruaat (markStarting
+        // maang saaf karta hai) asal me nayi hai.
+        val target: (() -> Unit)?
         synchronized(this) {
-            if (SystemClock.elapsedRealtime() -
-                startRequestedAtMs < 15_000L
-            ) {
-                stopRequestedAtMs =
-                    SystemClock.elapsedRealtime()
+            val now = SystemClock.elapsedRealtime()
+            val startInFlight = startRequestedAtMs > 0L &&
+                now - startRequestedAtMs < 15_000L &&
+                startRequestedAtMs > sessionStartedAtMs
+            if (startInFlight) {
+                stopRequestedAtMs = now
             }
+            target = if (running) stopper else null
         }
-        if (current == null) return
-        try { current.invoke() } catch (ignored: Throwable) {}
+        if (target == null) return
+        try { target.invoke() } catch (ignored: Throwable) {}
     }
 
     // Aakhri shuruaat fail hone ki wajah (samay ke
@@ -364,6 +393,36 @@ class ScreenVisionService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Capture aakar ki seema: sabse lambi side
+     * 1280 se zyada nahi, anupaat wahi. Pehle poori
+     * screen (1080x2400 tak) har frame bitmap me
+     * banti thi aur fir 640 par sikudti thi — encode
+     * churn aur battery dono faltu. Frame lene wale
+     * ko wahi JPEG milta hai (640 chaudaai wala
+     * niyam encode me waisa hi hai), sirf beech ka
+     * vishaal bitmap hata hai. Density bhi usi
+     * anupaat me ghategi taaki layout ka aakar na
+     * badle.
+     */
+    private fun cappedCapture(
+        width: Int, height: Int, density: Int
+    ): Triple<Int, Int, Int> {
+        val longest = maxOf(width, height)
+        if (longest <= MAX_CAPTURE_SIDE) {
+            return Triple(width, height, density)
+        }
+        val scale = MAX_CAPTURE_SIDE.toFloat() / longest
+        val w = (width * scale).toInt().coerceAtLeast(64)
+        val h = (height * scale).toInt().coerceAtLeast(64)
+        val d = if (density > 0) {
+            (density * scale).toInt().coerceAtLeast(72)
+        } else {
+            density
+        }
+        return Triple(w, h, d)
+    }
+
     /** Phone ki asal screen ka aakar (w, h, density). */
     private fun realSize(): Triple<Int, Int, Int> {
         val metrics = DisplayMetrics()
@@ -417,15 +476,22 @@ class ScreenVisionService : Service() {
                 width: Int, height: Int
             ) {
                 try {
+                    // Density 0: captureDensity pehle se
+                    // seema-anupaat wali hai, use asal
+                    // aakar ke saath dobara scale karna
+                    // use har ghumav par aadha kar deta.
                     resizeCapture(
-                        width, height, captureDensity,
+                        width, height, 0,
                         myGeneration, fromContent = true
                     )
                 } catch (ignored: Throwable) {}
             }
         }, h)
 
-        val (width, height, density) = realSize()
+        val (rawWidth, rawHeight, rawDensity) = realSize()
+        val (width, height, density) = cappedCapture(
+            rawWidth, rawHeight, rawDensity
+        )
         captureWidth = width
         captureHeight = height
         captureDensity = density
@@ -483,7 +549,7 @@ class ScreenVisionService : Service() {
             pendingResizeWidth = 0
             pendingResizeHeight = 0
             if (pw > 0 && ph > 0) {
-                resizeCapture(pw, ph, captureDensity, myGeneration)
+                resizeCapture(pw, ph, 0, myGeneration)
             }
         }
 
@@ -564,6 +630,13 @@ class ScreenVisionService : Service() {
         // asal aakar hai; 320 se chhoti par purana
         // bada aakar frame ko kheench deta tha.
         if (width < 64 || height < 64) return
+        // Seema yahi lagegi: content-resize asal
+        // khidki ka aakar deta hai, capture usi
+        // anupaat me chhota rahega. Tulna bhi seema
+        // wale aakar se hogi, warna har callback
+        // naya reader banata rehta.
+        val (capWidth, capHeight, capDensity) =
+            cappedCapture(width, height, density)
         synchronized(this) {
             if (stopping || gen != generation) return
             // Purani projection ka callback nayi shuruaat
@@ -574,17 +647,21 @@ class ScreenVisionService : Service() {
                 contentCallbackSeen = true
             }
             val display = virtualDisplay ?: run {
+                // Asal aakar yaad rakho; seema bante
+                // samay phir lagegi (resizeCapture se
+                // hokar hi aayega).
                 pendingResizeWidth = width
                 pendingResizeHeight = height
                 return
             }
-            if (width == captureWidth &&
-                height == captureHeight
+            if (capWidth == captureWidth &&
+                capHeight == captureHeight
             ) return
             val h = handler ?: return
             val newReader = try {
                 ImageReader.newInstance(
-                    width, height, PixelFormat.RGBA_8888, 2
+                    capWidth, capHeight,
+                    PixelFormat.RGBA_8888, 2
                 )
             } catch (ignored: Throwable) {
                 return
@@ -594,8 +671,12 @@ class ScreenVisionService : Service() {
             }, h)
             try {
                 display.resize(
-                    width, height,
-                    if (density > 0) density else captureDensity
+                    capWidth, capHeight,
+                    if (capDensity > 0) {
+                        capDensity
+                    } else {
+                        captureDensity
+                    }
                 )
                 display.setSurface(newReader.surface)
             } catch (ignored: Throwable) {
@@ -606,9 +687,9 @@ class ScreenVisionService : Service() {
             }
             val oldReader = imageReader
             imageReader = newReader
-            captureWidth = width
-            captureHeight = height
-            if (density > 0) captureDensity = density
+            captureWidth = capWidth
+            captureHeight = capHeight
+            if (capDensity > 0) captureDensity = capDensity
             // Purane aakar ka pending frame ab bekaar hai.
             try { pendingImage?.close() } catch (ignored: Throwable) {}
             pendingImage = null
@@ -736,7 +817,9 @@ class ScreenVisionService : Service() {
                 crop
             }
             scaled = scl
-            val out = ByteArrayOutputStream()
+            // Pehle se jagah: har frame me array
+            // badhne ki nakal bachegi.
+            val out = ByteArrayOutputStream(64 * 1024)
             val compressed = scl.compress(
                 Bitmap.CompressFormat.JPEG, 60, out
             )
@@ -931,6 +1014,7 @@ class ScreenVisionService : Service() {
         private const val ACTION_STOP = "com.radhe.assistant.SCREEN_VISION_STOP"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_RESULT_DATA = "result_data"
+        private const val MAX_CAPTURE_SIDE = 1280
         private const val IDLE_STOP_MS = 60L * 60_000L
         private const val IDLE_CHECK_MS = 5L * 60_000L
 

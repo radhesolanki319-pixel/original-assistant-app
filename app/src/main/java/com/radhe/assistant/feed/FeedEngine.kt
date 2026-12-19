@@ -466,10 +466,19 @@ object FeedEngine {
         return parseRss(xml, topic)
     }
 
+    /**
+     * null = parse fail. XML me "<item" hai par ek
+     * bhi khabar nahi nikli (aadha kata jawab, aakar
+     * badla hua) toh woh safal-khaali nahi hai —
+     * pehle woh khaali suchi bankar us vishay ki
+     * purani asal khabar mita deta tha aur stamp
+     * pura taaza ban jata tha. Asal khaali channel
+     * ("<item" hi nahi) ab bhi khaali suchi hai.
+     */
     private fun parseRss(
         xml: String,
         topic: Topic
-    ): List<JSONObject> {
+    ): List<JSONObject>? {
         val items = mutableListOf<JSONObject>()
         // Seedha indexOf ghumav, regex nahi: bina-band
         // "<item>" ki bheed (1.5MB seema ke andar) par
@@ -532,6 +541,9 @@ object FeedEngine {
                 )
                 .put("url", link)
                 .put("ts", ts)
+        }
+        if (items.isEmpty() && xml.contains("<item")) {
+            return null
         }
         return items
     }

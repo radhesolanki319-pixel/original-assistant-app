@@ -12,11 +12,13 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.ProviderSnapshot
 import com.radhe.assistant.core.SettingsStore
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.providers.ProviderKind
 import com.radhe.assistant.providers.cleanProviderBaseUrl
 import com.radhe.assistant.providers.isKeyQuotaRefusal
 import com.radhe.assistant.providers.keyPoolOf
 import com.radhe.assistant.providers.providerEndpoint
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -118,12 +120,18 @@ class TranscribeFileTool(
 
     /**
      * Taiyaari ka pin: provider/model/key-kataar ka
-     * nishan + asal file ka canonical raasta. Dabba
-     * khula rehte Settings badle ya link dusri file par
-     * ghum jaye toh purani haan wahan nahi chalegi.
-     * Nishan hash hai, key khud token me kabhi nahi.
+     * nishan + asal file ka canonical raasta + file
+     * ki private snapshot copy ka raasta/hash/aakar.
+     * Pehle pin sirf raasta bandhta tha: dabba khula
+     * rehte file ke andar ka content badal jaye toh
+     * purani haan nayi awaaz par kharcha kar deti
+     * thi. Ab anumati ke samay file ki copy private
+     * jagah ban jati hai aur upload wahi copy hoti
+     * hai — asal file baad me badle toh bhi wahi
+     * jayega jo dikhaya gaya tha. Nishan hash hai,
+     * key khud token me kabhi nahi.
      */
-    private fun pinOf(
+    private fun digestOf(
         argsJson: String,
         snap: ProviderSnapshot
     ): String {
@@ -135,34 +143,285 @@ class TranscribeFileTool(
             snap.kind.name,
             model
         ) + keyPoolOf(snap)
-        val digest = java.security.MessageDigest
+        return java.security.MessageDigest
             .getInstance("SHA-256")
             .digest(material.joinToString("\n")
                 .toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        val path = ToolArgs.string(args, "path").trim()
-        val canonical = Workspace(context).resolve(path)?.path
-            ?: ""
-        return digest + "\n" + canonical
+    }
+
+    private fun canonicalOf(argsJson: String): String {
+        val path = ToolArgs.string(
+            ToolArgs.parse(argsJson), "path"
+        ).trim()
+        return Workspace(context).resolve(path)?.path ?: ""
+    }
+
+    /** Anumati ke samay bani private copy. */
+    private class Snapshot(
+        val file: File,
+        val hash: String,
+        val size: Long,
+        val ext: String,
+        val displayName: String
+    )
+
+    private fun snapshotDir(): File? = try {
+        if (StoreGuard.isSymlink(context.cacheDir)) {
+            null
+        } else {
+            val dir = File(
+                context.cacheDir, "transcribe-snapshots"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            if (dir.isDirectory &&
+                !StoreGuard.isSymlink(dir)
+            ) {
+                dir
+            } else {
+                null
+            }
+        }
+    } catch (ignored: Throwable) {
+        null
+    }
+
+    /**
+     * Snapshot copy banao (seema 25 MB, copy ke saath
+     * hash bhi). Mana ho jaye toh copy peeche reh
+     * sakti hai (mana ka koi callback nahi) — 2 ghante
+     * se purani copy har nayi taiyaari par saaf hogi,
+     * aur cache safai use waise bhi hatati hai.
+     */
+    private fun makeSnapshot(
+        source: File,
+        ext: String
+    ): Snapshot? {
+        val dir = snapshotDir() ?: return null
+        try {
+            val cutoff = System.currentTimeMillis() -
+                2 * 60 * 60_000L
+            var visited = 0
+            java.nio.file.Files.newDirectoryStream(dir.toPath())
+                .use { entries ->
+                    for (entryPath in entries) {
+                        if (++visited > 200) break
+                        val old = entryPath.toFile()
+                        if (old.isFile &&
+                            old.name.startsWith("transcribe-") &&
+                            old.lastModified() < cutoff
+                        ) {
+                            try { old.delete() }
+                            catch (ignored: Throwable) {}
+                        }
+                    }
+                }
+        } catch (ignored: Throwable) {
+        }
+        var copy: File? = null
+        var success = false
+        return try {
+            val target = File.createTempFile(
+                "transcribe-", ".$ext", dir
+            )
+            copy = target
+            val digest = java.security.MessageDigest
+                .getInstance("SHA-256")
+            var total = 0L
+            source.inputStream().use { input ->
+                target.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_AUDIO_BYTES) {
+                            return null
+                        }
+                        digest.update(buffer, 0, read)
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (total == 0L) return null
+            success = true
+            Snapshot(
+                target,
+                digest.digest().joinToString("") {
+                    "%02x".format(it)
+                },
+                total,
+                ext,
+                source.name
+            )
+        } catch (ignored: Throwable) {
+            null
+        } finally {
+            // Nakami par aadhi copy peeche nahi rahegi;
+            // safal copy Snapshot ke saath jayegi,
+            // use bulane wala mitayega.
+            if (!success) {
+                try { copy?.delete() }
+                catch (ignored: Throwable) {}
+            }
+        }
+    }
+
+    /** Upload se thik pehle copy ka aakar+hash jaancho. */
+    private fun verifySnapshot(snapshot: Snapshot): Boolean =
+        try {
+            if (!snapshot.file.isFile ||
+                StoreGuard.isSymlink(snapshot.file) ||
+                snapshot.file.length() != snapshot.size
+            ) {
+                false
+            } else {
+                val digest = java.security.MessageDigest
+                    .getInstance("SHA-256")
+                snapshot.file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        digest.update(buffer, 0, read)
+                    }
+                }
+                digest.digest().joinToString("") {
+                    "%02x".format(it)
+                } == snapshot.hash
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
+
+    /** Sirf apni snapshot copy mitao, ajnabi raasta kabhi nahi. */
+    private fun deleteSnapshot(path: String) {
+        try {
+            val dir = snapshotDir() ?: return
+            val file = File(path)
+            if (file.parentFile?.canonicalPath ==
+                dir.canonicalPath &&
+                file.name.startsWith("transcribe-")
+            ) {
+                file.delete()
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     override suspend fun prepareApproval(
         argsJson: String
-    ): PreparedApproval = try {
-        val snap = settings.providerSnapshot()
-        PreparedApproval(
-            dialogDetail = summaryOf(argsJson, snap),
-            token = pinOf(argsJson, snap)
-        )
-    } catch (error: CancellationException) {
-        throw error
-    } catch (ignored: Throwable) {
-        PreparedApproval(
-            dialogDetail = name,
-            abortResult = "Kaam ki asal baat anumati dabbe " +
-                "ke liye taiyaar nahi ho payi, isliye yeh " +
-                "kaam nahi hua. Dobara koshish karo."
-        )
+    ): PreparedApproval = withContext(Dispatchers.IO) {
+        try {
+            val snap = settings.providerSnapshot()
+            val detail = summaryOf(argsJson, snap)
+            val path = ToolArgs.string(
+                ToolArgs.parse(argsJson), "path"
+            ).trim()
+            // File wali jaanch taiyaari par hi: snapshot
+            // banna hai, isliye file asal me honi chahiye.
+            // Wajah wahi boli jo run deta tha.
+            val fileError: String?
+            val source: File?
+            val ext: String
+            when {
+                path.isEmpty() -> {
+                    fileError = "path khaali hai."
+                    source = null; ext = ""
+                }
+                path.length > 1000 -> {
+                    fileError = "path hadd se lamba hai " +
+                        "(1000 akshar seema)."
+                    source = null; ext = ""
+                }
+                else -> {
+                    val resolved = Workspace(context)
+                        .resolve(path)
+                    when {
+                        resolved == null -> {
+                            fileError = "File workspace ke " +
+                                "bahar hai, mana hai."
+                            source = null; ext = ""
+                        }
+                        !resolved.isFile -> {
+                            fileError = "File nahi mili: " +
+                                PromptFence.strip(path)
+                            source = null; ext = ""
+                        }
+                        MIME_BY_EXT[
+                            resolved.extension.lowercase()
+                        ] == null -> {
+                            fileError = "Yeh audio file nahi " +
+                                "lagti (" + PromptFence.strip(
+                                    resolved.extension.lowercase()
+                                ) + "). mp3/m4a/wav/ogg/webm/" +
+                                "flac chalta hai."
+                            source = null; ext = ""
+                        }
+                        resolved.length() > MAX_AUDIO_BYTES -> {
+                            fileError = "Audio file hadd se " +
+                                "badi hai (" +
+                                (resolved.length() /
+                                    (1024 * 1024)) +
+                                " MB, seema 25 MB). " +
+                                "Chhota tukda bhejo."
+                            source = null; ext = ""
+                        }
+                        resolved.length() == 0L -> {
+                            fileError = "File khaali hai."
+                            source = null; ext = ""
+                        }
+                        else -> {
+                            fileError = null
+                            source = resolved
+                            ext = resolved.extension.lowercase()
+                        }
+                    }
+                }
+            }
+            if (fileError != null || source == null) {
+                return@withContext PreparedApproval(
+                    dialogDetail = detail,
+                    abortResult = fileError
+                        ?: "File nahi mili: " +
+                        PromptFence.strip(path)
+                )
+            }
+            val snapshot = makeSnapshot(source, ext)
+                ?: return@withContext PreparedApproval(
+                    dialogDetail = detail,
+                    abortResult = "File ki copy nahi ban " +
+                        "payi, isliye awaaz-likhai nahi " +
+                        "hui. Dobara koshish karo."
+                )
+            val nameEncoded = android.util.Base64
+                .encodeToString(
+                    snapshot.displayName
+                        .toByteArray(Charsets.UTF_8),
+                    android.util.Base64.NO_WRAP
+                )
+            PreparedApproval(
+                dialogDetail = detail,
+                token = listOf(
+                    digestOf(argsJson, snap),
+                    source.path,
+                    snapshot.file.path,
+                    snapshot.hash,
+                    snapshot.size.toString(),
+                    snapshot.ext,
+                    nameEncoded
+                ).joinToString("\n")
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (ignored: Throwable) {
+            PreparedApproval(
+                dialogDetail = name,
+                abortResult = "Kaam ki asal baat anumati dabbe " +
+                    "ke liye taiyaar nahi ho payi, isliye yeh " +
+                    "kaam nahi hua. Dobara koshish karo."
+            )
+        }
     }
 
     override suspend fun runPrepared(
@@ -170,18 +429,43 @@ class TranscribeFileTool(
         prepared: PreparedApproval
     ): String {
         val snap = settings.providerSnapshot()
-        val token = prepared.token
-        if (token.isNullOrEmpty() ||
-            token != pinOf(argsJson, snap)
+        val parts = prepared.token?.split("\n")
+        val snapshotPath = parts?.getOrNull(2).orEmpty()
+        val size = parts?.getOrNull(4)?.toLongOrNull()
+        if (parts == null || parts.size < 7 ||
+            size == null ||
+            parts[0] != digestOf(argsJson, snap) ||
+            parts[1] != canonicalOf(argsJson)
         ) {
+            if (snapshotPath.isNotEmpty()) {
+                deleteSnapshot(snapshotPath)
+            }
             return "Anumati ke beech provider ya file badal " +
                 "gayi, isliye purani haan yahan nahi " +
                 "chalegi. Dobara koshish karo, nayi " +
                 "anumati lagegi."
         }
-        return runInternal(
-            argsJson, snap, token.substringAfter("\n")
+        val displayName = try {
+            String(
+                android.util.Base64.decode(
+                    parts[6], android.util.Base64.NO_WRAP
+                ),
+                Charsets.UTF_8
+            ).ifBlank { File(snapshotPath).name }
+        } catch (ignored: Throwable) {
+            File(snapshotPath).name
+        }
+        val snapshot = Snapshot(
+            File(snapshotPath), parts[3], size,
+            parts[5], displayName
         )
+        return try {
+            runInternal(argsJson, snap, snapshot)
+        } finally {
+            // Copy ka kaam khatam — safal, fail ya
+            // cancel, private copy peeche nahi rahegi.
+            deleteSnapshot(snapshotPath)
+        }
     }
 
     override suspend fun run(argsJson: String): String =
@@ -190,7 +474,7 @@ class TranscribeFileTool(
     private suspend fun runInternal(
         argsJson: String,
         snap: ProviderSnapshot,
-        pinnedPath: String?
+        pinned: Snapshot?
     ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
@@ -217,33 +501,65 @@ class TranscribeFileTool(
                     "nahi hai. Settings me 'Voice transcription " +
                     "model' bharo, ya model ka naam saath batao."
             }
-            val file = Workspace(context).resolve(path)
-                ?: return@withContext "File workspace ke bahar hai, mana hai."
-            if (pinnedPath != null && file.path != pinnedPath) {
-                return@withContext "Anumati ke beech file badal " +
-                    "gayi, isliye purani haan yahan nahi chalegi."
-            }
-            if (!file.isFile) {
-                return@withContext "File nahi mili: ${PromptFence.strip(path)}"
-            }
-            val ext = file.extension.lowercase()
-            val mime = MIME_BY_EXT[ext]
-                ?: return@withContext "Yeh audio file nahi lagti " +
-                    "(${PromptFence.strip(ext)}). mp3/m4a/wav/ogg/webm/flac chalta hai."
-            if (file.length() > MAX_AUDIO_BYTES) {
-                return@withContext "Audio file hadd se badi hai " +
-                    "(${file.length() / (1024 * 1024)} MB, seema " +
-                    "25 MB). Chhota tukda bhejo."
-            }
-            if (file.length() == 0L) {
-                return@withContext "File khaali hai."
-            }
             val language = ToolArgs.string(args, "language").trim()
             if (language.length > 8) {
                 return@withContext "language code galat hai " +
                     "(jaise hi ya en) — lamba code nahi chalega."
             }
-            try {
+            // Upload hamesha snapshot copy se: anumati
+            // wala raasta taiyaari wali copy laata hai,
+            // seedha run yahi copy banata hai — jaanch
+            // aur upload ke beech asal file badal jaye
+            // toh bhi jaanchi hui awaaz hi jayegi.
+            val uploadFile: File
+            val uploadName: String
+            val mime: String
+            var ownSnapshot: Snapshot? = null
+            if (pinned != null) {
+                mime = MIME_BY_EXT[pinned.ext]
+                    ?: return@withContext "Yeh audio file " +
+                        "nahi lagti (" +
+                        PromptFence.strip(pinned.ext) +
+                        "). mp3/m4a/wav/ogg/webm/flac " +
+                        "chalta hai."
+                // Upload se thik pehle aakar+hash:
+                // copy beech me badli ho toh purani
+                // haan uspar nahi chalegi.
+                if (!verifySnapshot(pinned)) {
+                    return@withContext "Anumati ke beech " +
+                        "file badal gayi, isliye purani " +
+                        "haan yahan nahi chalegi. Dobara " +
+                        "koshish karo, nayi anumati lagegi."
+                }
+                uploadFile = pinned.file
+                uploadName = pinned.displayName
+            } else {
+                val file = Workspace(context).resolve(path)
+                    ?: return@withContext "File workspace ke bahar hai, mana hai."
+                if (!file.isFile) {
+                    return@withContext "File nahi mili: ${PromptFence.strip(path)}"
+                }
+                val ext = file.extension.lowercase()
+                mime = MIME_BY_EXT[ext]
+                    ?: return@withContext "Yeh audio file nahi lagti " +
+                        "(${PromptFence.strip(ext)}). mp3/m4a/wav/ogg/webm/flac chalta hai."
+                if (file.length() > MAX_AUDIO_BYTES) {
+                    return@withContext "Audio file hadd se badi hai " +
+                        "(${file.length() / (1024 * 1024)} MB, seema " +
+                        "25 MB). Chhota tukda bhejo."
+                }
+                if (file.length() == 0L) {
+                    return@withContext "File khaali hai."
+                }
+                val made = makeSnapshot(file, ext)
+                    ?: return@withContext "File ki copy nahi " +
+                        "ban payi, isliye awaaz-likhai nahi " +
+                        "hui. Dobara koshish karo."
+                ownSnapshot = made
+                uploadFile = made.file
+                uploadName = made.displayName
+            }
+            return@withContext try {
                 // Key kataar: asal key, phir backup pool.
                 // Agli key sirf saaf key/quota mana par —
                 // safal jawab aa chuka ho (kharcha lag
@@ -258,8 +574,10 @@ class TranscribeFileTool(
                     val builder = MultipartBody.Builder()
                         .setType(MultipartBody.FORM)
                         .addFormDataPart(
-                            "file", file.name,
-                            file.asRequestBody(mime.toMediaType())
+                            "file", uploadName,
+                            uploadFile.asRequestBody(
+                                mime.toMediaType()
+                            )
                         )
                         .addFormDataPart("model", model)
                     if (language.isNotEmpty()) {
@@ -390,6 +708,8 @@ class TranscribeFileTool(
                         )
                     )
                         .ifBlank { error.javaClass.simpleName }
+            } finally {
+                ownSnapshot?.let { deleteSnapshot(it.file.path) }
             }
         }
 

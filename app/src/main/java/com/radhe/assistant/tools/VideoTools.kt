@@ -74,14 +74,23 @@ class VideoGenerateTool(
     override val description =
         "Prompt se chhota video banao aur workspace/videos me " +
             "rakho, phir play_video se dikhao. User video banane " +
-            "ko kahe tabhi use karo; samay lag sakta hai."
+            "ko kahe tabhi use karo; samay lag sakta hai. " +
+            "Pehle bana video laana ho toh prompt ki jagah " +
+            "resume_id me wahi id do — naya video nahi banega."
+    // prompt required nahi: resume_id akela bhi asal
+    // raasta hai (run dono me se ek lazmi jaanchta
+    // hai). Pehle schema prompt maangta tha, isliye
+    // resume wala call aakar me hi atak sakta tha ya
+    // model khaali prompt bhar deta tha. Anumati pin
+    // resume_id ko pehle se bandhta hai (pinOf +
+    // summaryOf dono resume raasta dekhte hain).
     override val parametersJson =
         """{"type":"object","properties":{""" +
-            """"prompt":{"type":"string","description":"Video kaisa ho"},""" +
+            """"prompt":{"type":"string","description":"Video kaisa ho (resume_id ho toh khaali chhodo)"},""" +
+            """"resume_id":{"type":"string","description":"Pehle bane video ki id — wahi video laana ho toh prompt ki jagah yahi do"},""" +
             """"seconds":{"type":"integer","description":"4, 8 ya 12"},""" +
             """"size":{"type":"string","enum":["720x1280","1280x720"]},""" +
-            """"model":{"type":"string","description":"Empty = Settings video model"}},""" +
-            """"required":["prompt"]}"""
+            """"model":{"type":"string","description":"Empty = Settings video model"}}}"""
     override val needsApproval = true
 
     // Har prompt alag — yaad wali haan nahi, poora prompt
@@ -498,13 +507,36 @@ class VideoGenerateTool(
                 // Turn ruka ho toh taiyaar video bhi
                 // laane nahi jayenge.
                 currentCoroutineContext().ensureActive()
-                var downloadOutcome = download(base, jobKey, id)
-                if (downloadOutcome.file == null) {
-                    // Taiyaar video laane me ek jhatka aaye
-                    // toh ek aur koshish — paisa kata hua
-                    // kaam ek network galti par na chhute.
-                    currentCoroutineContext().ensureActive()
-                    downloadOutcome = download(base, jobKey, id)
+                // Download phase ki kul ghadi: har koshish
+                // apni 300s seema leti thi, do koshish
+                // matlab 10 minute tak atka turn. Ab dono
+                // koshish ek hi deadline ke andar hain.
+                val downloadDeadlineMs =
+                    android.os.SystemClock.elapsedRealtime() +
+                        DOWNLOAD_DEADLINE_MS
+                var downloadOutcome = download(
+                    base, jobKey, id, downloadDeadlineMs
+                )
+                if (downloadOutcome.file == null &&
+                    downloadOutcome.retryable
+                ) {
+                    // Taiyaar video laane me network/5xx
+                    // jhatka aaye toh ek aur koshish —
+                    // paisa kata hua kaam ek jhatke par na
+                    // chhute. Pakki nakami (hadd se bada,
+                    // mp4 nahi, 404 jaisi) par dobara
+                    // laana wahi natija dega aur samay/
+                    // bandwidth dono khayega — woh retry
+                    // nahi hogi. Deadline bachi ho tabhi.
+                    val remainingMs = downloadDeadlineMs -
+                        android.os.SystemClock.elapsedRealtime()
+                    if (remainingMs > 5_000L) {
+                        currentCoroutineContext().ensureActive()
+                        downloadOutcome = download(
+                            base, jobKey, id,
+                            downloadDeadlineMs
+                        )
+                    }
                 }
                 val file = downloadOutcome.file
                     ?: return@withContext "Video taiyaar tha par " +
@@ -543,7 +575,12 @@ class VideoGenerateTool(
 
     private class DownloadOutcome(
         val file: File?,
-        val error: String = "Server se jawab nahi aaya."
+        val error: String = "Server se jawab nahi aaya.",
+        // Dobara koshish ka matlab hai ya nahi: sirf
+        // network jhatka / 5xx (aur khaali jawab) par
+        // true. Hadd se bada, mp4-nahi, 404 jaisi pakki
+        // nakami par false — retry wahi dega.
+        val retryable: Boolean = false
     )
 
     /**
@@ -651,7 +688,8 @@ class VideoGenerateTool(
     private suspend fun download(
         base: String,
         apiKey: String,
-        id: String
+        id: String,
+        deadlineMs: Long
     ): DownloadOutcome {
         // Raasta query se pehle judega
         // (providerEndpoint dekho).
@@ -695,7 +733,24 @@ class VideoGenerateTool(
                 null, "Video ke liye khaali naam nahi mila."
             )
         }
-        val httpCall = http.newCall(builder.build())
+        // Is koshish ki callTimeout bachi hui kul
+        // deadline se zyada nahi hogi.
+        val remainingMs = deadlineMs -
+            android.os.SystemClock.elapsedRealtime()
+        if (remainingMs <= 0L) {
+            try { part.delete() } catch (ignored: Throwable) {}
+            try { file.delete() } catch (ignored: Throwable) {}
+            return DownloadOutcome(
+                null, "Video laane ka samay khatam ho gaya."
+            )
+        }
+        val client = http.newBuilder()
+            .callTimeout(
+                minOf(300_000L, remainingMs),
+                TimeUnit.MILLISECONDS
+            )
+            .build()
+        val httpCall = client.newCall(builder.build())
         // Turn ruke toh download bhi band: blocking read
         // sirf coroutine cancel se nahi rukta tha.
         val cancelHandle = currentCoroutineContext()[Job]
@@ -705,16 +760,23 @@ class VideoGenerateTool(
                 }
             }
         var kept = false
+        // Network phase: jawab aana/padhna. Uske baad
+        // ki galti (rename/copy jaisi sthaniya) retry
+        // se nahi sudhregi, isliye catch me yahi jhanda
+        // retryable tay karega.
+        var networkPhase = true
         return try {
             httpCall.execute().use { response ->
                 if (!response.isSuccessful) {
                     return DownloadOutcome(
-                        null, "Server ne ${response.code} diya."
+                        null, "Server ne ${response.code} diya.",
+                        retryable = response.code in 500..599
                     )
                 }
                 val stream = response.body?.byteStream()
                     ?: return DownloadOutcome(
-                        null, "Server ne khaali jawab diya."
+                        null, "Server ne khaali jawab diya.",
+                        retryable = true
                     )
                 // Naam pakka karne ke baad part link se
                 // badal gaya ho toh likhai link ke paar
@@ -758,6 +820,7 @@ class VideoGenerateTool(
                         "Jo aaya woh mp4 video nahi lagta, nahi rakha."
                     )
                 }
+                networkPhase = false
                 // Ruka turn aadha/taiyaar file nahi chhodega.
                 currentCoroutineContext().ensureActive()
                 if (!part.renameTo(file)) {
@@ -787,7 +850,8 @@ class VideoGenerateTool(
             DownloadOutcome(
                 null,
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                    .ifBlank { error.javaClass.simpleName }
+                    .ifBlank { error.javaClass.simpleName },
+                retryable = networkPhase
             )
         } finally {
             try { cancelHandle?.dispose() } catch (ignored: Throwable) {}
@@ -875,6 +939,11 @@ class VideoGenerateTool(
         private const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
         private const val POLL_MS = 10_000L
         private const val MAX_WAIT_MS = 5 * 60_000L
+        // Download phase ki kul seema (dono koshish
+        // milakar) — ek koshish ki 300s callTimeout se
+        // thoda zyada, taaki tez fail par retry bache
+        // par dheemi do koshish turn na phansayein.
+        private const val DOWNLOAD_DEADLINE_MS = 6 * 60_000L
 
         private val http: OkHttpClient by lazy {
             OkHttpClient.Builder()

@@ -121,8 +121,12 @@ object CrashRecorder {
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )
+        // Password me @ ho toh userinfo authority ke
+        // aakhri @ par khatam hota hai — pehle @ par
+        // rukne se baaki password bach jata tha.
+        // Authority pehle / ? # par khatam hoti hai.
         s = s.replace(
-            Regex("(?i)(https?://)[^/\\s@]+@"), "$1***@"
+            Regex("(?i)(https?://)[^/\\s?#]+@"), "$1***@"
         )
         s = s.replace(
             Regex(

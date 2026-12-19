@@ -1083,20 +1083,66 @@ class SettingsStore(context: Context) {
                 val clean = value.trim()
                 if (clean.isNotBlank()) {
                     val old = vault.get(KeyVault.SLOT_TELEGRAM)
-                    // Tijori likhai fail ho (bada chipkaya
-                    // text / Keystore galti) toh purana
-                    // token hi bacha hai — pairing/cursor
-                    // tab mat mitao, warna malik bina
-                    // wajah dobara pair karega aur wajah
-                    // dikhegi nahi.
-                    val saved = vault.put(
-                        clean, KeyVault.SLOT_TELEGRAM
-                    )
-                    if (saved && old.isNotBlank() &&
-                        old != clean
-                    ) {
-                        telegramOffset = 0L
+                    // Pairing/cursor PEHLE saaf, token
+                    // baad me: pehle token likhkar reset
+                    // karte the — beech me process mare
+                    // toh naya bot purane malik ke saath
+                    // disk par bach jata tha. Purana token
+                    // khaali ho par malik pada ho (aadha
+                    // reset/clear) toh bhi reset lazmi hai,
+                    // warna wahi malik naye bot par
+                    // chadh jata. Wahi token dobara save
+                    // par kuch nahi badalta.
+                    val needsReset = old != clean &&
+                        (old.isNotBlank() ||
+                            telegramAllowedChatId != 0L)
+                    if (!needsReset) {
+                        vault.put(clean, KeyVault.SLOT_TELEGRAM)
+                    } else {
+                        val snapKeys = listOf(
+                            KEY_TELEGRAM_CHAT,
+                            KEY_TELEGRAM_OFFSET
+                        )
+                        val snap = snapshotPrefs(snapKeys)
+                        val cursorOk = try {
+                            prefs.edit()
+                                .putLong(KEY_TELEGRAM_OFFSET, 0L)
+                                .commit()
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                        if (!cursorOk) {
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
                         resetTelegramPairing()
+                        if (telegramAllowedChatId != 0L) {
+                            // Reset disk par pakka nahi
+                            // hua — purana malik naye bot
+                            // par le jaane se behtar token
+                            // hi na badlo.
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
+                        val saved = vault.put(
+                            clean, KeyVault.SLOT_TELEGRAM
+                        )
+                        // Tijori likhai fail aur purana
+                        // token waisa ka waisa bacha ho
+                        // toh pairing/cursor wapas — malik
+                        // bina wajah dobara pair na kare.
+                        // (Pair code badal chuka hoga;
+                        // malik pada hai, code ki zaroorat
+                        // nahi.) Purana token khaali tha
+                        // toh reset waisa hi rahega: pada
+                        // malik kisi bot ka tha hi nahi.
+                        if (!saved && old.isNotBlank() &&
+                            vault.get(
+                                KeyVault.SLOT_TELEGRAM
+                            ) == old
+                        ) {
+                            restorePrefs(snapKeys, snap)
+                        }
                     }
                 }
             }
@@ -1200,20 +1246,56 @@ class SettingsStore(context: Context) {
                 val clean = value.trim()
                 if (clean.isNotBlank()) {
                     val old = vault.get(KeyVault.SLOT_DISCORD)
-                    // Tijori likhai fail ho toh purana
-                    // token hi bacha hai — pairing/
-                    // cursor tab mat mitao.
-                    val saved = vault.put(
-                        clean, KeyVault.SLOT_DISCORD
-                    )
-                    // Naya bot = nayi pairing, purana
-                    // cursor bhi saaf.
-                    if (saved && old.isNotBlank() &&
-                        old != clean
-                    ) {
-                        discordLastMessageId = ""
-                        discordBaselineDone = false
+                    // Telegram wala hi kram: pairing/
+                    // cursor PEHLE saaf, token baad me —
+                    // beech me process mare toh naya bot
+                    // purane malik ke saath nahi bachega.
+                    // Purana token khaali par malik pada
+                    // ho toh bhi reset lazmi hai.
+                    val needsReset = old != clean &&
+                        (old.isNotBlank() ||
+                            discordOwnerId.isNotBlank())
+                    if (!needsReset) {
+                        vault.put(clean, KeyVault.SLOT_DISCORD)
+                    } else {
+                        val snapKeys = listOf(
+                            KEY_DISCORD_OWNER,
+                            KEY_DISCORD_LAST,
+                            KEY_DISCORD_BASELINE
+                        )
+                        val snap = snapshotPrefs(snapKeys)
+                        val cursorOk = try {
+                            prefs.edit()
+                                .putString(KEY_DISCORD_LAST, "")
+                                .putBoolean(
+                                    KEY_DISCORD_BASELINE, false
+                                )
+                                .commit()
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                        if (!cursorOk) {
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
                         resetDiscordPairing()
+                        if (discordOwnerId.isNotBlank()) {
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
+                        val saved = vault.put(
+                            clean, KeyVault.SLOT_DISCORD
+                        )
+                        // Likhai fail + purana token waisa
+                        // ka waisa = pairing/cursor wapas
+                        // (pair code badal chuka hoga).
+                        if (!saved && old.isNotBlank() &&
+                            vault.get(
+                                KeyVault.SLOT_DISCORD
+                            ) == old
+                        ) {
+                            restorePrefs(snapKeys, snap)
+                        }
                     }
                 }
             }
@@ -1351,20 +1433,56 @@ class SettingsStore(context: Context) {
                 val clean = value.trim()
                 if (clean.isNotBlank()) {
                     val old = vault.get(KeyVault.SLOT_SLACK)
-                    // Tijori likhai fail ho toh purana
-                    // token hi bacha hai — pairing/
-                    // cursor tab mat mitao.
-                    val saved = vault.put(
-                        clean, KeyVault.SLOT_SLACK
-                    )
-                    // Naya bot = nayi pairing, purana
-                    // cursor bhi saaf.
-                    if (saved && old.isNotBlank() &&
-                        old != clean
-                    ) {
-                        slackLastTs = ""
-                        slackBaselineDone = false
+                    // Telegram wala hi kram: pairing/
+                    // cursor PEHLE saaf, token baad me —
+                    // beech me process mare toh naya bot
+                    // purane malik ke saath nahi bachega.
+                    // Purana token khaali par malik pada
+                    // ho toh bhi reset lazmi hai.
+                    val needsReset = old != clean &&
+                        (old.isNotBlank() ||
+                            slackOwnerId.isNotBlank())
+                    if (!needsReset) {
+                        vault.put(clean, KeyVault.SLOT_SLACK)
+                    } else {
+                        val snapKeys = listOf(
+                            KEY_SLACK_OWNER,
+                            KEY_SLACK_LAST,
+                            KEY_SLACK_BASELINE
+                        )
+                        val snap = snapshotPrefs(snapKeys)
+                        val cursorOk = try {
+                            prefs.edit()
+                                .putString(KEY_SLACK_LAST, "")
+                                .putBoolean(
+                                    KEY_SLACK_BASELINE, false
+                                )
+                                .commit()
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                        if (!cursorOk) {
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
                         resetSlackPairing()
+                        if (slackOwnerId.isNotBlank()) {
+                            restorePrefs(snapKeys, snap)
+                            return@synchronized
+                        }
+                        val saved = vault.put(
+                            clean, KeyVault.SLOT_SLACK
+                        )
+                        // Likhai fail + purana token waisa
+                        // ka waisa = pairing/cursor wapas
+                        // (pair code badal chuka hoga).
+                        if (!saved && old.isNotBlank() &&
+                            vault.get(
+                                KeyVault.SLOT_SLACK
+                            ) == old
+                        ) {
+                            restorePrefs(snapKeys, snap)
+                        }
                     }
                 }
             }
@@ -2130,11 +2248,20 @@ class SettingsStore(context: Context) {
     /** Sach = likh gaya. Switch jhootha ON/OFF na bole,
      *  isliye caller natija jaanch sakta hai. */
     fun setPowerEnabled(powerId: String, enabled: Boolean): Boolean =
-        try {
-            prefs.edit().putBoolean(KEY_POWER_PREFIX + powerId, enabled)
-                .commit()
-        } catch (ignored: Throwable) {
-            false
+        synchronized(SHARED_LOCK) {
+            // Commit fail par bhi memory badal chuki
+            // hoti hai — purani haalat wapas, warna
+            // band ki power is process me band aur
+            // restart par chalu (ya ulta) dikhti.
+            val key = KEY_POWER_PREFIX + powerId
+            val snap = snapshotPrefs(listOf(key))
+            val ok = try {
+                prefs.edit().putBoolean(key, enabled).commit()
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!ok) restorePrefs(listOf(key), snap)
+            ok
         }
 
     /**
@@ -2279,46 +2406,123 @@ class SettingsStore(context: Context) {
     /** Bot token mitao = darwaza band. Pairing/cursor bhi
      *  saaf, warna dusra bot jodne par purana malik/cursor
      *  naye bot par chadh jata (token-badalne wala niyam). */
+    // Teeno clear me kram ek hi: pairing/cursor PEHLE
+    // saaf (commit se), token baad me. Pehle token
+    // mitakar reset karte the — beech me process mare
+    // toh khaali token ke saath purana malik pada
+    // rehta aur agla bot use bina pair kiye le leta.
+    // Mitana fail ho aur purana token waisa ka waisa
+    // bacha ho toh pairing/cursor wapas (pair code
+    // badal chuka hoga; malik pada hai toh code ki
+    // zaroorat nahi).
+
     fun clearTelegramToken(): Boolean =
         synchronized(SHARED_LOCK) {
-            // Mitana + pairing saaf ek hi taale me:
-            // beech me naya token/pairing ghus kar
-            // aadha reset na khaye.
+            val old = vault.get(KeyVault.SLOT_TELEGRAM)
+            val snapKeys = listOf(
+                KEY_TELEGRAM_CHAT, KEY_TELEGRAM_OFFSET
+            )
+            val snap = snapshotPrefs(snapKeys)
+            val cursorOk = try {
+                prefs.edit()
+                    .putLong(KEY_TELEGRAM_OFFSET, 0L)
+                    .commit()
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!cursorOk) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
+            resetTelegramPairing()
+            if (telegramAllowedChatId != 0L) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
             if (!clearSecret(KeyVault.SLOT_TELEGRAM)) {
+                if (old.isNotBlank() &&
+                    vault.get(KeyVault.SLOT_TELEGRAM) == old
+                ) {
+                    restorePrefs(snapKeys, snap)
+                }
                 false
             } else {
-                telegramOffset = 0L
-                resetTelegramPairing()
                 telegramBotToken.isBlank()
             }
         }
 
     fun clearDiscordToken(): Boolean =
         synchronized(SHARED_LOCK) {
-            // Mitana + pairing saaf ek hi taale me:
-            // beech me naya token/pairing ghus kar
-            // aadha reset na khaye.
+            val old = vault.get(KeyVault.SLOT_DISCORD)
+            val snapKeys = listOf(
+                KEY_DISCORD_OWNER,
+                KEY_DISCORD_LAST,
+                KEY_DISCORD_BASELINE
+            )
+            val snap = snapshotPrefs(snapKeys)
+            val cursorOk = try {
+                prefs.edit()
+                    .putString(KEY_DISCORD_LAST, "")
+                    .putBoolean(KEY_DISCORD_BASELINE, false)
+                    .commit()
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!cursorOk) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
+            resetDiscordPairing()
+            if (discordOwnerId.isNotBlank()) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
             if (!clearSecret(KeyVault.SLOT_DISCORD)) {
+                if (old.isNotBlank() &&
+                    vault.get(KeyVault.SLOT_DISCORD) == old
+                ) {
+                    restorePrefs(snapKeys, snap)
+                }
                 false
             } else {
-                discordLastMessageId = ""
-                discordBaselineDone = false
-                resetDiscordPairing()
                 discordBotToken.isBlank()
             }
         }
 
     fun clearSlackToken(): Boolean =
         synchronized(SHARED_LOCK) {
-            // Mitana + pairing saaf ek hi taale me:
-            // beech me naya token/pairing ghus kar
-            // aadha reset na khaye.
+            val old = vault.get(KeyVault.SLOT_SLACK)
+            val snapKeys = listOf(
+                KEY_SLACK_OWNER,
+                KEY_SLACK_LAST,
+                KEY_SLACK_BASELINE
+            )
+            val snap = snapshotPrefs(snapKeys)
+            val cursorOk = try {
+                prefs.edit()
+                    .putString(KEY_SLACK_LAST, "")
+                    .putBoolean(KEY_SLACK_BASELINE, false)
+                    .commit()
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!cursorOk) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
+            resetSlackPairing()
+            if (slackOwnerId.isNotBlank()) {
+                restorePrefs(snapKeys, snap)
+                return@synchronized false
+            }
             if (!clearSecret(KeyVault.SLOT_SLACK)) {
+                if (old.isNotBlank() &&
+                    vault.get(KeyVault.SLOT_SLACK) == old
+                ) {
+                    restorePrefs(snapKeys, snap)
+                }
                 false
             } else {
-                slackLastTs = ""
-                slackBaselineDone = false
-                resetSlackPairing()
                 slackBotToken.isBlank()
             }
         }
@@ -2728,12 +2932,22 @@ class SettingsStore(context: Context) {
      * toh kuch nahi badalta.
      */
     fun useChatGptFirst(): Boolean = synchronized(SHARED_LOCK) {
+        // Commit fail par bhi memory badal chuki hoti
+        // hai — purana provider/pata/model wapas, warna
+        // is process me ChatGPT pehla dimag dikhta aur
+        // restart par purana (stored chunav aadha
+        // badla hua).
+        val snapKeys = listOf(
+            KEY_PROVIDER_URL, KEY_PROVIDER_KIND, KEY_MODEL
+        )
+        var snap: Map<String, Any?>? = null
         try {
             if (!isChatGptLoggedIn()) {
                 return@synchronized false
             }
             val chosen = chatGptModel().ifBlank { "gpt-5.5" }
-            prefs.edit()
+            snap = snapshotPrefs(snapKeys)
+            val ok = prefs.edit()
                 .putString(
                     KEY_PROVIDER_URL, "https://api.openai.com/v1"
                 )
@@ -2743,7 +2957,10 @@ class SettingsStore(context: Context) {
                 )
                 .putString(KEY_MODEL, chosen)
                 .commit()
+            if (!ok) restorePrefs(snapKeys, snap)
+            ok
         } catch (ignored: Throwable) {
+            snap?.let { restorePrefs(snapKeys, it) }
             false
         }
     }
@@ -2794,10 +3011,16 @@ class SettingsStore(context: Context) {
                 if (vault.get().isBlank()) {
                     vault.put(plain)
                 }
-                // Tijori me wahi key pakki ho tabhi saadi copy
-                // mitao — likhai fail ho toh key kho nahi jayegi,
-                // agli baar migration phir koshish karega.
-                if (vault.get() == plain) {
+                // Tijori me koi bhi key pakki ho toh saadi
+                // copy mitao: tijori wali hi asal hai.
+                // Pehle sirf wahi key hone par mit-ti thi
+                // — tijori me alag (nayi) key ho toh purani
+                // saadi key prefs me hamesha padi rehti
+                // thi. Sirf tijori ab bhi khaali ho
+                // (likhai fail) tab saadi copy rakho,
+                // agli baar migration phir koshish karega
+                // aur key khoyegi nahi.
+                if (vault.get().isNotBlank()) {
                     // Commit: apply kho jaye aur beech me
                     // nayi key lag jaye toh purani saadi
                     // key prefs me hamesha padi rehti thi

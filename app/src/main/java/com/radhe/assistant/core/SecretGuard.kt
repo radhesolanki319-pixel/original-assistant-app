@@ -9,6 +9,50 @@ package com.radhe.assistant.core
  */
 object SecretGuard {
 
+    // Base64-aakar ka rahasya (+ / = wala): pehle jaal
+    // me + / bahar the, isliye aisi key tukdo me toot
+    // kar nikal jati thi. Seema-jaanch: token kisi bade
+    // naam/raaste ke beech se shuru na ho (akshar, + /,
+    // ., -, _ ke seedha baad wala tukda usi naam ka
+    // hissa hai — URL ka "com/<raasta>" aise hi bachta
+    // hai). = ke baad wala mulya phir bhi pakda jayega.
+    private val BASE64_TOKEN = Regex(
+        "(?<![A-Za-z0-9+/._-])[A-Za-z0-9+/]{32,}={0,2}" +
+            "(?![A-Za-z0-9+/=])"
+    )
+
+    /**
+     * Base64 token asal me rahasya-aakar hai kya: ank,
+     * bada aur chhota akshar teeno lazmi (aam shabd/
+     * slug/UUID isse bachte hain — UUID ke tukde -
+     * se tootte hain, slug me bada akshar nahi hota).
+     * URL/raasta bhi bachana hai: / se shuru ya //
+     * wala tukda pata hai; kai / wale chhote-tukdo
+     * wale raaste (src/main/java/...) bhi nahi katega
+     * — par + ya = padding ho toh woh raasta nahi,
+     * base64 hi hai. Ek / wala lamba tukda rahasya
+     * mana jayega (raaste se alag pehchan mumkin nahi).
+     */
+    private fun isBase64Secret(token: String): Boolean {
+        if (!token.any { it.isDigit() } ||
+            !token.any { it.isUpperCase() } ||
+            !token.any { it.isLowerCase() }
+        ) {
+            return false
+        }
+        if (token.startsWith("/") || "//" in token) {
+            return false
+        }
+        val slashes = token.count { it == '/' }
+        if (slashes >= 2 && '+' !in token &&
+            !token.endsWith("=") &&
+            token.split('/').all { it.length <= 24 }
+        ) {
+            return false
+        }
+        return true
+    }
+
     fun looksSecret(line: String): Boolean {
         val lower = line.lowercase()
         val banned = listOf(
@@ -63,6 +107,15 @@ object SecretGuard {
                     "eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}|" +
                     "bearer\\s+[A-Za-z0-9._-]{16,})"
             ).containsMatchIn(line)
+        ) {
+            return true
+        }
+        // Base64-aakar (+ / = wala) bhi rahasya hai —
+        // raasta/URL bachane ki shartein isBase64Secret
+        // me hain.
+        if (BASE64_TOKEN.findAll(line).any {
+                isBase64Secret(it.value)
+            }
         ) {
             return true
         }
@@ -159,8 +212,12 @@ object SecretGuard {
                     "awsaccesskeyid|hmac)=)[^&\\s\"']+"
             ), "$1***"
         )
+        // Password me @ ho toh userinfo authority ke
+        // aakhri @ par khatam hota hai — pehle @ par
+        // rukne se baaki password bach jata tha.
+        // Authority pehle / ? # par khatam hoti hai.
         s = s.replace(
-            Regex("(?i)(https?://)[^/\\s@]+@"), "$1***@"
+            Regex("(?i)(https?://)[^/\\s?#]+@"), "$1***@"
         )
         s = s.replace(
             Regex("(?i)bot\\d{6,}:[A-Za-z0-9_-]{20,}"), "bot***"
@@ -207,6 +264,16 @@ object SecretGuard {
                 "***"
             } else {
                 token
+            }
+        }
+        // Base64-aakar (+ / = wala) bina naam ke bhi:
+        // ank+bada+chhota akshar teeno hon tabhi, aur
+        // URL/raasta isBase64Secret ki sharton se bache.
+        s = s.replace(BASE64_TOKEN) { match ->
+            if (isBase64Secret(match.value)) {
+                "***"
+            } else {
+                match.value
             }
         }
         // looksSecret wala aam jaal scrub me bhi: 32+

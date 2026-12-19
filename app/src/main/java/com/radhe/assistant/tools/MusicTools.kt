@@ -110,6 +110,12 @@ class MusicControlTool(
     @Volatile
     private var revokedHit: Boolean = false
 
+    // Is run me Lark asal me khula ya nahi — nakami
+    // ka jawab isi par imaandar hoga ("Lark khola"
+    // tabhi jab khula ho).
+    @Volatile
+    private var larkOpened: Boolean = false
+
     // Ek hi instance par ek samay par ek run: chat
     // wala tool singleton hai aur MCP wahi registry
     // use karta hai — dusra run pehle ki ghadi/nishan
@@ -130,6 +136,7 @@ class MusicControlTool(
         deadlineHit = false
         revokedHit = false
         firedSideEffect = false
+        larkOpened = false
     }
 
     private fun remainingMs(): Long =
@@ -912,11 +919,19 @@ class MusicControlTool(
                 "dabaa do, aur Settings me Jenna ki " +
                 "notification anumati band karke phir " +
                 "chalu karo."
-        } else {
+        } else if (larkOpened) {
             "Lark Player khola, par gaana shuru nahi " +
                 "hua 🫠 Ek baar Lark me apni playlist " +
                 "wala gaana dabaa do, fir play, pause, " +
                 "agla, pichhla sab main kar dungi."
+        } else {
+            // Lark khula hi nahi — "khola" bolna jhooth
+            // tha. Asal haalat wahi bolo.
+            "Lark Player khul hi nahi paya, isliye " +
+                "gaana shuru nahi hua 🫠 Ek baar Lark " +
+                "khol kar apni playlist wala gaana " +
+                "dabaa do, fir play, pause, agla, " +
+                "pichhla sab main kar dungi."
         }
     }
 
@@ -1050,8 +1065,25 @@ class MusicControlTool(
         if (tapPlayInLark()) {
             if (awaitPlaying(null, 2500)) return true
         }
-        // 5) Aakhri koshish: media-button dabav.
+        // 5) Aakhri koshish: media-button dabav — par
+        // sirf tab jab dabav ka nishana Lark pakka ho.
+        // Aam dispatchMediaKeyEvent aakhri baje app ko
+        // jata hai: Lark ka session hi na ho, ya dusra
+        // app bajne ki haalat me ho, toh yeh kadam
+        // dusra app baja sakta tha (roz wali playlist
+        // ki jagah kuch aur). Lark session maujood ho
+        // aur koi dusra app bajne ki haalat me na ho,
+        // tabhi yeh kadam chalega; warna chhod do —
+        // imaandar nakami upar wala dega.
         if (!fireAllowed(2_000L)) return false
+        val allSessions = sessions()
+        val larkIsTarget =
+            allSessions.any { it.packageName == LARK_PACKAGE } &&
+                allSessions.none {
+                    it.packageName != LARK_PACKAGE &&
+                        isAudibleState(it)
+                }
+        if (!larkIsTarget) return false
         mediaButton("play")
         return awaitPlaying(null, 2000)
     }
@@ -1359,6 +1391,7 @@ class MusicControlTool(
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             firedSideEffect = true
             context.startActivity(launch)
+            larkOpened = true
             true
         } catch (ignored: Throwable) {
             false

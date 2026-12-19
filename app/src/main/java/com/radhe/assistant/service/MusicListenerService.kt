@@ -192,20 +192,28 @@ class MusicListenerService : NotificationListenerService() {
                     // foreground-steal) aur gaana bhi
                     // nahi bajta tha.
                     val notif = sbn.notification
-                    val isMedia =
+                    // Asal media pehchan alag, sirf
+                    // title-match alag: pehle "tap to
+                    // play" title wali koi bhi
+                    // notification (promo/download bhi)
+                    // media maan li jati thi aur uska
+                    // contentIntent dab jata tha — galat
+                    // page saamne, gaana phir bhi nahi.
+                    val isTransport =
                         notif.category ==
                             android.app.Notification
                                 .CATEGORY_TRANSPORT ||
                         notif.extras?.containsKey(
                             android.app.Notification
                                 .EXTRA_MEDIA_SESSION
-                        ) == true ||
-                        (notif.extras?.getString(
+                        ) == true
+                    val titleMatch =
+                        notif.extras?.getString(
                             android.app.Notification.EXTRA_TITLE
                         )?.contains(
                             "tap to play", ignoreCase = true
-                        ) == true)
-                    if (!isMedia) continue
+                        ) == true
+                    if (!isTransport && !titleMatch) continue
                     val actions = notif.actions
                     // Exact-ish play: "Play next" jaisa
                     // action asal play ki jagah skip
@@ -216,8 +224,19 @@ class MusicListenerService : NotificationListenerService() {
                         title.equals("play", true) ||
                             title.equals("tap to play", true)
                     }
+                    // Title-match akela ho toh sirf asal
+                    // play action chalega, contentIntent
+                    // kabhi nahi. contentIntent wala
+                    // raasta sirf pakki media
+                    // (transport/session) notification ka
+                    // hai — Lark ki "Tap to play" wali
+                    // asal notification wahi hoti hai.
                     val intent = play?.actionIntent
-                        ?: notif.contentIntent
+                        ?: (if (isTransport) {
+                            notif.contentIntent
+                        } else {
+                            null
+                        })
                         ?: continue
                     try {
                         intent.send()

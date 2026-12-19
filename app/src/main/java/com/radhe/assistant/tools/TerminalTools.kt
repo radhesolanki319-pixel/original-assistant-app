@@ -60,9 +60,11 @@ class TerminalRunTool(context: Context) : Tool {
             "getprop) — there is NO Python, Node, git or package " +
             "manager. The user approves every command and sees it " +
             "first. Output is capped; long commands time out. " +
-            "Jobs started with & inside the command are waited " +
-            "for and stopped with it — nothing keeps running " +
-            "hidden. Prefer the file tools for reading/writing " +
+            "Jobs started with & inside the command are normally " +
+            "waited for and stopped with it, but a process that " +
+            "deliberately detaches itself (double-fork) can " +
+            "outlive the command — do not claim nothing is " +
+            "left running. Prefer the file tools for reading/writing " +
             "files. For a long job set background=true and poll " +
             "process_output; stop it with process_kill."
 
