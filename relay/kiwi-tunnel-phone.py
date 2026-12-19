@@ -20,6 +20,8 @@ class WS:
             d = sock.recv(4096)
             if not d: raise OSError("relay band")
             buf += d
+            if len(buf) > 16384:
+                raise OSError("relay header bahut lamba")
         head, self.buf = buf.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise OSError("relay mana: " + head.split(b"\r\n")[0].decode(errors="ignore"))
@@ -40,12 +42,25 @@ class WS:
             op = self.buf[0] & 0x0f
             ln = self.buf[1] & 0x7f
             off = 2
+            # Extended header ke beech FIN aaye toh
+            # khaali recv par loop 100% CPU spin karta
+            # tha, reconnect kabhi nahi chalta tha.
             if ln == 126:
-                while len(self.buf) < 4: self.buf += self.s.recv(65536)
+                while len(self.buf) < 4:
+                    d = self.s.recv(65536)
+                    if not d: return b""
+                    self.buf += d
                 ln = struct.unpack("!H", self.buf[2:4])[0]; off = 4
             elif ln == 127:
-                while len(self.buf) < 10: self.buf += self.s.recv(65536)
+                while len(self.buf) < 10:
+                    d = self.s.recv(65536)
+                    if not d: return b""
+                    self.buf += d
                 ln = struct.unpack("!Q", self.buf[2:10])[0]; off = 10
+            # Server ki frame cap 262144 hai; usse
+            # bada frame nakli/toota hai — bina seema
+            # payload jama nahi hoga.
+            if ln > 262144: return b""
             while len(self.buf) < off + ln:
                 d = self.s.recv(65536)
                 if not d: return b""

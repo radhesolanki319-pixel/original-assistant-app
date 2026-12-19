@@ -346,7 +346,13 @@ object MuseRelayClient {
             // dusri Jenna samajh kar 409 deta tha.
         }
         val appContext = context.applicationContext
-        val t = Thread {
+        // Thread banana/start fail ho (native-thread
+        // OOM) toh claimed hamesha sach reh jata tha
+        // aur watchdog ka har refresh bekaar — relay
+        // process restart tak mari rehti thi. Fail
+        // par claim wapas (GatewayServer wala jaal).
+        try { val t =
+            Thread {
             var backoffMs = 2_000L
             try {
                 while (gen == generation) {
@@ -476,6 +482,14 @@ object MuseRelayClient {
             if (gen == generation) {
                 thread = t
                 t.start()
+            }
+        }
+        } catch (ignored: Throwable) {
+            synchronized(this) {
+                if (gen == generation) {
+                    claimed = false
+                    thread = null
+                }
             }
         }
     }

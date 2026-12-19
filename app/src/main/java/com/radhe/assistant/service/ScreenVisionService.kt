@@ -353,6 +353,20 @@ class ScreenVisionService : Service() {
         try {
             if (intent?.action == ACTION_STOP) {
                 stopVision(stopStartId = startId)
+                // Pehla stop chal raha ho toh stopVision
+                // stopping-guard par laut jata hai aur
+                // is naye startId par stopSelf kabhi
+                // nahi hota tha — purana stopSelf(oldId)
+                // naye start ke kaaran be-asar, service
+                // zombie reh jati thi. Isi startId par
+                // roko; isse nayi shuruaat ho toh woh
+                // apne bade startId se bachi rahegi.
+                if (stopping) {
+                    try {
+                        stopSelf(startId)
+                    } catch (ignored: Throwable) {
+                    }
+                }
                 return START_NOT_STICKY
             }
             val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0

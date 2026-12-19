@@ -22564,3 +22564,77 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §433 Do-agent audit jaal 9 (2026-12-20 raat, 02:33 run)
+
+Relay (5) + Android (4) jaal band,
+design/boli/persona achhuta. (Subah-brief
+dohra wala audit point jaancha — chat-saboot
+heal pehle se hai, jhootha nikla, nahi chhua.)
+
+Relay:
+- **Unknown-tombstone pin:** §432 ke 24h
+  tombstone wale 2048 nakli kamre asal Jenna
+  ka naya kamra 24h 429 khila sakte the. Ab
+  sirf-unknown kamre 256 se zyada ya ek
+  creator-IP ke 8 se zyada hon toh sabse
+  purana evictable; done/pending/cancel
+  wala ab bhi kabhi nahi.
+- **Tunnel client CPU spin:** extended frame
+  header ke beech FIN par khaali recv loop
+  100% CPU ghumta tha, reconnect kabhi nahi.
+  Ab EOF jaanch + frame cap 262144 + handshake
+  header 16KB cap.
+- **Flush deadline:** slow-read socket 800KB
+  jawab latka kar connection hamesha bandhe
+  rakhta tha. Jawab phase par 30s deadline,
+  paar par socket band (poll/waiting achhuta).
+- **Bridge kata message:** text/topic chup-
+  chaap kat kar ok aata tha. Ab truncated:true
+  saaf, kaat surrogate-safe, lamba msg_id
+  kata nahi — 400 mana.
+- **Bridge readUpTo since-kinara:** since-
+  filter se chhoota unread message readUpTo
+  ke paar pad kar eviction me kho sakta tha.
+  since wala raasta readUpTo nahi badhayega.
+
+Android:
+- **Relay poll wedged:** thread start fail
+  (native OOM) par claimed hamesha sach,
+  watchdog refresh bekaar. Fail par claim
+  wapas.
+- **ScreenVision zombie:** dohra stop naye
+  startId par stopSelf nahi karta tha,
+  service zombie. stopping ho toh usi
+  startId par stopSelf.
+- **ACP budget:** dohre prompt bina turn
+  din ka 200 budget kha jate the. Pehle
+  session claim, phir budget; mana par
+  claim wapas.
+- **MCP session id:** control/whitespace
+  wala id OkHttp galti me mulya ke saath
+  aata tha. Token wali jaanch id par bhi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0,
+0 error. Relay node --check + tunnel
+py_compile saaf; local smoke: lamba bridge
+text truncated:true + 8000, lamba msg_id
+400, chhota truncated:false, inbox since
+2 message. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§433 agle ek-saath
+build me jayenge.
+Bache jaal: ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

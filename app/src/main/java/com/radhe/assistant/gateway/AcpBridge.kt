@@ -211,6 +211,19 @@ object AcpBridge {
                 "Prompt bahut lamba hai " +
                     "($MAX_PROMPT_CHARS akshar seema).")
         }
+        // §433: pehle session claim, phir budget —
+        // pehle ulta tha, busy session par dohre
+        // prompt bina turn chalaye din ka 200 wala
+        // budget kha jate the.
+        synchronized(inFlightSessions) {
+            if (!inFlightSessions.add(sessionId)) {
+                return error(
+                    id, -32000,
+                    "Is session me ek turn pehle se " +
+                        "chal raha hai."
+                )
+            }
+        }
         // Rate budget (§411): token wala local
         // client loop me prompt chala kar din bhar
         // ka model kharcha kar sakta tha — minute
@@ -221,20 +234,14 @@ object AcpBridge {
                 perMinute = 6, perDay = 200
             )
         ) {
+            synchronized(inFlightSessions) {
+                inFlightSessions.remove(sessionId)
+            }
             return error(
                 id, -32000,
                 "Rate seema poori ho gayi — thodi " +
                     "der baad koshish karo."
             )
-        }
-        synchronized(inFlightSessions) {
-            if (!inFlightSessions.add(sessionId)) {
-                return error(
-                    id, -32000,
-                    "Is session me ek turn pehle se " +
-                        "chal raha hai."
-                )
-            }
         }
         val answer = try {
             val app = AssistantApp.from(context)

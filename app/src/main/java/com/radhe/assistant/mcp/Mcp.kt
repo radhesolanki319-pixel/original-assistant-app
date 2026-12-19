@@ -974,8 +974,20 @@ class McpClient(
         }
         try {
         return call.execute().use { response ->
+            // Session id bhi token wali jaanch se:
+            // control/whitespace wala id agli POST par
+            // OkHttp ki galti me mulya ke saath aata
+            // tha (scrubEcho ke paar) aur session
+            // hamesha ke liye atak jata tha.
             response.header("Mcp-Session-Id")?.trim()
-                ?.takeIf { it.isNotEmpty() && it.length <= 256 }
+                ?.takeIf {
+                    it.isNotEmpty() && it.length <= 256 &&
+                        it.none { ch ->
+                            ch.isWhitespace() ||
+                                ch.isISOControl() ||
+                                ch.code > 126
+                        }
+                }
                 ?.let { sessionId = it }
             val text = BoundedRead.text(response.body, 4_000_000)
             if (!response.isSuccessful && text.isBlank()) {

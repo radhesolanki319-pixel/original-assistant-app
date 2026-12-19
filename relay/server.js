@@ -288,6 +288,48 @@ function evictRoom() {
       }
     }
   }
+  if (!victim) {
+    // Teesra daur (§433): sirf unknown-tombstone
+    // (§432, 24h) wala kamra pin rehta tha —
+    // nakli chaabiyon se 2048 aise kamre bhar kar
+    // asal Jenna ka naya kamra 24h 429 kha sakta
+    // tha. Aise kamre 256 se zyada hon, ya ek hi
+    // creator-IP ke 8 se zyada, toh sabse purana
+    // evictable hai (tombstone jayega, par asal
+    // darwaza band nahi hoga; done/pending/
+    // cancel wala kamra ab bhi kabhi nahi).
+    const unknownOnly = [];
+    const byIp = new Map();
+    for (const room of rooms.values()) {
+      if (room.poller || room.pending > 0 ||
+          room.waiting.size > 0 ||
+          room.queue.length > 0 ||
+          !room.commands || room.commands.size === 0 ||
+          room.cancelled.size > 0 ||
+          cancelSentFresh(room, now)) {
+        continue;
+      }
+      let allUnknown = true;
+      for (const c of room.commands.values()) {
+        if (c.state !== "unknown") {
+          allUnknown = false; break;
+        }
+      }
+      if (!allUnknown) continue;
+      unknownOnly.push(room);
+      const ip = room.creatorIp || "?";
+      byIp.set(ip, (byIp.get(ip) || 0) + 1);
+    }
+    for (const room of unknownOnly) {
+      if (unknownOnly.length <= 256 &&
+          (byIp.get(room.creatorIp || "?") || 0) <= 8) {
+        continue;
+      }
+      if (!victim || room.lastTouch < victim.lastTouch) {
+        victim = room;
+      }
+    }
+  }
   if (!victim) return false;
   for (const waiter of victim.waiting.values()) {
     clearTimeout(waiter.timer);
@@ -419,8 +461,26 @@ function closeAfterResponse(req, res) {
     try { req.socket.destroy(); } catch (e) {}
   });
 }
+// §433: jawab flush ka deadline — slow-read
+// socket (window band) 800KB jawab latka kar
+// connection hamesha bandhe rakhta tha; kul
+// 512 connection bharne par asal Jenna TCP par
+// hi kat jati. Sirf response phase par 30s
+// (poll/waiting par nahi — yeh sirf jawab
+// bhejte samay lagta hai), paar par socket band.
+function armFlushDeadline(res) {
+  const timer = setTimeout(() => {
+    try {
+      if (!res.writableFinished) res.socket.destroy();
+    } catch (e) {}
+  }, 30_000);
+  if (timer.unref) timer.unref();
+  res.once("finish", () => clearTimeout(timer));
+  res.once("close", () => clearTimeout(timer));
+}
 function sendJson(res, code, obj) {
   if (res.writableEnded || res.destroyed) return;
+  armFlushDeadline(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
   const req = res.req;
   const unread = unreadBody(req);
@@ -442,6 +502,7 @@ function sendJson(res, code, obj) {
 // 204 ke saath body nahi jati — khaali jawab saaf bhejo.
 function sendEmpty(res) {
   if (res.writableEnded || res.destroyed) return;
+  armFlushDeadline(res);
   const req = res.req;
   const unread = unreadBody(req);
   const headers = { "Cache-Control": "no-store" };
@@ -556,6 +617,7 @@ function commandId(room, key) {
 }
 function sendStored(res, code, body) {
   if (res.writableEnded || res.destroyed) return;
+  armFlushDeadline(res);
   // §432: sendJson wala unread-body jaal yaha
   // chhoota tha — GET /commands/<key> ke saath
   // bheji body keep-alive par agli request ki
@@ -1964,17 +2026,41 @@ async function handleBridgeSendInner(req, res, room) {
     return sendJson(res, 400,
       { ok: false, error: "Message samajh nahi aaya." });
   }
-  const key = String(
+  // §433: lamba key kat kar do alag message ek
+  // id par takra sakte the — kaato mat, mana karo.
+  const rawKey = String(
     req.headers["x-idempotency-key"] || data.msg_id ||
-    crypto.randomUUID()).slice(0, 128);
+    crypto.randomUUID());
+  if (rawKey.length > 128) {
+    return sendJson(res, 400,
+      { ok: false, error: "msg_id bahut lamba hai." });
+  }
+  const key = rawKey;
   if (!/^[A-Za-z0-9._:-]+$/.test(key)) {
     return sendJson(res, 400,
       { ok: false, error: "Message samajh nahi aaya." });
   }
+  // §433: text/topic chup-chaap kat jata tha aur
+  // jawab ok aata tha — bhejne wale ko pata hi
+  // nahi chalta tha aadha message gaya. Ab
+  // truncated:true saaf batata hai; kaat
+  // surrogate pair ke beech nahi padegi.
+  const safeSlice = (s, n) => {
+    if (s.length <= n) return s;
+    const cut = s.charCodeAt(n - 1);
+    return s.slice(0,
+      cut >= 0xd800 && cut <= 0xdbff ? n - 1 : n);
+  };
+  const cutText = safeSlice(text, 8000);
+  const cutTopic = safeSlice(
+    String(data.topic || "general"), 80);
+  const truncated = cutText.length < text.length ||
+    cutTopic.length <
+      String(data.topic || "general").length;
   const existing = room.byId.get(key);
   if (existing) {
     if (existing.to !== to || existing.from !== from ||
-        existing.text !== text.slice(0, 8000)) {
+        existing.text !== cutText) {
       return sendJson(res, 409, { ok: false,
         error: "Yeh msg_id pehle se alag message par hai." });
     }
@@ -1983,8 +2069,8 @@ async function handleBridgeSendInner(req, res, room) {
   }
   const msg = {
     msg_id: key, from, to,
-    topic: String(data.topic || "general").slice(0, 80),
-    text: text.slice(0, 8000),
+    topic: cutTopic,
+    text: cutText,
     ts: Math.floor(Date.now() / 1000),
     seq: ++room.seq,
     storedAt: Date.now(),
@@ -2006,7 +2092,8 @@ async function handleBridgeSendInner(req, res, room) {
   bridgeEnforceCap();
   const { storedAt, bytes, ...pub } = msg;
   return sendJson(res, 200,
-    { ok: true, deduped: false, msg_id: key, message: pub });
+    { ok: true, deduped: false, msg_id: key,
+      truncated, message: pub });
 }
 function handleBridgeInbox(req, res, url) {
   // §430: inbox padhai par rate seema — pehle
@@ -2046,7 +2133,12 @@ function handleBridgeInbox(req, res, url) {
         (m) => m.to === to && m.ts > since &&
           m.seq > afterSeq).slice(0, limit)
     : [];
-  if (found.room && msgs.length) {
+  // §433: since-filter se chhoota unread message
+  // readUpTo ke paar pad jata tha — eviction use
+  // padha maan kar kho sakta tha. since wala
+  // raasta readUpTo aage nahi badhayega
+  // (after_seq wala surakshit hai).
+  if (found.room && msgs.length && since === 0) {
     // Padha hua nishan: eviction-suraksha sirf
     // bina-padhe message par lagegi, padhe hue
     // purane kamre par hamesha nahi.
