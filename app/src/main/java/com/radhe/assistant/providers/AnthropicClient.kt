@@ -66,6 +66,8 @@ class AnthropicClient : ModelClient {
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
+        signal: GenerationSignal?,
+        storedLoginHash: (() -> String)?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Turn ka khata har ant par band hoga — safal,
@@ -79,7 +81,7 @@ class AnthropicClient : ModelClient {
         try {
             streamChatInner(
                 baseUrl, apiKey, model, messages,
-                tools, ledger, onDelta
+                tools, ledger, signal, onDelta
             )
         } finally {
             ledger.recordOnce()
@@ -93,6 +95,7 @@ class AnthropicClient : ModelClient {
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
         ledger: UsageLedger,
+        signal: GenerationSignal?,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -147,7 +150,8 @@ class AnthropicClient : ModelClient {
             )
             val segment = try {
                 executeOnce(
-                    url, key, apiKey, body, ledger, onDelta,
+                    url, key, apiKey, body, ledger, signal,
+                    onDelta,
                     allowPauseContinuation =
                         continuations <
                             MAX_PAUSE_CONTINUATIONS,
@@ -284,6 +288,7 @@ class AnthropicClient : ModelClient {
         apiKey: String,
         body: String,
         ledger: UsageLedger,
+        signal: GenerationSignal?,
         onDelta: (String) -> Unit,
         allowPauseContinuation: Boolean,
         priorVisibleText: Boolean,
@@ -295,7 +300,7 @@ class AnthropicClient : ModelClient {
         // segment usage bhej chuka ho toh uska
         // kharcha bhi hisaab me rahega.
         val segmentUsage = UsageLedger("")
-        val stallGuard = StreamStallGuard()
+        val stallGuard = StreamStallGuard(signal = signal)
         val request = try {
             val builder = Request.Builder()
             .url(url)
@@ -371,6 +376,9 @@ class AnthropicClient : ModelClient {
                         )
                     )
                 }
+                // 2xx = kaam shuru (OpenAiClient
+                // wala hi jaal).
+                stallGuard.markStarted()
                 readStream(
                     responseBody, segmentUsage, stallGuard,
                     onDelta,

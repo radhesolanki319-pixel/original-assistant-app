@@ -3963,9 +3963,11 @@ class JennaActivity : Activity() {
                 // tabhi peeche se revoke (ChatGPT wala
                 // hi niyam).
                 val revokeToken = settings.googleRefreshToken()
-                val ok = settings.clearGoogleLogin()
+                // Peedhi tijori mitne se PEHLE badhao
+                // (SettingsActivity wala hi jaal).
                 com.radhe.assistant.providers.GoogleLogin
                     .clearCaches()
+                val ok = settings.clearGoogleLogin()
                 if (ok) {
                     com.radhe.assistant.providers.GoogleLogin
                         .revokeAsync(revokeToken, settings)
@@ -4377,14 +4379,24 @@ class JennaActivity : Activity() {
                 // Server par band karne ke liye token
                 // mitane se pehle pakdo; local mitna
                 // safal ho tabhi peeche se revoke.
-                val revokeToken = settings.chatGptRefreshToken()
                 val revokeClient = settings.chatGptClientId()
-                val ok = settings.clearChatGptLogin()
+                // Ghuma token ka aakhri naam
+                // clearCaches se pehle pakdo.
+                val revokeToken =
+                    com.radhe.assistant.providers.ChatGptLogin
+                        .latestRefreshToken(
+                            settings.chatGptRefreshToken(),
+                            revokeClient
+                        )
+                // Peedhi tijori mitne se PEHLE badhao.
                 com.radhe.assistant.providers.ChatGptLogin
                     .clearCaches()
+                val ok = settings.clearChatGptLogin()
                 if (ok) {
                     com.radhe.assistant.providers.ChatGptLogin
-                        .revokeAsync(revokeToken, revokeClient)
+                        .revokeAsync(
+                            revokeToken, revokeClient, settings
+                        )
                 }
                 ok
             } catch (ignored: Throwable) {

@@ -290,7 +290,28 @@ object GatewayServer {
             try { client.close() } catch (ignored2: Throwable) {}
             return
         }
+        var headerSlotHeld = false
         try {
+            // Header-phase seema 8/16: slow-header bheed
+            // saare 16 connection slot/thread nahi
+            // gheregi. Asal header pal bhar me aata hai,
+            // isliye chhota intezaar (3s) — pal ki bheed
+            // par asal client ko 503 nahi milega, latki
+            // bheed par seema-band mana milega.
+            headerSlotHeld = try {
+                headerSlots.tryAcquire(
+                    3L, java.util.concurrent.TimeUnit.SECONDS
+                )
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!headerSlotHeld) {
+                respond(
+                    client, 503,
+                    errorJson("Bahut maang ek saath hain, thodi der ruko.")
+                )
+                return
+            }
             client.soTimeout = 30_000
             // Kul seema bhi: soTimeout har tukde par taaza ho
             // jata hai, isliye bina-token wala local app 16
@@ -401,6 +422,10 @@ object GatewayServer {
                     400, "Chunked aur Content-Length dono aaye."
                 )
             }
+            // Header pura — header slot chhodo, aage ka
+            // kaam (body/turn) is seema me nahi ginta.
+            headerSlotHeld = false
+            headerSlots.release()
             // Token jaanch body padhne se PEHLE (chat/
             // ACP/MCP): galat-token wali slow body slot
             // nahi rokegi. WhatsApp signature ko body
@@ -450,9 +475,56 @@ object GatewayServer {
                 "/v1/chat/completions", "/acp", "/mcp",
                 "/whatsapp/webhook"
             )
-            val bodyBytes = when {
+            val isWhatsAppWebhook = method == "POST" &&
+                path == "/whatsapp/webhook"
+            // Signature header hi gayab/aakar-galat ho
+            // toh body padhne se pehle mana (secret dala
+            // ho tab): nakli slow-body slot hi nahi
+            // rokegi. Asal signature jaanch body ke
+            // baad WhatsAppGateway phir karta hai.
+            if (isWhatsAppWebhook &&
+                settings.whatsappAppSecret.isNotBlank() &&
+                !whatsAppSignatureFormat.matches(
+                    signature.trim()
+                )
+            ) {
+                respond(
+                    client, 403,
+                    errorJson("Signature galat hai.")
+                )
+                return
+            }
+            // WhatsApp body bina-jaanch padhti hai
+            // (signature ko body chahiye) — ek saath
+            // sirf 3 slow-body, baaki slot asal chat/
+            // ACP/MCP ke liye bache rahenge. Zyada aaye
+            // toh 503, Meta dobara bhejega.
+            var whatsAppSlotHeld = false
+            if (isWhatsAppWebhook) {
+                if (!whatsAppBodySlots.tryAcquire()) {
+                    respond(
+                        client, 503,
+                        errorJson("Abhi nahi — dobara bhejo.")
+                    )
+                    return
+                }
+                whatsAppSlotHeld = true
+            }
+            // WhatsApp body ki seema 15s (Meta turant
+            // bhejta hai) — 60s wali kul seema sirf
+            // token-jaanche raaston ke liye hai.
+            val bodyDeadlineMs = if (isWhatsAppWebhook) {
+                minOf(
+                    readDeadlineMs,
+                    System.currentTimeMillis() + 15_000L
+                )
+            } else {
+                readDeadlineMs
+            }
+            val bodyBytes = try {
+                when {
                 !needsBody -> ByteArray(0)
-                chunked -> readChunkedBody(input, client, readDeadlineMs)
+                chunked -> readChunkedBody(input, client, bodyDeadlineMs)
                 contentLength == null || contentLength == 0L ->
                     ByteArray(0)
                 contentLength > MAX_BODY_BYTES ->
@@ -464,7 +536,7 @@ object GatewayServer {
                     val buffer = ByteArray(wanted)
                     var read = 0
                     while (read < wanted) {
-                        armReadTimeout(client, readDeadlineMs)
+                        armReadTimeout(client, bodyDeadlineMs)
                         val n = input.read(buffer, read, wanted - read)
                         if (n < 0) {
                             throw HttpBadRequest(
@@ -475,6 +547,9 @@ object GatewayServer {
                     }
                     buffer
                 }
+                }
+            } finally {
+                if (whatsAppSlotHeld) whatsAppBodySlots.release()
             }
             val body = String(bodyBytes, StandardCharsets.UTF_8)
 
@@ -545,6 +620,7 @@ object GatewayServer {
         } catch (ignored: Throwable) {
             // Ek kharab connection server ko nahi girayega.
         } finally {
+            if (headerSlotHeld) headerSlots.release()
             finished.set(true)
             try { watchdog?.interrupt() } catch (ignored: Throwable) {}
             try {
@@ -1317,5 +1393,15 @@ object GatewayServer {
 
     private val connectionSlots =
         java.util.concurrent.Semaphore(MAX_CONNECTIONS)
+    // Header-phase ek saath 8 se zyada nahi (kul 16 me
+    // se) — slow-header bheed seema-band rahegi.
+    private val headerSlots =
+        java.util.concurrent.Semaphore(8)
+    // Bina-jaanch WhatsApp body ek saath sirf 3.
+    private val whatsAppBodySlots =
+        java.util.concurrent.Semaphore(3)
+    // Meta ka signature aakar: sha256=<64 hex>.
+    private val whatsAppSignatureFormat =
+        Regex("sha256=[0-9a-fA-F]{64}")
     private const val TURN_TIMEOUT_MS = 10 * 60_000L
 }

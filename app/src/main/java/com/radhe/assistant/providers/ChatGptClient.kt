@@ -104,6 +104,8 @@ class ChatGptClient(
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
+        signal: GenerationSignal?,
+        storedLoginHash: (() -> String)?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         val cleanModel = cleanModelName(model)
@@ -162,7 +164,8 @@ class ChatGptClient(
                     forceRefresh = attempt > 0,
                     onRefreshRotated = onRefreshRotated,
                     subject = subject,
-                    staleAccessToken = failedAccessToken
+                    staleAccessToken = failedAccessToken,
+                    storedLoginHash = storedLoginHash
                 )
                 if (attempt > 0 &&
                     accessToken == failedAccessToken
@@ -187,7 +190,8 @@ class ChatGptClient(
                 gate.resetHeld()
                 val result = executeStream(
                     request, cleanModel, toolNames,
-                    secrets = listOf(accessToken, apiKey)
+                    secrets = listOf(accessToken, apiKey),
+                    signal = signal
                 ) { piece -> gate.accept(piece) }
                 gate.finish()
                 return@withContext result
@@ -232,6 +236,7 @@ class ChatGptClient(
         model: String,
         toolNames: Map<String, String>,
         secrets: List<String> = emptyList(),
+        signal: GenerationSignal? = null,
         onDelta: (String) -> Unit
     ): ChatResult {
         val call = http.newCall(request)
@@ -253,7 +258,7 @@ class ChatGptClient(
         // baar (UsageLedger dekho). 401-retry ki har
         // koshish ka apna khata hai.
         val usage = UsageLedger(model)
-        val stallGuard = StreamStallGuard()
+        val stallGuard = StreamStallGuard(signal = signal)
         return try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -306,6 +311,9 @@ class ChatGptClient(
                         )
                     )
                 }
+                // 2xx = kaam shuru (OpenAiClient
+                // wala hi jaal).
+                stallGuard.markStarted()
                 readStream(
                     responseBody, usage, toolNames,
                     stallGuard, onDelta

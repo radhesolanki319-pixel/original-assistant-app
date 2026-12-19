@@ -77,6 +77,10 @@ suspend fun streamWithKeyPool(
     // raaste ki andar-wali retry bhi band: woh budget
     // kha kar dusre dimag ko der se laati thi.
     retryTransient: Boolean = true,
+    // Koshish ka generation nishan watchdog ke liye
+    // (streamWithRouteDeadlines dekho): kataar ke
+    // andar har koshish wahi nishan bharti hai.
+    signal: GenerationSignal? = null,
     onDelta: (String) -> Unit = {}
 ): ChatResult {
     // Adrishya shuruaat (mood tag/soch) gate me rukti
@@ -125,7 +129,8 @@ suspend fun streamWithKeyPool(
                 retryRateLimit = retryRateLimit
                     ?: (index == routes.lastIndex),
                 retryTransient = retryTransient ||
-                    index == routes.lastIndex
+                    index == routes.lastIndex,
+                signal = signal
             )
             // Khaali jawab safal nahi — dusra dimag
             // khada ho toh wahi aazmayega; aakhri par
@@ -179,7 +184,8 @@ private suspend fun streamWithKeyPoolRoute(
     fallbackModel: String?,
     gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true,
-    retryTransient: Boolean = true
+    retryTransient: Boolean = true,
+    signal: GenerationSignal? = null
 ): ChatResult {
     try {
         return streamWithKeyPoolOnce(
@@ -187,7 +193,8 @@ private suspend fun streamWithKeyPoolRoute(
             stopOnModelNotFound = fallbackModel != null,
             gate = gate,
             retryRateLimit = retryRateLimit,
-            retryTransient = retryTransient
+            retryTransient = retryTransient,
+            signal = signal
         )
     } catch (error: CancellationException) {
         throw error
@@ -209,7 +216,8 @@ private suspend fun streamWithKeyPoolRoute(
             stopOnModelNotFound = false,
             gate = gate,
             retryRateLimit = retryRateLimit,
-            retryTransient = retryTransient
+            retryTransient = retryTransient,
+            signal = signal
         )
     }
 }
@@ -224,7 +232,8 @@ private suspend fun streamWithKeyPoolOnce(
     stopOnModelNotFound: Boolean,
     gate: VisibleDeltaGate,
     retryRateLimit: Boolean = true,
-    retryTransient: Boolean = true
+    retryTransient: Boolean = true,
+    signal: GenerationSignal? = null
 ): ChatResult {
     // keyPoolOf hi kataar hai: bina key wala local
     // provider (asal chat waha chalti hai) peeche wali
@@ -245,7 +254,9 @@ private suspend fun streamWithKeyPoolOnce(
             gate.resetHeld()
             try {
                 return client.streamChat(
-                    snap.url, key, model, messages, tools
+                    snap.url, key, model, messages, tools,
+                    signal = signal,
+                    storedLoginHash = snap.storedLoginHash
                 ) { piece -> gate.accept(piece) }
                     .clearToolsOnSafetyStop()
             } catch (error: CancellationException) {

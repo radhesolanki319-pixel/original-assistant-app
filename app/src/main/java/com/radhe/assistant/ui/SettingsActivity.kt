@@ -914,9 +914,14 @@ class SettingsActivity : Activity() {
                     // ho tabhi peeche se revoke.
                     val revokeToken =
                         settings.googleRefreshToken()
-                    val cleared = settings.clearGoogleLogin()
+                    // Peedhi tijori mitne se PEHLE
+                    // badhao: beech me shuru hui purani
+                    // fetch logout ke baad purana
+                    // token cache/jawab me wapas na
+                    // laaye.
                     com.radhe.assistant.providers
                         .GoogleLogin.clearCaches()
+                    val cleared = settings.clearGoogleLogin()
                     if (cleared) {
                         com.radhe.assistant.providers
                             .GoogleLogin.revokeAsync(
@@ -1109,17 +1114,28 @@ class SettingsActivity : Activity() {
                     // Server par band karne ke liye token
                     // mitane se pehle pakdo; local mitna
                     // safal ho tabhi peeche se revoke.
-                    val revokeToken =
-                        settings.chatGptRefreshToken()
                     val revokeClient =
                         settings.chatGptClientId()
-                    val cleared = settings.clearChatGptLogin()
+                    // Ghuma token ka aakhri naam
+                    // clearCaches se pehle pakdo,
+                    // warna woh anaath zinda reh
+                    // jayega.
+                    val revokeToken =
+                        com.radhe.assistant.providers
+                            .ChatGptLogin.latestRefreshToken(
+                                settings.chatGptRefreshToken(),
+                                revokeClient
+                            )
+                    // Peedhi tijori mitne se PEHLE
+                    // badhao (Google wala hi jaal).
                     com.radhe.assistant.providers
                         .ChatGptLogin.clearCaches()
+                    val cleared = settings.clearChatGptLogin()
                     if (cleared) {
                         com.radhe.assistant.providers
                             .ChatGptLogin.revokeAsync(
-                                revokeToken, revokeClient
+                                revokeToken, revokeClient,
+                                settings
                             )
                     }
                     if (cleared) {

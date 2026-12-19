@@ -165,6 +165,8 @@ class OpenAiClient : ModelClient {
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
+        signal: GenerationSignal?,
+        storedLoginHash: (() -> String)?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -229,7 +231,7 @@ class OpenAiClient : ModelClient {
         // Guard bahar banta hai taaki beech-stream galti
         // par "kaam shuru ho chuka tha" nishan catch me
         // lag sake — retry jaal usi par rukta hai.
-        val stallGuard = StreamStallGuard()
+        val stallGuard = StreamStallGuard(signal = signal)
         try {
             call.execute().use { response ->
                 val responseBody = response.body
@@ -272,6 +274,11 @@ class OpenAiClient : ModelClient {
                         )
                     )
                 }
+                // 2xx aa gaya matlab server ne kaam
+                // shuru kar diya — pehla event aane
+                // se pehle kataav/gadbad par bhi
+                // wahi maang dobara nahi jayegi.
+                stallGuard.markStarted()
                 readStream(
                     responseBody, usage, stallGuard, onDelta
                 )

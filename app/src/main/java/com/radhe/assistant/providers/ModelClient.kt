@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1222,6 +1224,32 @@ fun List<ToolCall>.withUniqueIds(): List<ToolCall> {
     }
 }
 
+/**
+ * Ek koshish ka generation nishan, bulane wale ke
+ * paas rehta hai: client ke andar ka StreamStallGuard
+ * kataav (watchdog cancel) par bulane wale ko dikhta
+ * hi nahi tha, isliye aux watchdog generation shuru
+ * hone ke baad bhi agla raasta/chaabi chala deta tha
+ * (dohra kharcha). [started]: server kaam shuru kar
+ * chuka (2xx/asal event/soch/tool tukda). Samay-
+ * nishan adrishya pragati (soch/tool) ka bhi hai,
+ * taaki watchdog use pragati gine. Ping/keepalive
+ * isme nahi aata.
+ */
+class GenerationSignal {
+    val started = AtomicBoolean(false)
+    val lastProgressNs = AtomicLong(System.nanoTime())
+
+    fun markStarted() {
+        started.set(true)
+        lastProgressNs.set(System.nanoTime())
+    }
+
+    fun progressed() {
+        markStarted()
+    }
+}
+
 interface ModelClient {
     suspend fun streamChat(
         baseUrl: String,
@@ -1229,6 +1257,16 @@ interface ModelClient {
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec> = emptyList(),
+        // Koshish ka generation nishan (upar dekho);
+        // null ho toh purana bartav.
+        signal: GenerationSignal? = null,
+        // Login raaste par: tijori me abhi stored
+        // refresh token ka hash (khaali = login nahi
+        // hai). Tasveer purani ho (logout/account
+        // badal gaya ho) toh purana token POST/cache/
+        // jawab me wapas nahi jayega. Null = jaanch
+        // nahi (key wale raaste / taaza login).
+        storedLoginHash: (() -> String)? = null,
         onDelta: (String) -> Unit
     ): ChatResult
 }
@@ -1246,7 +1284,8 @@ interface ModelClient {
  */
 class StreamStallGuard(
     private val stallLimitMs: Long = STALL_LIMIT_MS,
-    private val overallLimitMs: Long = OVERALL_LIMIT_MS
+    private val overallLimitMs: Long = OVERALL_LIMIT_MS,
+    private val signal: GenerationSignal? = null
 ) {
     // Monotonic ghadi: phone ki ghadi peeche/aage set
     // ho toh wall-clock seema badh/ghat jati thi —
@@ -1281,12 +1320,14 @@ class StreamStallGuard(
     fun markStarted() {
         alive()
         generationStarted = true
+        signal?.markStarted()
     }
 
     fun progressed() {
         alive()
         lastProgressNs = lastAliveNs
         generationStarted = true
+        signal?.progressed()
     }
 
     /** Kul seema paar: 1 akshar/299s wala drip bhi

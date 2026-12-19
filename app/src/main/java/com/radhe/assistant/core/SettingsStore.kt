@@ -68,7 +68,15 @@ data class ProviderSnapshot(
      * purana token tijori me pada reh jata tha.
      */
     val onChatGptRefreshRotated:
-        ((String, String) -> Boolean)? = null
+        ((String, String) -> Boolean)? = null,
+    /** Login raaste par: tijori me abhi stored
+     *  refresh token ka SHA-256 hash (khaali = login
+     *  nahi). Tasveer purani pad jaye (logout/
+     *  account badal jaye) toh purana token POST/
+     *  cache/jawab me wapas nahi jayega — jaanch
+     *  GoogleLogin/ChatGptLogin me hai. Key wale
+     *  raaste par null. */
+    val storedLoginHash: (() -> String)? = null
 )
 
 class SettingsStore(context: Context) {
@@ -593,7 +601,10 @@ class SettingsStore(context: Context) {
                     moaModels = emptyList(),
                     imageModel = "",
                     transcriptionModel = "",
-                    videoModel = ""
+                    videoModel = "",
+                    storedLoginHash = {
+                        loginTokenHash(googleRefreshToken())
+                    }
                 )
             }
         fun chatGptRoute(): ProviderSnapshot? =
@@ -620,7 +631,12 @@ class SettingsStore(context: Context) {
                             updateChatGptRefreshToken(
                                 expected, fresh
                             )
-                        }
+                        },
+                    storedLoginHash = {
+                        loginTokenHash(
+                            chatGptRefreshToken()
+                        )
+                    }
                 )
             }
         fun geminiKeyRoute(): ProviderSnapshot? {
@@ -797,6 +813,19 @@ class SettingsStore(context: Context) {
                 }
             } else {
                 null
+            },
+            storedLoginHash = when (kind) {
+                ProviderKind.GOOGLE_LOGIN -> {
+                    { loginTokenHash(googleRefreshToken()) }
+                }
+                ProviderKind.CHATGPT_LOGIN -> {
+                    {
+                        loginTokenHash(
+                            chatGptRefreshToken()
+                        )
+                    }
+                }
+                else -> null
             }
         )
         // Asal raasta khaali ho (key nahi / login nahi /
@@ -2620,6 +2649,19 @@ class SettingsStore(context: Context) {
         return primaryReady || (threeBrains &&
             (googleRefreshToken().isNotBlank() ||
                 isChatGptLoggedIn() || keyReady))
+    }
+
+    /** Stored token ka hash — tasveer ki jaanch ke
+     *  liye (ProviderSnapshot.storedLoginHash). */
+    private fun loginTokenHash(token: String): String {
+        val clean = token.trim()
+        if (clean.isBlank()) return ""
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(clean.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") {
+            "%02x".format(it)
+        }
     }
 
     /** Google login ka refresh token — sirf tijori me. */

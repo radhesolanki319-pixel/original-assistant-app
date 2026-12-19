@@ -46,19 +46,28 @@ function envMs(name, fallback, min, max) {
 const POLL_HOLD_MS = envMs("POLL_HOLD_MS", 25_000, 100, 60_000);
 const WAIT_MS = envMs("WAIT_MS", 280_000, 100, 290_000);
 // Ek kamre me ek saath itni hi maang (kataar + intezaar).
-const MAX_WAITING = 16;
-// Kul + per-IP seema (§380): 256 kamre x 16 = 4096
-// latke socket + 200KB body har ek — ek IP nakli
-// chaabiyon se poora relay bhar sakta tha. Asal
-// istemal: ek kamra, kuch hi maang.
+// Asal istemal ek Muse ki kuch hi maang hai — 6 kaafi
+// margin hai, nakli kamra zyada jagah nahi gherega.
+const MAX_WAITING = 6;
+// Kul + per-IP seema (§380): ek IP nakli chaabiyon se
+// poora relay bhar sakta tha. Asal istemal: ek kamra,
+// kuch hi maang.
 const MAX_WAITING_TOTAL = 64;
-const MAX_WAITING_PER_IP = 16;
+const MAX_WAITING_PER_IP = 6;
+// Bina-poller kamro ka hissa kul 64 me se sirf 16:
+// nakli chaabi wale kamre (Jenna kabhi poll nahi karti)
+// bharke asal Jenna wale kamre ki jagah band nahi hogi —
+// bachi 48 jagah sirf poller wale/taaza-poll kamro ki.
+const MAX_WAITING_UNPOLLED = 16;
+const RECENT_POLL_MS = 90_000;
 // Nakli poller: ek IP se itne hi kamre poll honge
-// (asal Jenna ek hai).
-const MAX_POLLERS_PER_IP = 4;
+// (asal Jenna ek + reconnect overlap = 3 kaafi).
+const MAX_POLLERS_PER_IP = 3;
 // Kamro ki kul seema — ajnabi chaabiyon se yaad na bhare.
+// Kamra chhota hai; 2048 par bhi yaad seema-band hai aur
+// nakli kamre asal Jenna ko 429 nahi denge.
 const MAX_ROOMS = Math.floor(
-  envMs("MAX_ROOMS", 256, 2, 4096)
+  envMs("MAX_ROOMS", 2048, 2, 4096)
 );
 // Poll ka jawab raaste me kho jaye toh maang 280s atki
 // rehti thi (pump fire-and-forget tha). Ack-capable
@@ -184,7 +193,8 @@ function roomFor(auth) {
       pollerInstance: null, pollerIp: null,
       queue: [], waiting: new Map(),
       pending: 0, lastTouch: Date.now(),
-      ackCapable: false,
+      ackCapable: false, lastPollAt: 0,
+      ackReplyReaders: 0,
     };
     rooms.set(hash, room);
   }
@@ -246,7 +256,7 @@ function sendEmpty(res) {
   res.end();
 }
 
-function readBody(req, limit, reserved) {
+function readBody(req, limit, reserved, deadlineMs) {
   const max = limit || MAX_BODY;
   // Ghoshit lambai seema se badi ho toh slot liye
   // bina mana — trickle slot nahi rokega (§397).
@@ -283,7 +293,7 @@ function readBody(req, limit, reserved) {
       release();
       reject(new Error("body-der"));
       req.destroy();
-    }, BODY_MS);
+    }, deadlineMs || BODY_MS);
     const done = (fn, v) => {
       clearTimeout(deadline); release(); fn(v);
     };
@@ -389,16 +399,23 @@ function pump(room) {
   });
 }
 
+function roomPolled(room) {
+  return !!room.poller ||
+    Date.now() - room.lastPollAt < RECENT_POLL_MS;
+}
 function waitingCounts(ip) {
   let total = 0;
   let mine = 0;
+  let unpolled = 0;
   for (const room of rooms.values()) {
+    const polled = roomPolled(room);
     for (const w of room.waiting.values()) {
       total++;
       if (w.ip === ip) mine++;
+      if (!polled) unpolled++;
     }
   }
-  return { total, mine };
+  return { total, mine, unpolled };
 }
 function pollerCountForIp(ip, exceptRoom) {
   let n = 0;
@@ -506,6 +523,7 @@ async function handlePoll(req, res) {
   room.poller = res;
   room.pollerInstance = instance;
   room.pollerIp = ip;
+  room.lastPollAt = Date.now();
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
       room.poller = null;
@@ -537,12 +555,20 @@ async function handleAck(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  // Reserved reader slot ek kamra 4 se zyada nahi
+  // gherega — nakli kamra bhi seema-band rahega.
+  if (room.ackReplyReaders >= 4) {
+    cleanupRoom(room);
+    return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+  }
   let data;
   room.pending++;
+  room.ackReplyReaders++;
   try {
     data = JSON.parse(await readBody(req, undefined, true));
   } catch (e) {
     room.pending--;
+    room.ackReplyReaders--;
     cleanupRoom(room);
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -550,6 +576,7 @@ async function handleAck(req, res) {
     return sendJson(res, 400, { ok: false, error: "Ack samajh nahi aaya." });
   }
   room.pending--;
+  room.ackReplyReaders--;
   if (!data || typeof data !== "object") {
     cleanupRoom(room);
     return sendJson(res, 400, { ok: false, error: "Ack samajh nahi aaya." });
@@ -585,12 +612,18 @@ async function handleReply(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  if (room.ackReplyReaders >= 4) {
+    cleanupRoom(room);
+    return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+  }
   let data;
   room.pending++;
+  room.ackReplyReaders++;
   try {
     data = JSON.parse(await readBody(req, MAX_REPLY_BODY, true));
   } catch (e) {
     room.pending--;
+    room.ackReplyReaders--;
     cleanupRoom(room);
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -598,6 +631,7 @@ async function handleReply(req, res) {
     return sendJson(res, 400, { ok: false, error: "Jawab samajh nahi aaya." });
   }
   room.pending--;
+  room.ackReplyReaders--;
   // Body "null"/"5"/"\"x\"" bhi JSON hai — data.id par
   // TypeError se kamra hamesha ke liye leak ho jata tha,
   // 256 nakli chaabiyon se relay hamesha ke liye band.
@@ -659,7 +693,9 @@ async function handleDoor(req, res, url) {
   // me aane se pehle hi mana.
   const pre = waitingCounts(ip);
   if (pre.total >= MAX_WAITING_TOTAL ||
-      pre.mine >= MAX_WAITING_PER_IP) {
+      pre.mine >= MAX_WAITING_PER_IP ||
+      (!roomPolled(room) &&
+        pre.unpolled >= MAX_WAITING_UNPOLLED)) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
   }
@@ -720,7 +756,9 @@ async function handleDoor(req, res, url) {
   }
   if (room.waiting.size >= MAX_WAITING ||
       post.total >= MAX_WAITING_TOTAL ||
-      post.mine >= MAX_WAITING_PER_IP) {
+      post.mine >= MAX_WAITING_PER_IP ||
+      (!roomPolled(room) &&
+        post.unpolled >= MAX_WAITING_UNPOLLED)) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
   }
@@ -813,11 +851,16 @@ function pairCodeHash(code) {
 }
 async function handlePairRegister(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
-  if (!m || m[1].trim().length < 16) {
+  // Chaabi 128 akshar se lambi nahi — pairing entry
+  // me badi string bandh kar yaad nahi bharegi.
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 128) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   let data;
-  try { data = JSON.parse(await readBody(req)); }
+  // Body sirf chhota code hai (~20 byte) — 4KB/5s
+  // seema, slow-body slot lambe nahi rokega.
+  try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
   catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -849,7 +892,7 @@ async function handlePairRegister(req, res) {
   for (const p of pairings.values()) {
     if (p.ip === ip) mine++;
   }
-  if (mine >= 3 || pairings.size >= 32) {
+  if (mine >= 3 || pairings.size >= 2048) {
     return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
   }
   pairings.set(hash, {
@@ -896,12 +939,12 @@ async function handlePairClaim(req, res) {
     claimTimes.shift();
   }
   const mine = claimTimes.filter((c) => c.ip === ip).length;
-  if (mine >= 10 || claimTimes.length >= 120) {
+  if (mine >= 10 || claimTimes.length >= 6000) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
   claimTimes.push({ t: start, ip });
   let data;
-  try { data = JSON.parse(await readBody(req)); }
+  try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
   catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -991,7 +1034,7 @@ function termuxRoom(token) {
         termuxRooms.delete(k);
       }
     }
-    if (termuxRooms.size >= 64) return null;
+    if (termuxRooms.size >= 512) return null;
     r = { idle: [], waiting: [], paired: 0, hash: h };
     termuxRooms.set(h, r);
   }
@@ -1011,7 +1054,7 @@ function termuxCleanup(room) {
 // idle/waiting suchi se nikal jata tha, isliye per-IP
 // cap pair loop se bypass ho jata tha — hazaaron
 // latke pair FD khatam kar sakte the. Ab paired bhi
-// gin-te hain: per-IP 16 socket (8 pair), kul 128.
+// gin-te hain: per-IP 8 socket, kul 128.
 const termuxPaired = new Set();
 function termuxPairedIpCount(ip) {
   let n = 0;
@@ -1182,7 +1225,7 @@ server.on("upgrade", (req, socket, head) => {
     const kind = url.pathname === "/termux/connect"
       ? "idle" : "waiting";
     if (termuxIpCount(ip, kind) >= 8 ||
-        termuxPairedIpCount(ip) >= 16 ||
+        termuxPairedIpCount(ip) >= 8 ||
         termuxPaired.size >= 128) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
@@ -1202,14 +1245,79 @@ server.on("upgrade", (req, socket, head) => {
       "HTTP/1.1 101 Switching Protocols\r\n" +
       "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n");
+    // Phone socket ko idle pool me rakho (ping/pong
+    // jaanch + drop safai). Pair-seema par ruka phone
+    // bhi yahi se pool me wapas jata hai.
+    const armIdle = (sock) => {
+      room.idle.push(sock);
+      sock._pongAt = Date.now();
+      const onPong = (chunk) => {
+        // pong frame chhota hota hai; koi bhi data = zinda.
+        // Idle haalat me aaya data phenka nahi jayega:
+        // pair hote hi wsDecode ko wapas milega (§397).
+        sock._pongAt = Date.now();
+        sock._idleChunks = sock._idleChunks || [];
+        sock._idleBytes = (sock._idleBytes || 0) +
+          chunk.length;
+        if (sock._idleBytes > 65536) {
+          sock.destroy(); return;
+        }
+        sock._idleChunks.push(chunk);
+      };
+      sock.on("data", onPong);
+      sock._pingTimer = setInterval(() => {
+        if (Date.now() - sock._pongAt > 45000) {
+          clearInterval(sock._pingTimer);
+          sock.destroy(); return;
+        }
+        try { sock.write(wsFrame(Buffer.alloc(0), 9)); }
+        catch (e) { sock.destroy(); }
+      }, 15000);
+      sock._clearIdle = () => {
+        clearInterval(sock._pingTimer);
+        sock.removeListener("data", onPong);
+      };
+      // Pool me wapas aaya socket ke drop listener
+      // pehle se lage hain — dohre mat lagao.
+      if (!sock._termuxDrop) {
+        const drop = () => {
+          const i = room.idle.indexOf(sock);
+          if (i >= 0) room.idle.splice(i, 1);
+          if (sock._clearIdle) sock._clearIdle();
+          termuxCleanup(room);
+        };
+        // 'end' bhi (§384 test me pakda): upgrade
+        // socket half-open reh sakta hai — client
+        // band kare toh 'close' 45s pong-timeout
+        // tak nahi aata tha, mari idle entry per-IP
+        // cap me gin-ti rehti thi aur asal phone
+        // ka reconnect 429 khata tha.
+        sock._termuxDrop = drop;
+        sock._termuxEndDrop = () => {
+          drop(); sock.destroy();
+        };
+        sock.on("close", drop); sock.on("error", drop);
+        sock.on("end", sock._termuxEndDrop);
+      }
+    };
+    // a = phone (idle) taraf, b = SSH taraf.
     const pair = (a, b) => {
       // Sakht seema pair ke pal bhi (§388): idle se
       // aaya socket upgrade-jaanch ke baad pair hota
-      // hai, ginati wahi pakki ho.
+      // hai, ginati wahi pakki ho. Seema bhari ho toh
+      // sirf SSH taraf mana — phone socket pool me
+      // wapas, warna har bhari-pal asal phone ki
+      // idle judai bhi marti thi aur tunnel khaali
+      // ho jata tha.
       if (termuxPaired.size >= 126 ||
-          termuxPairedIpCount(a._termuxIp) >= 16 ||
-          termuxPairedIpCount(b._termuxIp) >= 16) {
-        a.destroy(); b.destroy();
+          termuxPairedIpCount(a._termuxIp) >= 8 ||
+          termuxPairedIpCount(b._termuxIp) >= 8) {
+        if (!a.destroyed && room.idle.length < 8) {
+          armIdle(a);
+        } else {
+          a.destroy();
+        }
+        b.destroy();
         termuxCleanup(room); return;
       }
       // Purane idle/waiting closure hatao — stale
@@ -1270,51 +1378,7 @@ server.on("upgrade", (req, socket, head) => {
       const w = room.waiting.shift();
       if (w) { clearTimeout(w.timer); w.send101(); pair(socket, w.socket); }
       else {
-        room.idle.push(socket);
-        socket._pongAt = Date.now();
-        const onPong = (chunk) => {
-          // pong frame chhota hota hai; koi bhi data = zinda.
-          // Idle haalat me aaya data phenka nahi jayega:
-          // pair hote hi wsDecode ko wapas milega (§397).
-          socket._pongAt = Date.now();
-          socket._idleChunks = socket._idleChunks || [];
-          socket._idleBytes = (socket._idleBytes || 0) +
-            chunk.length;
-          if (socket._idleBytes > 65536) {
-            socket.destroy(); return;
-          }
-          socket._idleChunks.push(chunk);
-        };
-        socket.on("data", onPong);
-        socket._pingTimer = setInterval(() => {
-          if (Date.now() - socket._pongAt > 45000) {
-            clearInterval(socket._pingTimer); socket.destroy(); return;
-          }
-          try { socket.write(wsFrame(Buffer.alloc(0), 9)); }
-          catch (e) { socket.destroy(); }
-        }, 15000);
-        socket._clearIdle = () => {
-          clearInterval(socket._pingTimer);
-          socket.removeListener("data", onPong);
-        };
-        const drop = () => {
-          const i = room.idle.indexOf(socket);
-          if (i >= 0) room.idle.splice(i, 1);
-          if (socket._clearIdle) socket._clearIdle();
-          termuxCleanup(room);
-        };
-        // 'end' bhi (§384 test me pakda): upgrade
-        // socket half-open reh sakta hai — client
-        // band kare toh 'close' 45s pong-timeout
-        // tak nahi aata tha, mari idle entry per-IP
-        // cap me gin-ti rehti thi aur asal phone
-        // ka reconnect 429 khata tha.
-        socket._termuxDrop = drop;
-        socket._termuxEndDrop = () => {
-          drop(); socket.destroy();
-        };
-        socket.on("close", drop); socket.on("error", drop);
-        socket.on("end", socket._termuxEndDrop);
+        armIdle(socket);
       }
     } else {
       let idle = null;
@@ -1324,7 +1388,7 @@ server.on("upgrade", (req, socket, head) => {
         if (!c.destroyed && Date.now() - (c._pongAt || 0) < 45000) { idle = c; break; }
         c.destroy();
       }
-      if (idle) { send101(); pair(socket, idle); }
+      if (idle) { send101(); pair(idle, socket); }
       else if (room.waiting.length >= 4 ||
         [...termuxRooms.values()].reduce(
           (n, r) => n + r.waiting.length, 0) >= 64) {
@@ -1368,6 +1432,14 @@ server.on("upgrade", (req, socket, head) => {
 // caps ke upar bhi FD ki sakht hadd. Asal istemal
 // isse kahin kam hai.
 server.maxConnections = 512;
+// Header dheere bhej kar socket latkana band: poore
+// header 10s me aayein. requestTimeout band (0) hai
+// kyunki door waiting/long-poll 280s tak latakta hai
+// — woh seema WAIT_MS/POLL_HOLD_MS khud bandhte hain,
+// Node ki kul-request seema asal intezaar kaat deti.
+server.headersTimeout = 10_000;
+server.requestTimeout = 0;
+server.keepAliveTimeout = 5_000;
 server.listen(PORT, () => {
   console.log("jenna-relay sun raha hai, port " + PORT);
 });

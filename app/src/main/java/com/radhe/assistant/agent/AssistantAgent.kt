@@ -10,6 +10,7 @@ import com.radhe.assistant.memory.MemoryFiles
 import com.radhe.assistant.memory.SessionStore
 import com.radhe.assistant.providers.AnthropicClient
 import com.radhe.assistant.providers.ChatMessage
+import com.radhe.assistant.providers.GenerationSignal
 import com.radhe.assistant.providers.ChatResult
 import com.radhe.assistant.providers.GeminiClient
 import com.radhe.assistant.providers.ModelCallException
@@ -396,6 +397,16 @@ internal suspend fun streamWithRouteDeadlines(
             java.util.concurrent.atomic.AtomicLong(
                 System.nanoTime()
             )
+        // Koshish ka generation nishan: server kaam
+        // shuru kar chuka ho (2xx/soch/tool tukda,
+        // dikha text ho ya na ho) toh watchdog ke
+        // kaatne par agla raasta/chaabi nahi
+        // chalega — wahi maang dobara bhejna dohra
+        // kharcha hai. Adrishya pragati (soch/tool)
+        // bhi iske samay-nishan se pragati gini
+        // jati hai, warna soch me lagi sahi koshish
+        // pehle-tukde seema par kat jati thi.
+        val signal = GenerationSignal()
         val watchdogFired =
             java.util.concurrent.atomic.AtomicBoolean(false)
         val single = attempt.route.copy(
@@ -429,7 +440,8 @@ internal suspend fun streamWithRouteDeadlines(
                         // asthaayi retry isi raaste par
                         // budget nahi khayegi.
                         retryTransient =
-                            !hasLaterRoute(attempt.routeIndex)
+                            !hasLaterRoute(attempt.routeIndex),
+                        signal = signal
                     ) { piece ->
                         forwarded.set(true)
                         lastProgressNs.set(System.nanoTime())
@@ -440,13 +452,19 @@ internal suspend fun streamWithRouteDeadlines(
                     while (deferred.isActive) {
                         delay(250L)
                         val nowNs = System.nanoTime()
-                        val limitMs = if (forwarded.get()) {
+                        val limitMs = if (forwarded.get() ||
+                            signal.started.get()
+                        ) {
                             stallMs
                         } else {
                             firstProgressMs
                         }
+                        val lastProgress = maxOf(
+                            lastProgressNs.get(),
+                            signal.lastProgressNs.get()
+                        )
                         if (nowNs >= deadlineNs ||
-                            (nowNs - lastProgressNs.get()) /
+                            (nowNs - lastProgress) /
                             1_000_000L > limitMs
                         ) {
                             watchdogFired.set(true)
@@ -466,6 +484,7 @@ internal suspend fun streamWithRouteDeadlines(
             // aakhri par khaali natija waisa hi lautega.
             if (attemptIndex != attempts.lastIndex &&
                 !forwarded.get() &&
+                !signal.started.get() &&
                 result.toolCalls.isEmpty() &&
                 !hasVisibleText(result.text)
             ) {
@@ -483,12 +502,18 @@ internal suspend fun streamWithRouteDeadlines(
                 throw error
             }
             // Watchdog ne atki koshish kaati hai.
-            if (forwarded.get() ||
+            // Generation shuru ho chuka ho toh agla
+            // raasta/chaabi kabhi nahi — pehla kaam
+            // server par ho/bill ho chuka ho sakta
+            // hai, wahi maang dobara nahi jayegi.
+            if (forwarded.get() || signal.started.get() ||
                 attemptIndex == attempts.lastIndex
             ) {
                 throw ModelCallException(
                     "Server jawab nahi de raha — stream " +
-                        "rok diya gaya"
+                        "rok diya gaya",
+                    generationStarted = forwarded.get() ||
+                        signal.started.get()
                 )
             }
             lastError = ModelCallException(
@@ -1844,7 +1869,16 @@ class AssistantAgent(
                         sessionId, userText, finalText, snap
                     )
                 }
-                if (!background) {
+                // Subagent-taint wale turn par peeche
+                // wala review bhi nahi: jawab me
+                // subagent ka zeher bhara natija ho
+                // sakta hai, review use pakki yaad
+                // bana deta tha bina dabbe ke.
+                if (!background &&
+                    currentCoroutineContext()[
+                        WebTools.TurnScope
+                    ]?.subagentTaintSeen != true
+                ) {
                     reviewInBackground(
                         SecretGuard.scrub(userText),
                         finalText, snap
@@ -2855,6 +2889,7 @@ class AssistantAgent(
                     messages, toolSpecs, onStatus,
                     retryRateLimit = pool.isEmpty() && retryAlone,
                     onAttemptStart = onAttemptStart,
+                    storedLoginHash = route.storedLoginHash,
                     onDelta = trackingDelta
                 )
             } catch (error: ModelCallException) {
@@ -2888,6 +2923,8 @@ class AssistantAgent(
                                     index == pool.lastIndex &&
                                         retryAlone,
                                 onAttemptStart = onAttemptStart,
+                                storedLoginHash =
+                                    route.storedLoginHash,
                                 onDelta = trackingDelta
                             )
                         } catch (poolError: ModelCallException) {
@@ -3102,6 +3139,7 @@ class AssistantAgent(
         onStatus: (String) -> Unit,
         retryRateLimit: Boolean = true,
         onAttemptStart: () -> Unit = {},
+        storedLoginHash: (() -> String)? = null,
         onDelta: (String) -> Boolean
     ): ChatResult {
         var attempt = 0
@@ -3112,7 +3150,10 @@ class AssistantAgent(
             onAttemptStart()
             var streamedAny = false
             try {
-                return client.streamChat(baseUrl, key, model, messages, toolSpecs) { piece ->
+                return client.streamChat(
+                    baseUrl, key, model, messages, toolSpecs,
+                    storedLoginHash = storedLoginHash
+                ) { piece ->
                     if (onDelta(piece)) streamedAny = true
                 }.clearToolsOnSafetyStop()
             } catch (error: ModelCallException) {
@@ -3348,6 +3389,43 @@ class AssistantAgent(
             ) {
                 turnScope.markPersonalRead()
             }
+            // Subagent-taint: is turn me subagent ka
+            // natija aa chuka hai (web/file ka ajnabi
+            // text uske peeche ho sakta hai). Pakki
+            // likhai ab bina anumati dabbe ke nahi
+            // hogi — zeher bhara natija chup-chaap
+            // yaad/seekh/goal/board/suchi/skill me
+            // na ghuse. Peeche wale turn me dabba
+            // khulta hi nahi, isliye waha yeh likhai
+            // band hi rahegi. Haan yaad nahi rakhi
+            // jati (toolKey null).
+            if (turnScope?.subagentTaintSeen == true &&
+                name in PERSISTENT_WRITES &&
+                !tool.needsApproval
+            ) {
+                if (!ApprovalGate.canRequest()) {
+                    return "Subagent ke natije ke baad " +
+                        "yeh pakki likhai bina tumhari " +
+                        "anumati ke nahi hogi, isliye " +
+                        "yeh kaam nahi hua."
+                }
+                onStatus("tumhari haan ka intezaar hai…")
+                val detail = "Subagent ke natije ke " +
+                    "baad pakki likhai:\n" + name +
+                    "\n" + BoundedRead.takeSafe(
+                        PromptFence.strip(
+                            SecretGuard.scrub(argsJson)
+                        ), 600
+                    )
+                if (!ApprovalGate.request(
+                        "Permission needed", detail,
+                        toolKey = null
+                    )
+                ) {
+                    return "User ne anumati nahi di, " +
+                        "isliye yeh kaam nahi hua."
+                }
+            }
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {
                     return "User ne anumati nahi di, isliye " +
@@ -3568,6 +3646,15 @@ class AssistantAgent(
         private const val MAX_TOOL_ROUNDS = 8
         private val META_TOOLS = setOf(
             "delegate_task", "ask_models", "make_plan"
+        )
+        /** Pakki likhai: subagent-taint ke baad bina
+         *  anumati nahi (runToolQuietly dekho). */
+        private val PERSISTENT_WRITES = setOf(
+            "memory_save", "learning_add",
+            "goal_add", "goal_progress",
+            "goal_complete", "kanban_add",
+            "kanban_move", "todo_add", "todo_done",
+            "skill_save"
         )
         private const val MAX_META_TOOL_PER_TURN = 2
         /** Poore turn ki kul samay-seema (reply dekho). */

@@ -518,6 +518,14 @@ object GoogleLogin {
                             saveCancelled = true
                             false
                         } else {
+                            // Peedhi save se PEHLE badhao:
+                            // purani tasveer ki chal rahi
+                            // fetch naye login ke beech
+                            // purana token cache/jawab me
+                            // wapas na laaye. Save fail ho
+                            // toh cache taaza fetch se
+                            // phir ban jayega.
+                            clearCaches()
                             settings.saveGoogleLogin(
                                 refreshToken = refresh,
                                 email = email,
@@ -894,7 +902,27 @@ object GoogleLogin {
      * CancellationException waisa hi upar jata hai,
      * "Network galti" bankar nahi.
      */
-    suspend fun accessToken(refreshToken: String): String {
+    /** Tasveer wala token abhi bhi stored account
+     *  ka hai kya. Callback na ho (taaza login/key
+     *  raasta) toh jaanch nahi. Galti par band
+     *  raasta hi surakshit hai. */
+    private fun isStillStored(
+        hash: String,
+        storedLoginHash: (() -> String)?
+    ): Boolean {
+        if (storedLoginHash == null) return true
+        val stored = try {
+            storedLoginHash().trim()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        return stored.isNotBlank() && stored == hash
+    }
+
+    suspend fun accessToken(
+        refreshToken: String,
+        storedLoginHash: (() -> String)? = null
+    ): String {
         val refresh = refreshToken.trim()
         if (refresh.isBlank()) {
             throw ModelCallException(
@@ -902,10 +930,26 @@ object GoogleLogin {
             )
         }
         val hash = sha256Hex(refresh)
+        // Purani tasveer (logout/account badal chuka
+        // hai) ka token cache se bhi wapas nahi
+        // jayega aur POST bhi nahi hoga — pehle
+        // peedhi-jaanch sirf beech me badlav pakadti
+        // thi, badlav ke BAAD shuru hui call purana
+        // account zinda kar deti thi.
+        if (!isStillStored(hash, storedLoginHash)) {
+            throw ModelCallException(
+                "google-login-expired: login purana pad gaya"
+            )
+        }
         cachedAccessIfValid(hash)?.let { return it }
         return tokenMutex.withLock {
             // Taale ke andar dobara jaancho — intezaar ke
             // beech dusra turn taaza token la chuka hoga.
+            if (!isStillStored(hash, storedLoginHash)) {
+                throw ModelCallException(
+                    "google-login-expired: login purana pad gaya"
+                )
+            }
             cachedAccessIfValid(hash)?.let { return@withLock it }
             currentCoroutineContext().ensureActive()
             val generation = cacheGeneration.get()
@@ -961,7 +1005,9 @@ object GoogleLogin {
             // Refresh ke beech logout/account badal gaya
             // ho toh purane account ka token wapas nahi
             // jayega (ChatGptLogin wala hi jaal).
-            if (generation != cacheGeneration.get()) {
+            if (generation != cacheGeneration.get() ||
+                !isStillStored(hash, storedLoginHash)
+            ) {
                 throw ModelCallException(
                     "google-login-expired: login purana pad gaya"
                 )
@@ -1030,13 +1076,26 @@ object GoogleLogin {
      */
     suspend fun projectId(
         accessToken: String,
-        refreshToken: String
+        refreshToken: String,
+        storedLoginHash: (() -> String)? = null
     ): String {
         val hash = sha256Hex(
             refreshToken.trim().ifBlank { accessToken }
         )
+        // Purani tasveer ka project cache/POST se
+        // wapas nahi (accessToken wala hi jaal).
+        if (!isStillStored(hash, storedLoginHash)) {
+            throw ModelCallException(
+                "google-login-expired: login purana pad gaya"
+            )
+        }
         cachedProjectIfValid(hash)?.let { return it }
         return projectMutex.withLock {
+            if (!isStillStored(hash, storedLoginHash)) {
+                throw ModelCallException(
+                    "google-login-expired: login purana pad gaya"
+                )
+            }
             cachedProjectIfValid(hash)?.let { return@withLock it }
             currentCoroutineContext().ensureActive()
             val generation = cacheGeneration.get()
@@ -1157,7 +1216,9 @@ object GoogleLogin {
             }
             // Beech me logout/account badla ho toh
             // purane account ka project wapas nahi.
-            if (generation != cacheGeneration.get()) {
+            if (generation != cacheGeneration.get() ||
+                !isStillStored(hash, storedLoginHash)
+            ) {
                 throw ModelCallException(
                     "google-login-expired: login purana pad gaya"
                 )

@@ -12,6 +12,7 @@ import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
+import com.radhe.assistant.providers.retryBlockedAfterStart
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.coroutines.CancellationException
@@ -283,8 +284,18 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     // ruk kar model-naam ka dosh deta tha.
                     val lower =
                         (error.message ?: "").lowercase()
-                    routeProblem = isRouteProblem(lower) ||
-                        isTransientRouteProblem(lower)
+                    // Generation shuru hone ke baad
+                    // asthaayi galti par dusra dimag
+                    // wahi sawaal dobara nahi bhejega
+                    // (dohra kharcha) — route-mana
+                    // (quota/key/login) isse bahar hai,
+                    // helper wahi pehchanta hai.
+                    val blocked = error is
+                        ModelCallException &&
+                        retryBlockedAfterStart(error)
+                    routeProblem = !blocked &&
+                        (isRouteProblem(lower) ||
+                            isTransientRouteProblem(lower))
                     primaryDead = isRouteProblem(lower)
                     ""
                 }
@@ -357,6 +368,14 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {
+                // Generation shuru hone ke baad
+                // asthaayi galti par agla raasta wahi
+                // sawaal dobara nahi bhejega (dohra
+                // kharcha); route-mana helper se bahar
+                // hai, woh agle dimag par jayega.
+                if (retryBlockedAfterStart(error)) {
+                    return null
+                }
                 val lower =
                     (error.message ?: "").lowercase()
                 if (!isRouteProblem(lower) &&

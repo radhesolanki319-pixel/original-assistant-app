@@ -20335,3 +20335,67 @@ haal se asal awaaz/gaane ka naam proof, pairing
 code, teen dimag, Drive, sticker/screen proof,
 Jenna brain key/Google login, nayi chaabi, LAN
 door faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §398 Subagent taint/watchdog/OAuth + relay pool jaal (2026-12-19 subah, 08:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Subagent taint laundering band:** delegate natija
+  strip+fence (SUBAGENT-DATA) me laut-ta hai; us turn me
+  persistent write (memory/learning/goal/kanban/todo/
+  skill) anumati dabbe bina nahi, background review bhi
+  us turn band. Subagent ke andar data-not-instruction
+  niyam, personal-read ke baad web band (taint), file
+  natija FILE-DATA bandhi me, context CONTEXT-DATA me,
+  anumati dabbe me task provenance, approval key
+  subagent: namespace, mcp__/plugin__ subagent ko
+  default-band, tool_search se band varnan kata.
+- **Aux watchdog generationStarted:** GenerationSignal
+  side-channel streamWithRouteDeadlines→keyPool→client;
+  watchdog cancel par started ho toh generationStarted=
+  true, agla raasta/chaabi nahi (dohra POST/quota band).
+  Adrishya pragati (soch/tool) watchdog pragati gini
+  jati hai. Chaaro client 2xx par markStarted. MoA
+  retryBlockedAfterStart maanta hai.
+- **OAuth stale snapshot:** storedLoginHash jaanch
+  POST/cache/jawab se pehle (Google+ChatGPT, projectId
+  samet, rotation vanshaj maanya) — logout/switch ke
+  baad purana account zinda nahi hoga. Logout par
+  peedhi tijori mitne se pehle, login save par pehle+
+  baad. ChatGPT revoke aakhri vanshaj tak, stored
+  jaanch ke saath; login expiry me grant elapsed kata.
+- **Relay pool exhaustion:** pairing register pool
+  32→2048, bearer ≤128, claim global 120→6000/min
+  (per-IP waisa hi); door waiting per-room/per-IP 6,
+  bina-poll kamro ko kul 64 me se 16; pair body 4KB/
+  5s, ack/reply per-room reader 4; Termux rooms 512,
+  paired-per-IP 8, seema par sirf SSH band phone wapas
+  pool me; MAX_ROOMS 2048, poller/IP 3; headersTimeout
+  10s, requestTimeout 0 (long-poll bacha).
+- **Gateway:** WhatsApp body alag semaphore 3, 15s
+  deadline, secret ho aur signature aakar-galat ho toh
+  body se pehle 403; header-phase 8/16. MuseDoor
+  per-IP pre-auth cap 2.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1391 class,
+sirf purani warnings. node --check relay pass; relay
+live smoke 21/21 (pair/poll/waiter-partition/Termux
+WS dono raaste). git diff --check saaf, saaf key
+grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§398 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo me
+tracked + password build file me (user faisla),
+cf-connecting-ip bharosa (Render/CF header saaf karta
+hai ya nahi — live jaanch baaki).
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

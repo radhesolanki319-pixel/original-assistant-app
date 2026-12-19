@@ -79,6 +79,8 @@ class GeminiClient(
         model: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
+        signal: GenerationSignal?,
+        storedLoginHash: (() -> String)?,
         onDelta: (String) -> Unit
     ): ChatResult = withContext(Dispatchers.IO) {
         // Poora endpoint chipkaya ho toh dohra raasta
@@ -118,7 +120,8 @@ class GeminiClient(
             // Stored pata jo bhi ho, login token sirf
             // Google ke Code Assist pate par jayega.
             loginStream(
-                cleanModel, apiKey, messages, tools, onDelta
+                cleanModel, apiKey, messages, tools,
+                signal, storedLoginHash, onDelta
             )
         } else {
         val url = "$base/models/$cleanModel:streamGenerateContent?alt=sse"
@@ -141,6 +144,7 @@ class GeminiClient(
         executeStream(
             request, model,
             secrets = listOf(apiKey),
+            signal = signal,
             onDelta = onDelta
         )
         }
@@ -159,6 +163,8 @@ class GeminiClient(
         refreshToken: String,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
+        signal: GenerationSignal?,
+        storedLoginHash: (() -> String)?,
         onDelta: (String) -> Unit
     ): ChatResult {
         // Stream par 401 aaye (access token beech me mar
@@ -190,10 +196,12 @@ class GeminiClient(
         var failedError: ModelCallException? = null
         while (true) {
             try {
-                val accessToken =
-                    GoogleLogin.accessToken(refreshToken)
+                val accessToken = GoogleLogin.accessToken(
+                    refreshToken, storedLoginHash
+                )
                 val project = GoogleLogin.projectId(
-                    accessToken, refreshToken
+                    accessToken, refreshToken,
+                    storedLoginHash
                 )
                 if (attempt > 0 &&
                     accessToken == failedAccessToken &&
@@ -255,7 +263,8 @@ class GeminiClient(
                     request, cleanModel, refreshToken,
                     secrets = listOf(
                         accessToken, refreshToken
-                    )
+                    ),
+                    signal = signal
                 ) { piece -> gate.accept(piece) }
                 gate.finish()
                 return result
@@ -323,6 +332,7 @@ class GeminiClient(
         model: String,
         refreshToken: String? = null,
         secrets: List<String> = emptyList(),
+        signal: GenerationSignal? = null,
         onDelta: (String) -> Unit
     ): ChatResult {
         val call = http.newCall(request)
@@ -342,7 +352,7 @@ class GeminiClient(
         // ki har koshish ka apna khata hai
         // (executeStream har baar naya).
         val usage = UsageLedger(model)
-        val stallGuard = StreamStallGuard()
+        val stallGuard = StreamStallGuard(signal = signal)
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
@@ -416,6 +426,9 @@ class GeminiClient(
                 }
                 val responseBody = response.body
                     ?: throw ModelCallException("Server ne khaali jawab diya (HTTP ${response.code})")
+                // 2xx = kaam shuru (OpenAiClient
+                // wala hi jaal).
+                stallGuard.markStarted()
                 readStream(
                     responseBody, usage, stallGuard, onDelta
                 )

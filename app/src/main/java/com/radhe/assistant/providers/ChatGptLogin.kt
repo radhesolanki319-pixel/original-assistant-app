@@ -306,9 +306,34 @@ object ChatGptLogin {
      * token/clientId mitane se PEHLE pakde aur local
      * mitna safal ho tabhi bulaye.
      */
-    fun revokeAsync(refreshToken: String, clientId: String) {
-        val refresh = refreshToken.trim()
+    /** Logout par revoke ke liye aakhri zinda naam:
+     *  clearCaches se PEHLE pakdo, warna vansh-
+     *  soochi saaf hokar ghuma token anaath reh
+     *  jayega. */
+    fun latestRefreshToken(
+        refreshToken: String,
+        clientId: String
+    ): String = resolveRotated(
+        refreshToken.trim(), clientId.trim()
+    )
+
+    fun revokeAsync(
+        refreshToken: String,
+        clientId: String,
+        settings: SettingsStore? = null
+    ) {
         val client = clientId.trim()
+        // Ghuma hua token: tasveer wala purana naam
+        // server par mara hua hai, asal zinda token
+        // uska aakhri vanshaj hai — revoke use hi
+        // karega, warna woh anaath zinda reh jata
+        // tha. Suljhana yahi (bulane wale ke thread
+        // par) hai, kyunki logout ka clearCaches
+        // vansh-soochi saaf kar deta hai; bulane
+        // wala clearCaches se pehle yeh bulaye.
+        val refresh = resolveRotated(
+            refreshToken.trim(), client
+        )
         if (refresh.isBlank() || client.isBlank() ||
             client == DYNAMIC_CLIENT_ID
         ) {
@@ -354,6 +379,17 @@ object ChatGptLogin {
                     // server par zinda na reh jaye.
                     var attempt = 0
                     while (true) {
+                        // Beech me dobara login hokar
+                        // wahi token wapas stored ho
+                        // gaya ho toh revoke use hi
+                        // maar dega — ruk jao
+                        // (GoogleLogin wala hi jaal).
+                        if (settings != null &&
+                            settings.chatGptRefreshToken()
+                                .trim() == refresh
+                        ) {
+                            return@runBlocking
+                        }
                         try {
                             executeJson(request, 65_536)
                             break
@@ -533,6 +569,8 @@ object ChatGptLogin {
                     // jaanch us khidki ko bhi band karti
                     // hai jisme cancel Job lagne se pehle
                     // aa gaya ho.
+                    var exchangeStartMs =
+                        System.currentTimeMillis()
                     val (grant, fetchedModel) = runBlocking {
                         val job =
                             currentCoroutineContext()[Job]
@@ -545,6 +583,8 @@ object ChatGptLogin {
                                     "login-cancelled"
                                 )
                             }
+                        exchangeStartMs =
+                            System.currentTimeMillis()
                         val root = tokenPost(
                             "grant_type" to
                                 "authorization_code",
@@ -618,6 +658,13 @@ object ChatGptLogin {
                             saveCancelled = true
                             false
                         } else {
+                            // Peedhi save se PEHLE badhao
+                            // (GoogleLogin wala hi jaal):
+                            // purani tasveer ki chal rahi
+                            // fetch naye login ke beech
+                            // purana token cache/jawab
+                            // me wapas na laaye.
+                            clearCaches()
                             settings.saveChatGptLogin(
                                 refreshToken = refresh,
                                 email = identity.email,
@@ -642,10 +689,23 @@ object ChatGptLogin {
                                 loginGeneration.get()
                             ) {
                                 clearCaches()
+                                // Expiry code-badli ke
+                                // samay se ginno: jaanch/
+                                // suchi ki der cache ki
+                                // umar utni hi badha deti
+                                // thi aur mara token
+                                // cache se nikal sakta
+                                // tha (GoogleLogin wala
+                                // hi jaal).
+                                val elapsedSeconds =
+                                    (System.currentTimeMillis() -
+                                        exchangeStartMs) / 1_000
                                 cacheAccess(
                                     refresh, clientId,
                                     grant.accessToken,
-                                    grant.expiresInSeconds,
+                                    (grant.expiresInSeconds -
+                                        elapsedSeconds)
+                                        .coerceAtLeast(0),
                                     cacheGeneration.get()
                                 )
                             }
@@ -1256,6 +1316,46 @@ object ChatGptLogin {
      * karta hai aur CancellationException waisa hi
      * upar jata hai, "Network galti" bankar nahi.
      */
+    /** Tasveer wala token abhi bhi stored account
+     *  ka hai kya: stored hash tasveer wale token
+     *  ya uske kisi vanshaj (ghumav ki kadi) se
+     *  mile tabhi haan — ghumav tijori me pakka ho
+     *  chuka ho toh stored vanshaj hi hoga, likhai
+     *  fail hui ho toh stored purana naam hoga.
+     *  Callback na ho toh jaanch nahi. */
+    private fun isStillStored(
+        refresh: String,
+        client: String,
+        storedLoginHash: (() -> String)?
+    ): Boolean {
+        if (storedLoginHash == null) return true
+        val stored = try {
+            storedLoginHash().trim()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        if (stored.isBlank()) return false
+        return synchronized(cacheLock) {
+            var current = refresh
+            val seen = mutableSetOf<String>()
+            var found = false
+            while (seen.add(current)) {
+                if (sha256Hex(current) == stored) {
+                    found = true
+                    break
+                }
+                val next = rotationLineage[
+                    cacheKey(current, client)
+                ] ?: break
+                if (next.isBlank() || next == current) {
+                    break
+                }
+                current = next
+            }
+            found
+        }
+    }
+
     suspend fun accessToken(
         refreshToken: String,
         clientId: String,
@@ -1263,7 +1363,8 @@ object ChatGptLogin {
         onRefreshRotated:
             ((String, String) -> Boolean)? = null,
         subject: String = "",
-        staleAccessToken: String = ""
+        staleAccessToken: String = "",
+        storedLoginHash: (() -> String)? = null
     ): String {
         val refresh = refreshToken.trim()
         val client = clientId.trim()
@@ -1272,6 +1373,17 @@ object ChatGptLogin {
         ) {
             throw ModelCallException(
                 "chatgpt-login-expired: login nahi hai"
+            )
+        }
+        // Purani tasveer (logout/account badal chuka
+        // hai) ka token cache/POST/jawab me wapas
+        // nahi jayega — peedhi-jaanch sirf beech me
+        // badlav pakadti thi, badlav ke BAAD shuru
+        // hui call purana account zinda kar deti thi
+        // (GoogleLogin wala hi jaal).
+        if (!isStillStored(refresh, client, storedLoginHash)) {
+            throw ModelCallException(
+                "chatgpt-login-expired: login purana pad gaya"
             )
         }
         // Tasveer wala token ghum chuka ho toh taaza
@@ -1305,6 +1417,14 @@ object ChatGptLogin {
             // Taale ke andar phir suljhao + jaancho —
             // intezaar ke beech dusra turn token ghuma/
             // taaza la chuka hoga.
+            if (!isStillStored(
+                    refresh, client, storedLoginHash
+                )
+            ) {
+                throw ModelCallException(
+                    "chatgpt-login-expired: login purana pad gaya"
+                )
+            }
             current = resolveRotated(refresh, client)
             retryPersistRotated(
                 refresh, current, onRefreshRotated
@@ -1435,7 +1555,11 @@ object ChatGptLogin {
             // ho toh purane account ka token wapas nahi
             // jayega — warna agli POST purane account
             // par jaati thi, cache saaf hone ke bawjood.
-            if (generation != cacheGeneration.get()) {
+            if (generation != cacheGeneration.get() ||
+                !isStillStored(
+                    refresh, client, storedLoginHash
+                )
+            ) {
                 throw ModelCallException(
                     "chatgpt-login-expired: login " +
                         "purana pad gaya"

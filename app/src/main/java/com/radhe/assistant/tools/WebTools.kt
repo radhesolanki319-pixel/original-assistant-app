@@ -96,6 +96,22 @@ class WebTools {
             personalReadSeen = true
         }
 
+        // Subagent ka natija is turn me aa chuka hai
+        // kya. Subagent web/file ka ajnabi text padh
+        // kar natija banata hai; woh natija bandhi
+        // (SUBAGENT-DATA) me aata hai, phir bhi usi
+        // turn me pakki likhai (yaad/seekh/goal/
+        // kanban/todo/skill) bina anumati dabbe ke
+        // nahi hogi — zeher bhara natija chup-chaap
+        // yaad me na ghuse (AssistantAgent jaal).
+        @Volatile
+        var subagentTaintSeen: Boolean = false
+            private set
+
+        fun markSubagentTaint() {
+            subagentTaintSeen = true
+        }
+
         @Synchronized
         fun allowSearchResults(urls: List<String>) {
             for (u in urls) {

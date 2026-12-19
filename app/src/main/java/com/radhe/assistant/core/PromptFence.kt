@@ -29,7 +29,7 @@ object PromptFence {
 
     private val MARKER = Regex(
         "(?i)(YAAD|SEEKH|GOAL|PLUGIN|SKILL|CRON|KANBAN|MCP|TODO|" +
-            "SCREEN|TERMINAL|AAWAZ|WEB|CLIPBOARD)-DATA"
+            "SCREEN|TERMINAL|AAWAZ|WEB|CLIPBOARD|SUBAGENT|FILE|CONTEXT)-DATA"
     )
 
     /** Text me bandhi ka koi nishan hai kya? */

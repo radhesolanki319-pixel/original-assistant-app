@@ -396,6 +396,45 @@ object MuseDoorServer {
     }
 
     private fun handle(context: Context, client: Socket, gen: Long) {
+        // Pre-auth per-IP seema 2 (kul slot 8 hi hain):
+        // ek pata slow-header/bina-chaabi connection
+        // bhar kar asal Muse ko bahar nahi rakhega.
+        // Chaabi sahi hote hi ginati chhut jati hai —
+        // asal kaam is seema me nahi ginta.
+        val preAuthKey = client.inetAddress?.hostAddress ?: "?"
+        val preAuthHeld = synchronized(preAuthByIp) {
+            val n = preAuthByIp[preAuthKey] ?: 0
+            if (n >= 2) {
+                false
+            } else {
+                preAuthByIp[preAuthKey] = n + 1
+                true
+            }
+        }
+        if (!preAuthHeld) {
+            try {
+                respond(
+                    client, 429,
+                    errorJson("Bahut maang ek saath hain, thodi der ruko.")
+                )
+            } catch (ignored: Throwable) {
+            }
+            try { client.close() } catch (ignored: Throwable) {}
+            return
+        }
+        var preAuthReleased = false
+        fun releasePreAuth() {
+            if (preAuthReleased) return
+            preAuthReleased = true
+            synchronized(preAuthByIp) {
+                val n = (preAuthByIp[preAuthKey] ?: 1) - 1
+                if (n <= 0) {
+                    preAuthByIp.remove(preAuthKey)
+                } else {
+                    preAuthByIp[preAuthKey] = n
+                }
+            }
+        }
         try {
             val remote = client.inetAddress
             if (remote == null || !isPrivate(remote)) {
@@ -493,6 +532,8 @@ object MuseDoorServer {
                 respond(client, authFail.first, authFail.second)
                 return
             }
+            // Chaabi sahi — pre-auth ginati chhodo.
+            releasePreAuth()
             if (expectContinue) {
                 try {
                     val out = client.getOutputStream()
@@ -543,6 +584,7 @@ object MuseDoorServer {
             } catch (ignored: Throwable) {
             }
         } finally {
+            releasePreAuth()
             try { client.close() } catch (ignored: Throwable) {}
         }
     }
@@ -1661,6 +1703,8 @@ object MuseDoorServer {
     private const val MAX_BODY = 200_000L
     private const val MAX_FILE_BYTES = 200_000L
     private val slots = java.util.concurrent.Semaphore(8)
+    // Pre-auth (chaabi jaanch se pehle) per-IP ginati.
+    private val preAuthByIp = mutableMapOf<String, Int>()
     private val workGate = java.util.concurrent.Semaphore(4)
     private val messageGate = java.util.concurrent.Semaphore(1)
 }
