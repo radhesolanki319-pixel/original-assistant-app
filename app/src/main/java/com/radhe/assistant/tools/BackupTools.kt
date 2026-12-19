@@ -421,16 +421,35 @@ internal fun hasSecretContent(file: File): Boolean {
  * roop me mit-ta hai, uska target chhua nahi jata.
  */
 private fun deleteTreeNoFollow(file: File) {
-    try {
-        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
-            file.delete()
-            return
+    // §416: recursion + listFiles chaudaai/gehraai dono
+    // memory khate the (chaada folder poori suchi pehle
+    // laata tha). Heap stack + streaming: mitana pura
+    // hoga (ginati seema nahi), memory seema-band.
+    // Symlink sirf link ke roop me mit-ta hai.
+    val stack = ArrayDeque<Pair<File, Boolean>>()
+    stack.addLast(file to false)
+    while (stack.isNotEmpty()) {
+        val (f, expanded) = stack.removeLast()
+        try {
+            if (java.nio.file.Files.isSymbolicLink(f.toPath()) ||
+                !f.isDirectory
+            ) {
+                f.delete()
+                continue
+            }
+            if (!expanded) {
+                stack.addLast(f to true)
+                java.nio.file.Files.newDirectoryStream(f.toPath())
+                    .use { entries ->
+                        for (entry in entries) {
+                            stack.addLast(entry.toFile() to false)
+                        }
+                    }
+            } else {
+                f.delete()
+            }
+        } catch (ignored: Throwable) {
         }
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { deleteTreeNoFollow(it) }
-        }
-        file.delete()
-    } catch (ignored: Throwable) {
     }
 }
 
@@ -666,9 +685,21 @@ private fun journalWrite(dir: File, lines: List<String>): Boolean =
  *  waisa ka waisa dobara banta hai, target ki copy
  *  nahi aati. Koi file fail ho toh poora false —
  *  aadhi purani copy rollback ke kaam ki nahi. */
-private fun copyTreeNoFollow(from: File, to: File): Boolean =
+private fun copyTreeNoFollow(
+    from: File,
+    to: File,
+    // §416: pehle koi ginati/gehraai seema nahi thi —
+    // bada live ped saare store-taale pakde bina-seema
+    // copy hota tha (chauda folder listFiles se poori
+    // suchi memory me). Seema paar = false, snapshot
+    // adhura maan kar restore shuru hi nahi hota,
+    // live data achhuta rehta hai.
+    budget: IntArray = intArrayOf(MAX_VISITED),
+    depth: Int = 0
+): Boolean =
     try {
         when {
+            --budget[0] < 0 || depth > 64 -> false
             StoreGuard.isSymlink(from) -> {
                 to.parentFile?.mkdirs()
                 val target = java.nio.file.Files
@@ -680,12 +711,28 @@ private fun copyTreeNoFollow(from: File, to: File): Boolean =
             }
             from.isDirectory -> {
                 to.mkdirs()
-                to.isDirectory &&
-                    (from.listFiles()?.all { child ->
-                        copyTreeNoFollow(
-                            child, File(to, child.name)
-                        )
-                    } ?: false)
+                if (!to.isDirectory) {
+                    false
+                } else {
+                    var ok = true
+                    java.nio.file.Files
+                        .newDirectoryStream(from.toPath())
+                        .use { entries ->
+                            for (entry in entries) {
+                                val child = entry.toFile()
+                                if (!copyTreeNoFollow(
+                                        child,
+                                        File(to, child.name),
+                                        budget, depth + 1
+                                    )
+                                ) {
+                                    ok = false
+                                    break
+                                }
+                            }
+                        }
+                    ok
+                }
             }
             from.isFile -> {
                 to.parentFile?.mkdirs()
@@ -1463,23 +1510,87 @@ class BackupCreateTool(private val context: Context) : Tool {
                     val filesBase = context.filesDir.canonicalFile
                     val seenRel = HashSet<String>()
                     var visited = 0
+                    var visitedExceeded = false
                     for (item in BACKUP_ITEMS) {
+                        if (visitedExceeded) break
                         // workspace ke andar backups khud na ghuse.
                         val root = File(context.filesDir, item)
                         if (!root.exists()) continue
-                        // Suchi memory me nahi — ek-ek karke chalo,
-                        // bahut bade ped par visited seema rokegi.
-                        val walk: Sequence<File> = if (root.isDirectory) {
-                            root.walkTopDown()
-                        } else {
-                            sequenceOf(root)
-                        }
-                        for (file in walk) {
+                        // §416: walkTopDown chaade folder ki
+                        // poori suchi (listFiles) pehle memory
+                        // me la deta tha — visited seema uske
+                        // baad lagti thi, laakhon radd file
+                        // wala folder budget se pehle hi
+                        // hang/OOM kar sakta tha. Ab streaming
+                        // DFS (PowerTools khoj wala niyam):
+                        // kataar bhi seema-band, radd folder
+                        // (rahasya-naam, backups/exports,
+                        // symlink) ke andar ghuste hi nahi —
+                        // warna wohi budget kha kar asal hisse
+                        // bhooke reh jate the.
+                        val stack = mutableListOf(root to 0)
+                        val seenDirs = HashSet<String>()
+                        while (stack.isNotEmpty()) {
+                            val (file, depth) =
+                                stack.removeAt(stack.lastIndex)
                             jobContext.ensureActive()
                             if (++visited > MAX_VISITED) {
                                 skipped++
                                 capSkipped++
+                                visitedExceeded = true
                                 break
+                            }
+                            if (file.isDirectory &&
+                                !StoreGuard.isSymlink(file)
+                            ) {
+                                val relDir = try {
+                                    file.canonicalFile
+                                        .relativeTo(filesBase).path
+                                } catch (ignored: Throwable) {
+                                    null
+                                }
+                                val pruned = relDir == null ||
+                                    secretLikePath(relDir) ||
+                                    relDir == "workspace/backups" ||
+                                    relDir == "workspace/exports" ||
+                                    relDir.startsWith(
+                                        "workspace/backups/"
+                                    ) ||
+                                    relDir.startsWith(
+                                        "workspace/exports/"
+                                    )
+                                if (!pruned && depth < 64 &&
+                                    seenDirs.add(
+                                        file.canonicalPath
+                                    )
+                                ) {
+                                    try {
+                                        java.nio.file.Files
+                                            .newDirectoryStream(
+                                                file.toPath()
+                                            ).use { entries ->
+                                                for (entry in entries) {
+                                                    if (visited +
+                                                        stack.size >=
+                                                        MAX_VISITED
+                                                    ) {
+                                                        visitedExceeded =
+                                                            true
+                                                        skipped++
+                                                        capSkipped++
+                                                        break
+                                                    }
+                                                    stack.add(
+                                                        entry.toFile() to
+                                                            depth + 1
+                                                    )
+                                                }
+                                            }
+                                    } catch (ignored: Throwable) {
+                                    }
+                                }
+                                if (visitedExceeded) break
+                                continue
                             }
                             if (!file.isFile) continue
                             // Symlink se app folder ke bahar ki
@@ -1900,14 +2011,44 @@ class BackupListTool(private val context: Context) : Tool {
                 } else {
                     // Link wali zip file bhi suchi me nahi
                     // (prune/roz-backup wala hi niyam).
-                    val files = dir.listFiles()
-                        ?.filter {
-                            it.isFile &&
-                                it.name.endsWith(".zip") &&
-                                !StoreGuard.isSymlink(it)
-                        }
-                        ?.sortedByDescending { it.lastModified() }
-                        ?: emptyList()
+                    // §416: listFiles chaade folder ki poori
+                    // suchi memory me laata tha sirf 20
+                    // dikhane ke liye — streaming, visited
+                    // seema, sirf taaza 20 rakho.
+                    val files = mutableListOf<File>()
+                    var listVisited = 0
+                    try {
+                        java.nio.file.Files
+                            .newDirectoryStream(dir.toPath())
+                            .use { entries ->
+                                for (entry in entries) {
+                                    if (++listVisited >
+                                        MAX_VISITED
+                                    ) break
+                                    val f = entry.toFile()
+                                    if (!f.isFile ||
+                                        !f.name.endsWith(".zip") ||
+                                        StoreGuard.isSymlink(f)
+                                    ) continue
+                                    files.add(f)
+                                    if (files.size > 40) {
+                                        files.sortByDescending {
+                                            it.lastModified()
+                                        }
+                                        while (files.size > 20) {
+                                            files.removeAt(
+                                                files.lastIndex
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    } catch (ignored: Throwable) {
+                    }
+                    files.sortByDescending { it.lastModified() }
+                    while (files.size > 20) {
+                        files.removeAt(files.lastIndex)
+                    }
                     val base = if (files.isEmpty()) {
                         "Abhi koi backup nahi hai."
                     } else {

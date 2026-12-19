@@ -565,7 +565,37 @@ object BrowserBridge {
             }
         }
 
-    suspend fun goBack(): String = navMutex.withLock {
+    /**
+     * §416: chalu + pichla pata main thread par ek pal
+     * me — back dabbe me manzil dikhegi aur pin dono
+     * paton se bandhega. Null = browser band/jaanch
+     * nahi hui.
+     */
+    suspend fun historySnapshot(): Pair<String, String>? {
+        val view = webView() ?: return null
+        val done = CompletableDeferred<Pair<String, String>?>()
+        main.post {
+            try {
+                val history = view.copyBackForwardList()
+                val previous = if (history.currentIndex > 0) {
+                    history.getItemAtIndex(
+                        history.currentIndex - 1
+                    )?.url.orEmpty()
+                } else {
+                    ""
+                }
+                done.complete((view.url.orEmpty()) to previous)
+            } catch (ignored: Throwable) {
+                done.complete(null)
+            }
+        }
+        return withTimeoutOrNull(2_000) { done.await() }
+    }
+
+    suspend fun goBack(
+        expectedCurrent: String? = null,
+        expectedPrevious: String? = null
+    ): String = navMutex.withLock {
         val view = webView() ?: return@withLock CLOSED_MSG
         // Peeche wala page about:blank/data: bhi ho sakta
         // hai — uska start bhi waiter bandhega, warna
@@ -574,6 +604,7 @@ object BrowserBridge {
         loadWaiter = waiter
         try {
             var moved = false
+            var changed = false
             val done = CompletableDeferred<Unit>()
             // Seema/kataav ke baad kataar wala goBack nahi
             // chalega (pehle "peeche page nahi" bolne ke
@@ -586,7 +617,32 @@ object BrowserBridge {
                     return@post
                 }
                 try {
-                    if (view.canGoBack()) {
+                    // §416: jaanch aur goBack ek hi main-
+                    // thread pal me — pehle Kotlin jaanch
+                    // ke baad page badal sakta tha (TOCTOU),
+                    // purani haan badle page/manzil par
+                    // lag jati thi.
+                    val historyNow = try {
+                        view.copyBackForwardList()
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    val previousNow = if (historyNow != null &&
+                        historyNow.currentIndex > 0
+                    ) {
+                        historyNow.getItemAtIndex(
+                            historyNow.currentIndex - 1
+                        )?.url.orEmpty()
+                    } else {
+                        ""
+                    }
+                    if ((expectedCurrent != null &&
+                            view.url.orEmpty() != expectedCurrent) ||
+                        (expectedPrevious != null &&
+                            previousNow != expectedPrevious)
+                    ) {
+                        changed = true
+                    } else if (view.canGoBack()) {
                         moved = true
                         // Peeche wale page ka host waiter me
                         // goBack se theek pehle: woh local
@@ -634,6 +690,9 @@ object BrowserBridge {
                     done.await()
                 }
             }
+            if (changed) {
+                return@withLock HOST_CHANGED_MSG
+            }
             if (!moved) {
                 return@withLock "Peeche koi page nahi hai. " +
                     describe()
@@ -657,6 +716,38 @@ object BrowserBridge {
         return "Browser band karne ko kaha gaya."
     }
 
+    /**
+     * §416: band karna bhi pin wale pate par hi — jaanch
+     * aur band ek hi main-thread pal me, beech me page
+     * badle (bina-bachaya form) toh purani haan use
+     * band nahi karegi.
+     */
+    suspend fun closeChecked(
+        context: Context,
+        expectedUrl: String
+    ): String {
+        val view = webView() ?: return CLOSED_MSG
+        val done = CompletableDeferred<Boolean>()
+        main.post {
+            try {
+                if (view.url.orEmpty() == expectedUrl) {
+                    BrowserActivity.requestClose()
+                    done.complete(true)
+                } else {
+                    done.complete(false)
+                }
+            } catch (ignored: Throwable) {
+                done.complete(false)
+            }
+        }
+        val ok = withTimeoutOrNull(2_000) { done.await() }
+        return if (ok == true) {
+            "Browser band karne ko kaha gaya."
+        } else {
+            HOST_CHANGED_MSG
+        }
+    }
+
     const val CLOSED_MSG =
         "Browser khula nahi hai. Pehle browser_open se page kholo."
     private const val LOAD_TIMEOUT_MS = 30_000L
@@ -668,75 +759,40 @@ object BrowserBridge {
 private fun jsQuote(value: String): String = JSONObject.quote(value)
 
 /**
- * Anumati dabbe ke liye sirf origin (scheme+host+port)
- * — pate ki query me rahasya ho sakta hai, par sirf
- * host kaafi nahi: wahi host dusra port/scheme alag
- * seva hai (localhost par khaas), purani haan wahan
- * nahi chalegi. Roop JS location.origin jaisa hai
- * (default port nahi dikhta) taaki dono jaanch milein.
+ * §416: anumati pin sirf origin tha — dabba khula
+ * rehte page same-origin dusre page (/settings/
+ * security) par jaye toh purani haan par us page ka
+ * text/form band ho jata tha, aur back ki manzil
+ * dabbe me dikhti hi nahi thi. Ab pin poora pata
+ * (href) hai, dabbe me bhi poora pata (§408 niyam;
+ * natije/model ko shown() hi jata hai). Token har
+ * taiyaari ka apna hai (saajha field wala purana
+ * jaal waisa hi band) — pate me nayi line hoti hi
+ * nahi, isliye nayi line hi alag karne ka nishan
+ * hai, aakhri hissa args ka nishan.
+ * Imaandar seema: wahi pate par DOM badal jaye
+ * (SPA modal) toh URL pin use nahi pakdega.
  */
-private fun currentPageOrigin(): String {
-    val uri = UrlGuard.parseHttp(BrowserBridge.currentUrl)
-        ?: return "khula page"
-    val scheme = uri.scheme.lowercase()
-    val host = uri.host.lowercase().trimEnd('.')
-    val shownHost = if (host.contains(':') &&
-        !host.startsWith("[")
-    ) {
-        "[$host]"
-    } else {
-        host
-    }
-    val defaultPort = if (scheme == "https") 443 else 80
-    val portPart = if (uri.port == -1 ||
-        uri.port == defaultPort
-    ) {
-        ""
-    } else {
-        ":${uri.port}"
-    }
-    return "$scheme://$shownHost$portPart"
-}
+private fun currentPageUrl(): String =
+    BrowserBridge.currentUrl
 
-/**
- * Anumati usi host ke liye hai jo dabbe me dikha tha.
- * Dabba khula rehne ke beech page redirect hokar dusre
- * host par chala jaye toh purani haan wahan nahi chalegi
- * — pehle click/type naye host par bina nayi anumati ho
- * jata tha, jabki user ne haan purane page ko di thi.
- * Taiyaari ke samay host + args ka nishan
- * PreparedApproval ke token me bandh jata hai;
- * runPrepared me host badla ho (ya token hi na ho) toh
- * kaam rukta hai aur nayi anumati lagti hai.
- *
- * Pin pehle tool ke saajhe field me tha: taiyaari anumati
- * kataar (gate mutex) se PEHLE hoti hai, isliye chat ka
- * dabba khula rehte MCP/subagent ki dusri taiyaari wahi
- * field badal sakti thi — browser_read/back/close ke
- * args khaali {} ek jaise hain, isliye pehli haan dusri
- * taiyaari ke host par lag sakti thi (dabbe me dikha
- * host aur chala host alag), aur pehli na/kataav ki
- * safai dusri taiyaari ka pin mita deti thi. Token har
- * taiyaari ka apna hai — saajha haal hi nahi, isliye
- * discardPrepared ki bhi zaroorat nahi. Host me nayi
- * line hoti hi nahi, isliye pehli nayi line hi alag
- * karne ka nishan hai.
- */
-private fun originApprovalToken(
+private fun pageApprovalToken(
     argsJson: String,
-    host: String
-): String = host + "\n" + argsJson.hashCode()
+    vararg urls: String
+): String = (urls.toList() + argsJson.hashCode().toString())
+    .joinToString("\n")
 
-private fun originTokenMatchesCurrent(
+/** Token ke pate (args nishan chhod kar), galat ho toh null. */
+private fun pageTokenUrls(
     token: String?,
     argsJson: String
-): Boolean {
-    if (token.isNullOrEmpty()) return false
-    val host = token.substringBefore("\n")
-    val argsHash = token.substringAfter("\n", "")
-        .toIntOrNull() ?: return false
-    return host == currentPageOrigin() &&
-        argsHash == argsJson.hashCode()
+): List<String>? {
+    if (token.isNullOrEmpty()) return null
+    val parts = token.split("\n")
+    if (parts.size < 2) return null
+    val argsHash = parts.last().toIntOrNull() ?: return null
+    if (argsHash != argsJson.hashCode()) return null
+    return parts.dropLast(1)
 }
 
 private const val HOST_CHANGED_MSG =
@@ -945,25 +1001,61 @@ class BrowserReadTool : Tool {
     // Page ka text model tak jata hai — user khud koi
     // login wala page khole baitha ho toh bina anumati
     // padhna screen_read jaisa hi khatra hai. Har baar
-    // anumati, dabbe me sirf host (poora pata nahi).
+    // anumati, dabbe me poora pata (§416).
     override val needsApproval = true
     override val rememberApproval = false
-    // Summary bina side-effect: host sirf dikhta hai,
-    // bandhan taiyaari ke token me banta hai.
+    // Summary bina side-effect: pata sirf dikhta hai,
+    // asal bandhan taiyaari ke token me banta hai
+    // (SPA pushState par currentUrl purana pad sakta
+    // hai, isliye taiyaari JS se asal href leti hai).
     override fun approvalSummary(argsJson: String): String =
         "Khule browser page ka text padhu?\n\nPage: " +
-            currentPageOrigin()
+            UrlShown.dialogUrl(currentPageUrl())
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
-        val host = currentPageOrigin()
-        PreparedApproval(
-            dialogDetail =
-                "Khule browser page ka text padhu?\n\nPage: " +
-                    host,
-            token = originApprovalToken(argsJson, host)
-        )
+        if (!BrowserBridge.isOpen()) {
+            PreparedApproval(
+                dialogDetail = "",
+                abortResult = BrowserBridge.CLOSED_MSG
+            )
+        } else {
+            val raw = BrowserBridge.eval(
+                "(function(){ return JSON.stringify({" +
+                    "href: location.href," +
+                    "title: (document.title || '')" +
+                    ".slice(0,200)}); })()",
+                timeoutMs = 4_000
+            )
+            val info = raw?.let {
+                try { JSONObject(it) } catch (ignored: Throwable) {
+                    null
+                }
+            }
+            val href = info?.optString("href").orEmpty()
+            if (href.isBlank() || href.length > 2048) {
+                PreparedApproval(
+                    dialogDetail = approvalSummary(argsJson),
+                    abortResult = PREPARE_FAIL_MSG
+                )
+            } else {
+                val title = dialogClean(
+                    info?.optString("title").orEmpty()
+                )
+                PreparedApproval(
+                    dialogDetail =
+                        "Khule browser page ka text padhu?\n\n" +
+                            (if (title.isNotBlank()) {
+                                "Page: \"" + title + "\"\n"
+                            } else {
+                                ""
+                            }) +
+                            "Pata: " + UrlShown.dialogUrl(href),
+                    token = pageApprovalToken(argsJson, href)
+                )
+            }
+        }
     } catch (error: CancellationException) {
         throw error
     } catch (ignored: Throwable) {
@@ -997,14 +1089,17 @@ class BrowserReadTool : Tool {
         // tha). Read JS navigation nahi karta, isliye
         // kataar ke andar eval se deadlock nahi.
         return BrowserBridge.navLocked {
-            if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
-                return@navLocked HOST_CHANGED_MSG
-            }
-            val wantOrigin = prepared.token.orEmpty()
-                .substringBefore("\n")
+            // §416: asal jaanch JS ke andar poore href
+            // par hai (jaanch + padhna ek pal) — Kotlin
+            // currentUrl SPA par purana pad sakta hai,
+            // isliye yahan sirf token aakar jaancho.
+            val wantHref = pageTokenUrls(
+                prepared.token, argsJson
+            )?.firstOrNull()
+                ?: return@navLocked HOST_CHANGED_MSG
             val js = """
             (function(){
-              if ((location.origin || '') !== ${jsQuote(wantOrigin)})
+              if (location.href !== ${jsQuote(wantHref)})
                 return 'NAHI_HOST_BADAL_GAYA';
               var text = (document.body ? document.body.innerText : '') || '';
               text = text.replace(/\n{3,}/g,'\n\n').slice(0,9000);
@@ -1119,6 +1214,60 @@ private fun dialogClean(raw: String, cap: Int = 120): String =
         .replace(Regex("\\s+"), " ").trim().take(cap)
 
 /**
+ * §416: click/type dabbe ka payload hissa. Manzil poori
+ * (query samet, §408 niyam), form ke saare dabbe
+ * (hidden samet, rahasya ***) aur ping pate — kataav
+ * par haan nahi: hadd se bada ho toh null, bulane wala
+ * abort karega (kata dikha kar haan andhi haan hai).
+ * Yeh sirf dialogDetail me jata hai, natije/model ko
+ * kabhi nahi.
+ */
+private fun payloadDialogSection(info: JSONObject): String? {
+    val destFull = info.optString("destFull")
+    val payload = info.optString("payload")
+    val pingFull = info.optString("pingFull")
+    if (info.optBoolean("payloadTooBig") ||
+        destFull.length > 2048 || payload.length > 4000 ||
+        pingFull.length > 2048
+    ) {
+        return null
+    }
+    return buildString {
+        if (destFull.isNotBlank()) {
+            append("\nManzil: ")
+            val method = dialogClean(
+                info.optString("destMethod"), 10
+            )
+            if (method.isNotBlank()) append(method).append(' ')
+            append(UrlShown.dialogUrl(destFull))
+        }
+        if (info.optBoolean("hasForm")) {
+            append("\nForm ke dabbe (jo bheje jayenge):\n")
+            append(payload.ifBlank { "(koi dabba nahi)" })
+        } else if (destFull.isBlank()) {
+            append(
+                "\nYeh button page ka JS chalata hai — " +
+                    "woh kya karega pehle se jaanna mumkin nahi."
+            )
+        }
+        if (pingFull.isNotBlank()) {
+            append("\nSaath me in paton par bhi khabar jayegi:\n")
+            append(
+                pingFull.lineSequence().joinToString("\n") {
+                    UrlShown.dialogUrl(it.trim())
+                }
+            )
+        }
+    }
+}
+
+private const val PAYLOAD_TOO_BIG_MSG =
+    "NAHI: is form/manzil ka poora payload anumati dabbe " +
+        "me nahi dikh sakta (hadd se bada hai), isliye " +
+        "kata dikha kar haan nahi li jayegi aur kaam " +
+        "nahi hua."
+
+/**
  * Click/type ki asal manzil anumati se PEHLE jaanchi jati
  * hai (prepareApproval): wahi finder JS jo baad me chalega,
  * mila hua dabba/button pin ho jata hai, dabbe me asal
@@ -1220,6 +1369,94 @@ private val JS_PIN_HELPERS = """
         h = ((h << 5) + h + 10) | 0;
       }
       return els.length + ':' + h;
+    }
+    // §416: dabbe me sirf host+raasta dikhta tha —
+    // query (transfer?to=..&amount=..) aur form ke
+    // baaki dabbe (hidden samet) adrishya the, haan
+    // andhe me thi (§408 wala hi niyam: dabba user
+    // ka pal hai, asal payload wahi dikhega; natije/
+    // model ko yeh kabhi nahi jata). Rahasya dabbe
+    // ka mulya *** — naam dikhega, mulya nahi.
+    function jennaSensitiveBasic(f){
+      var t = (f.type || '').toLowerCase();
+      if (t === 'password') return true;
+      var hint = ((f.name || '') + ' ' + (f.id || '') + ' ' +
+        (f.getAttribute ?
+          (f.getAttribute('autocomplete') || '') : '') +
+        ' ' + (f.placeholder || ''))
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+      return /(password|passwd|passcode|otp|cvv|cvc|secret|token|credential|iban|card|pin|auth|pass|pwd|code)/.test(hint);
+    }
+    function jennaDestFull(el){
+      var dest = jennaDestRaw(el);
+      if (!dest && el.form) dest = location.href;
+      if (!dest) return '';
+      try {
+        return new URL(dest, document.baseURI).href;
+      } catch (e) { return ''; }
+    }
+    function jennaPingFull(el){
+      var ping = el.getAttribute ?
+        (el.getAttribute('ping') || '') : '';
+      if (!ping) return '';
+      var parts = ping.split(/\s+/), out = [];
+      for (var i=0;i<parts.length && i<10;i++){
+        if (!parts[i]) continue;
+        try {
+          out.push(new URL(parts[i], document.baseURI).href);
+        } catch (e) { out.push('(anjaan pata)'); }
+      }
+      return out.join('\n');
+    }
+    function jennaFormPayload(el){
+      if (!el.form || !el.form.elements)
+        return {text:'', tooBig:false, hasForm:false};
+      var els = el.form.elements;
+      if (els.length > 200)
+        return {text:'', tooBig:true, hasForm:true};
+      var lines = [], total = 0;
+      for (var i=0;i<els.length;i++){
+        var f = els[i];
+        try {
+          if (!f.name || f.disabled) continue;
+          var t = (f.type || '').toLowerCase();
+          if ((t === 'checkbox' || t === 'radio') &&
+              !f.checked) continue;
+          if (t === 'submit' || t === 'button' ||
+              t === 'image' || t === 'reset') {
+            if (f !== el) continue;
+          }
+          if (t === 'file') {
+            lines.push(JSON.stringify(f.name) + '=(file)');
+            continue;
+          }
+          if (f.tagName === 'SELECT') {
+            for (var k=0;k<f.options.length;k++){
+              if (!f.options[k].selected) continue;
+              var sv = jennaSensitiveBasic(f) ? '***' :
+                String(f.options[k].value || '');
+              if (sv.length > 4000)
+                return {text:'', tooBig:true, hasForm:true};
+              lines.push(JSON.stringify(f.name) + '=' +
+                JSON.stringify(sv));
+            }
+            continue;
+          }
+          var rawVal = String(f.value || '');
+          if (!jennaSensitiveBasic(f) && rawVal.length > 4000)
+            return {text:'', tooBig:true, hasForm:true};
+          var v = jennaSensitiveBasic(f) ? '***' : rawVal;
+          lines.push(JSON.stringify(f.name) + '=' +
+            JSON.stringify(v));
+        } catch (e) {}
+        total = 0;
+        for (var m=0;m<lines.length;m++)
+          total += lines[m].length + 1;
+        if (total > 4000)
+          return {text:'', tooBig:true, hasForm:true};
+      }
+      return {text: lines.join('\n'), tooBig:false,
+        hasForm:true};
     }
     function jennaPin(token, el, snap){
       window.__jennaPins = window.__jennaPins || {};
@@ -1348,7 +1585,7 @@ class BrowserClickTool : Tool {
                 label: label2, aria: aria,
                 dest: jennaDestRaw(chosen),
                 base: document.baseURI,
-                page: location.origin + location.pathname,
+                page: location.href,
                 // Dabbe me GET dikha kar page beech me
                 // POST kar de, button ka type/name/value
                 // ya ping badal de — purani haan uspar
@@ -1365,12 +1602,19 @@ class BrowserClickTool : Tool {
                   (chosen.getAttribute('ping') || '') : '',
                 formFields: jennaFormFields(chosen)
               };
+              var payload = jennaFormPayload(chosen);
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
                 ok: true,
                 label: label2 || aria, aria: aria,
                 tag: chosen.tagName.toLowerCase(),
                 dest: jennaDestText(chosen),
+                destFull: jennaDestFull(chosen),
+                destMethod: jennaFormMethod(chosen).toUpperCase(),
+                payload: payload.text,
+                payloadTooBig: payload.tooBig,
+                hasForm: payload.hasForm,
+                pingFull: jennaPingFull(chosen),
                 kind: exact ? 'exact' : 'partial',
                 count: exact ? exactCount : partialCount,
                 page: snap.page
@@ -1424,9 +1668,14 @@ class BrowserClickTool : Tool {
         }
         val label = dialogClean(info.optString("label"))
         val aria = dialogClean(info.optString("aria"))
-        val dest = dialogClean(info.optString("dest"), 500)
-        val page = dialogClean(info.optString("page"), 500)
+        val page = info.optString("page")
         val count = info.optInt("count", 1)
+        val payloadSection = payloadDialogSection(info)
+            ?: return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PAYLOAD_TOO_BIG_MSG,
+                token = token
+            )
         val detail = buildString {
             append("Browser me is par click karu?\n\n")
             append("Asal button/link: \"").append(label).append("\"")
@@ -1436,9 +1685,7 @@ class BrowserClickTool : Tool {
                 append("\nUska dusra naam: \"").append(aria)
                     .append("\"")
             }
-            if (dest.isNotBlank()) {
-                append("\nManzil: ").append(dest)
-            }
+            append(payloadSection)
             if (info.optString("kind") == "partial") {
                 append("\nYeh milta-julta match hai, bilkul wahi " +
                     "naam nahi.")
@@ -1447,7 +1694,8 @@ class BrowserClickTool : Tool {
                 append("\nAise ").append(count)
                     .append(" hain — pehla wala lagega.")
             }
-            append("\n\nPage: ").append(page)
+            append("\n\nPage: ")
+                .append(UrlShown.dialogUrl(page))
         }
         return PreparedApproval(dialogDetail = detail, token = token)
     }
@@ -1481,7 +1729,7 @@ class BrowserClickTool : Tool {
               if (label !== pin.snap.label || aria !== pin.snap.aria ||
                   jennaDestRaw(el) !== pin.snap.dest ||
                   document.baseURI !== pin.snap.base ||
-                  location.origin + location.pathname !== pin.snap.page ||
+                  location.href !== pin.snap.page ||
                   jennaFormMethod(el) !== pin.snap.method ||
                   jennaFormTarget(el) !== pin.snap.formTarget ||
                   jennaFormEnctype(el) !== pin.snap.formEnctype ||
@@ -1594,12 +1842,13 @@ class BrowserTypeTool : Tool {
                 type: (chosen.type || 'text').toLowerCase(),
                 dest: jennaDestRaw(chosen),
                 base: document.baseURI,
-                page: location.origin + location.pathname,
+                page: location.href,
                 method: jennaFormMethod(chosen),
                 formTarget: jennaFormTarget(chosen),
                 formEnctype: jennaFormEnctype(chosen),
                 formFields: jennaFormFields(chosen)
               };
+              var payload = jennaFormPayload(chosen);
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
                 ok: true,
@@ -1608,6 +1857,11 @@ class BrowserTypeTool : Tool {
                 name: jennaClean(chosen.name || chosen.id || ''),
                 type: snap.type,
                 dest: jennaDestText(chosen),
+                destFull: jennaDestFull(chosen),
+                destMethod: jennaFormMethod(chosen).toUpperCase(),
+                payload: payload.text,
+                payloadTooBig: payload.tooBig,
+                hasForm: payload.hasForm,
                 page: snap.page
               });
             })()
@@ -1664,8 +1918,13 @@ class BrowserTypeTool : Tool {
         val placeholder = dialogClean(info.optString("placeholder"))
         val label = dialogClean(info.optString("label"))
         val fieldName = dialogClean(info.optString("name"))
-        val dest = dialogClean(info.optString("dest"), 500)
-        val page = dialogClean(info.optString("page"), 500)
+        val page = info.optString("page")
+        val payloadSection = payloadDialogSection(info)
+            ?: return PreparedApproval(
+                dialogDetail = approvalSummary(argsJson),
+                abortResult = PAYLOAD_TOO_BIG_MSG,
+                token = token
+            )
         val detail = buildString {
             append("Browser form ke is dabbe me yeh bharu")
             append(if (submit) " aur bhej du?\n\n" else "?\n\n")
@@ -1684,13 +1943,16 @@ class BrowserTypeTool : Tool {
                 append("\nDabbe ke andar likha: \"")
                     .append(placeholder).append("\"")
             }
-            // Manzil hamesha dikhao, submit ho ya na ho:
-            // bharte hi page ka JS khud bhej sakta hai,
-            // isliye haan manzil dekh kar hi milegi
-            // (blocked jaanch bhi upar hamesha hai).
-            append("\nForm ki manzil: ")
-            append(dest.ifBlank { "(koi form nahi hai)" })
-            append("\n\nPage: ").append(page)
+            // Manzil + form payload hamesha dikhao,
+            // submit ho ya na ho: bharte hi page ka JS
+            // khud bhej sakta hai, isliye haan poora
+            // payload dekh kar hi milegi (blocked
+            // jaanch bhi upar hamesha hai). Upar wale
+            // dabbe ki purani value naye text se
+            // badlegi, baaki dabbe waise hi jayenge.
+            append(payloadSection)
+            append("\n\nPage: ")
+                .append(UrlShown.dialogUrl(page))
             append("\n\nBharne wala text:\n").append(value)
         }
         return PreparedApproval(dialogDetail = detail, token = token)
@@ -1731,7 +1993,7 @@ class BrowserTypeTool : Tool {
                   (chosen.type || 'text').toLowerCase() !== pin.snap.type ||
                   jennaDestRaw(chosen) !== pin.snap.dest ||
                   document.baseURI !== pin.snap.base ||
-                  location.origin + location.pathname !== pin.snap.page ||
+                  location.href !== pin.snap.page ||
                   jennaFormMethod(chosen) !== pin.snap.method ||
                   jennaFormTarget(chosen) !== pin.snap.formTarget ||
                   jennaFormEnctype(chosen) !== pin.snap.formEnctype ||
@@ -1892,34 +2154,52 @@ class BrowserBackTool : Tool {
     override val parametersJson = """{"type":"object","properties":{}}"""
     // Pichle page par jane se chalu page/form ki haalat ja
     // sakti hai aur purana (login wala) page saamne aa sakta
-    // hai — har baar anumati, dabbe me sirf host, haan usi
-    // host se bandhi (beech me page badle toh nayi anumati).
+    // hai — har baar anumati. §416: dabbe me chalu +
+    // manzil dono poore pate, haan dono se bandhi
+    // (beech me page/manzil badle toh nayi anumati).
     override val needsApproval = true
     override val rememberApproval = false
-    // Summary bina side-effect: host sirf dikhta hai,
-    // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser me pichle page par jau?\n\nPage: " +
-            currentPageOrigin()
+            UrlShown.dialogUrl(currentPageUrl())
 
     override suspend fun prepareApproval(
         argsJson: String
     ): PreparedApproval = try {
         if (!BrowserBridge.isOpen()) {
-            // Browser band hai toh dabba kholna jhoothi
-            // anumati hai.
             PreparedApproval(
                 dialogDetail = "",
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
-            val host = currentPageOrigin()
-            PreparedApproval(
-                dialogDetail =
-                    "Browser me pichle page par jau?\n\nPage: " +
-                        host,
-                token = originApprovalToken(argsJson, host)
-            )
+            val snap = BrowserBridge.historySnapshot()
+            when {
+                snap == null -> PreparedApproval(
+                    dialogDetail = approvalSummary(argsJson),
+                    abortResult = PREPARE_FAIL_MSG
+                )
+                snap.second.isBlank() -> PreparedApproval(
+                    dialogDetail = approvalSummary(argsJson),
+                    abortResult = "Peeche koi page nahi hai."
+                )
+                snap.first.length > 2048 ||
+                    snap.second.length > 2048 ->
+                    PreparedApproval(
+                        dialogDetail = approvalSummary(argsJson),
+                        abortResult = PAYLOAD_TOO_BIG_MSG
+                    )
+                else -> PreparedApproval(
+                    dialogDetail =
+                        "Browser me pichle page par jau?\n\n" +
+                            "Chalu page: " +
+                            UrlShown.dialogUrl(snap.first) +
+                            "\nManzil (pichla page): " +
+                            UrlShown.dialogUrl(snap.second),
+                    token = pageApprovalToken(
+                        argsJson, snap.first, snap.second
+                    )
+                )
+            }
         }
     } catch (error: CancellationException) {
         throw error
@@ -1929,8 +2209,6 @@ class BrowserBackTool : Tool {
         )
     }
 
-    // Dabbe bina seedha run() par koi bandhan nahi —
-    // purana vyavhaar yahi tha (pin khaali = mana).
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         return HOST_CHANGED_MSG
@@ -1941,10 +2219,11 @@ class BrowserBackTool : Tool {
         prepared: PreparedApproval
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
+        val urls = pageTokenUrls(prepared.token, argsJson)
+        if (urls == null || urls.size != 2) {
             return HOST_CHANGED_MSG
         }
-        return BrowserBridge.goBack()
+        return BrowserBridge.goBack(urls[0], urls[1])
     }
 }
 
@@ -1953,15 +2232,13 @@ class BrowserCloseTool(private val context: Context) : Tool {
     override val description = "Browser screen band karke chat par wapas aao."
     override val parametersJson = """{"type":"object","properties":{}}"""
     // User jo page dekh raha hai / form bhar raha hai woh
-    // bina poochhe band nahi hoga — har baar anumati, dabbe
-    // me sirf host, haan usi host se bandhi.
+    // bina poochhe band nahi hoga — har baar anumati,
+    // dabbe me poora pata, haan usi pate se bandhi (§416).
     override val needsApproval = true
     override val rememberApproval = false
-    // Summary bina side-effect: host sirf dikhta hai,
-    // bandhan taiyaari ke token me banta hai.
     override fun approvalSummary(argsJson: String): String =
         "Browser band karu?\n\nKhula page: " +
-            currentPageOrigin()
+            UrlShown.dialogUrl(currentPageUrl())
 
     override suspend fun prepareApproval(
         argsJson: String
@@ -1972,12 +2249,21 @@ class BrowserCloseTool(private val context: Context) : Tool {
                 abortResult = BrowserBridge.CLOSED_MSG
             )
         } else {
-            val host = currentPageOrigin()
-            PreparedApproval(
-                dialogDetail =
-                    "Browser band karu?\n\nKhula page: " + host,
-                token = originApprovalToken(argsJson, host)
-            )
+            val snap = BrowserBridge.historySnapshot()
+            val url = snap?.first.orEmpty()
+            if (url.isBlank() || url.length > 2048) {
+                PreparedApproval(
+                    dialogDetail = approvalSummary(argsJson),
+                    abortResult = PREPARE_FAIL_MSG
+                )
+            } else {
+                PreparedApproval(
+                    dialogDetail =
+                        "Browser band karu?\n\nKhula page: " +
+                            UrlShown.dialogUrl(url),
+                    token = pageApprovalToken(argsJson, url)
+                )
+            }
         }
     } catch (error: CancellationException) {
         throw error
@@ -1987,8 +2273,6 @@ class BrowserCloseTool(private val context: Context) : Tool {
         )
     }
 
-    // Dabbe bina seedha run() par koi bandhan nahi —
-    // purana vyavhaar yahi tha (pin khaali = mana).
     override suspend fun run(argsJson: String): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
         return HOST_CHANGED_MSG
@@ -1999,9 +2283,8 @@ class BrowserCloseTool(private val context: Context) : Tool {
         prepared: PreparedApproval
     ): String {
         if (!BrowserBridge.isOpen()) return BrowserBridge.CLOSED_MSG
-        if (!originTokenMatchesCurrent(prepared.token, argsJson)) {
-            return HOST_CHANGED_MSG
-        }
-        return BrowserBridge.close(context)
+        val url = pageTokenUrls(prepared.token, argsJson)
+            ?.firstOrNull() ?: return HOST_CHANGED_MSG
+        return BrowserBridge.closeChecked(context, url)
     }
 }

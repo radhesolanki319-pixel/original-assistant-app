@@ -21460,3 +21460,69 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §416 Browser payload/pin + backup ped budget (2026-12-19 shaam)
+
+Do-agent audit ke §415 bache teen jaal band
+(design/boli/persona achhuta):
+
+- **Browser click/type payload:** dabbe me sirf
+  host+raasta dikhta tha — query
+  (transfer?to=..&amount=..), form ke baaki dabbe
+  (hidden samet) aur ping pate adrishya the, haan
+  andhe me thi. Ab manzil poori (query samet, §408
+  niyam), form payload naam=mulya katarein
+  (rahasya dabba ***, file sirf nishan), ping pate
+  poore, bina-form JS button par imaandar line.
+  Payload/manzil hadd (4000/2048) se bada ho toh
+  kata dikha kar haan nahi — abort, pin saaf.
+  Payload sirf dabbe me, natije/model ko kabhi nahi.
+- **Read/back/close pin poora pata:** pin sirf
+  origin tha — same-origin dusra page purani haan
+  par padh/band ho jata tha, back ki manzil dikhti
+  hi nahi thi. Ab read taiyaari JS se asal href+
+  title, chalane par JS ke andar href jaanch+padhna
+  ek pal; back dabbe me chalu+manzil dono poore
+  pate, jaanch+goBack ek main-thread pal (TOCTOU
+  band); close bhi pin-pate par hi band. Click/type
+  snap page bhi location.href (query badlav pakda
+  jayega). Imaandar seema: wahi pate par DOM badlav
+  (SPA modal) URL pin nahi pakdega.
+- **Backup ped budget:** create walk walkTopDown
+  tha — chaade folder ki poori suchi visited seema
+  se pehle memory me, radd folder (rahasya-naam,
+  backups/exports, symlink) budget kha jate the.
+  Ab streaming DFS, kataar seema-band, radd folder
+  ke andar ghuste hi nahi. copyTreeNoFollow par
+  ginati (20k) + gehraai (64) seema, streaming —
+  seema paar snapshot adhura, restore shuru hi
+  nahi, live data achhuta. deleteTreeNoFollow
+  heap-stack streaming (mitana pura, memory band).
+  backup_list streaming, sirf taaza 20.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1464 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§416 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle.
+Bache jaal: Drive resumable upload (>5MB zip phone
+test pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent),
+same-URL DOM badlav par browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.
