@@ -15,6 +15,14 @@ import android.widget.RemoteViews
  */
 class JennaWidget : AppWidgetProvider() {
 
+    companion object {
+        // §401: exported receiver par nakli update
+        // spam ki rate-seema — asal widget update
+        // itni tez nahi aata.
+        @Volatile
+        private var lastUpdateAt = 0L
+    }
+
     override fun onUpdate(
         context: Context,
         manager: AppWidgetManager,
@@ -33,6 +41,12 @@ class JennaWidget : AppWidgetProvider() {
         }
         val safeIds = ids.filter { it in realIds }
             .distinct().take(32)
+        if (safeIds.isEmpty()) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        synchronized(JennaWidget::class.java) {
+            if (nowMs - lastUpdateAt < 3_000L) return
+            lastUpdateAt = nowMs
+        }
         for (id in safeIds) {
             try {
                 fun resId(name: String, type: String) =

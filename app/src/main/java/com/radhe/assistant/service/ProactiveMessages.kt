@@ -214,6 +214,19 @@ object ProactiveMessages {
             emptySet()
         }) + if (memDay == day) memKinds else emptySet()
 
+        // §401: raat-chuppi / abhi baat chal rahi ho toh
+        // proof-khoj (poori table LIKE scan) hi mat
+        // chalao — heal subah/agla run kar lega, is run
+        // me kuch bhejna hi nahi hai. Pehle 21:30-06:30
+        // bhi har ghante scan hota tha.
+        val earlyLastChat = settings.lastUserChatAt
+            .takeIf { it <= now + RECENT_CHAT_MS } ?: 0L
+        if (silent || (earlyLastChat > 0L &&
+                now - earlyLastChat < RECENT_CHAT_MS)
+        ) {
+            return null
+        }
+
         // Chat hi pakka saboot (§265 subah-haal wala hi
         // pattern): neeche kram save-pehle nishan-baad
         // hai — beech me process mare (ya nishan commit
@@ -373,11 +386,15 @@ object ProactiveMessages {
         // bhejega. Commit fail ho toh yaad wala nishan
         // process zinda rehte dohra rokega — natija
         // nigla nahi jayega.
-        rememberSent(day, kind, now)
+        // §401: nishan asal bhejne ke samay ka —
+        // jaanch-shuru wala purana now 3-ghante gap
+        // ko asal bhejne se pehle gin deta tha.
+        val sentAt = System.currentTimeMillis()
+        rememberSent(day, kind, sentAt)
         settings.markProactiveSent(
             day,
             (kindsToday + kind).joinToString(","),
-            now
+            sentAt
         )
         notify(ctx, message)
         return message

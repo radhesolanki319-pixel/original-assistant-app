@@ -311,9 +311,12 @@ object LibraryFiles {
                 }
             }
             walk(base, 0)
-            val sorted = found.sortedByDescending {
-                it.lastModified()
-            }
+            // §401: mtime ek baar gin kar sort — comparator
+            // har tulna par stat syscall bulata tha.
+            val sorted = found
+                .map { it to it.lastModified() }
+                .sortedByDescending { it.second }
+                .map { it.first }
             val entries = sorted.take(MAX_ENTRIES).map { file ->
                 val rel = try {
                     file.canonicalFile.relativeTo(base).path
@@ -529,8 +532,11 @@ object LibraryFiles {
             BitmapFactory.decodeFile(file.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ""
             var sample = 1
-            while (bounds.outWidth / sample > dim * 2 ||
-                bounds.outHeight / sample > dim * 2
+            // §401: lakshya dim hi hai, dim*2 nahi —
+            // 4800px photo pehle 2400px (~23MB) decode
+            // hokar kam-RAM phone par OOM kar sakti thi.
+            while (bounds.outWidth / sample > dim ||
+                bounds.outHeight / sample > dim
             ) {
                 sample *= 2
             }

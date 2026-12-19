@@ -72,9 +72,13 @@ object FeedEngine {
     // vishay padh kar chalta hai. Caller cancel ho toh
     // baanta hua kaam nahi rukta (dusre caller bhi hain).
     private val refreshLock = Any()
-    private var runningRefresh: CompletableDeferred<String>? =
+    private var runningRefresh: CompletableDeferred<
+        Pair<String, Boolean>
+        >? =
         null
-    private var pendingRefresh: CompletableDeferred<String>? =
+    private var pendingRefresh: CompletableDeferred<
+        Pair<String, Boolean>
+        >? =
         null
     private var pendingForce = false
     private val refreshScope =
@@ -201,14 +205,29 @@ object FeedEngine {
     suspend fun refresh(
         context: Context,
         force: Boolean = false
-    ): String {
+    ): String = refreshWithStatus(context, force).first
+
+    /**
+     * §401: is chakkar ka apna fail-natija. Worker
+     * pehle saajha global jhanda padhta tha — beech
+     * me haath-wala refresh use badal de toh retry
+     * ka faisla ulta ho sakta tha.
+     */
+    suspend fun refreshWithStatus(
+        context: Context,
+        force: Boolean = false
+    ): Pair<String, Boolean> {
         val ctx = context.applicationContext
-        var starter: CompletableDeferred<String>? = null
+        var starter: CompletableDeferred<
+            Pair<String, Boolean>
+            >? = null
         val deferred = synchronized(refreshLock) {
             val running = runningRefresh
             when {
                 running == null -> {
-                    val fresh = CompletableDeferred<String>()
+                    val fresh = CompletableDeferred<
+                        Pair<String, Boolean>
+                        >()
                     runningRefresh = fresh
                     starter = fresh
                     fresh
@@ -226,7 +245,9 @@ object FeedEngine {
                     // baant-te hain. Kataar kabhi 1 se zyada
                     // pending nahi hoti.
                     val pending = pendingRefresh
-                        ?: CompletableDeferred<String>().also {
+                        ?: CompletableDeferred<
+                            Pair<String, Boolean>
+                            >().also {
                             pendingRefresh = it
                             pendingForce = false
                         }
@@ -242,7 +263,7 @@ object FeedEngine {
     /** Chal raha chakkar, phir ho toh ek pending chakkar. */
     private fun runRefreshQueue(
         context: Context,
-        first: CompletableDeferred<String>,
+        first: CompletableDeferred<Pair<String, Boolean>>,
         firstForce: Boolean
     ) {
         refreshScope.launch {
@@ -280,7 +301,7 @@ object FeedEngine {
     private suspend fun refreshLocked(
         context: Context,
         force: Boolean
-    ): String = withContext(Dispatchers.IO) {
+    ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val ctx = context.applicationContext
         val (oldItems, updatedAt) = load(ctx)
         val startNow = System.currentTimeMillis()
@@ -289,7 +310,9 @@ object FeedEngine {
             startNow - updatedAt <= STALE_MS &&
             oldItems.isNotEmpty()
         ) {
-            return@withContext buildJson(ctx, oldItems, updatedAt)
+            return@withContext buildJson(
+                ctx, oldItems, updatedAt
+            ) to false
         }
         // Vishay-dar-vishay badlav: jo vishay fail ho uski
         // purani asal khabar bachi rahegi — pehle ek vishay
@@ -340,7 +363,9 @@ object FeedEngine {
             // Khaali cache ho toh page ko fail ki khabar
             // bhi jayegi — 'loading' atki nahi rahegi.
             lastRefreshFailed = oldItems.isEmpty()
-            return@withContext buildJson(ctx, oldItems, updatedAt)
+            return@withContext buildJson(
+                ctx, oldItems, updatedAt
+            ) to lastRefreshFailed
         }
         lastRefreshFailed = false
         // Sirf chalu vishayon ki purani khabar bachegi.
@@ -374,13 +399,13 @@ object FeedEngine {
             now - STALE_MS + 30 * 60_000L
         }
         if (save(ctx, items, stamp)) {
-            buildJson(ctx, items, stamp)
+            buildJson(ctx, items, stamp) to false
         } else {
             // Cache likha hi nahi gaya: taaza stamp ka
             // daawa jhooth tha, worker retry bhi nahi
             // karta tha. Purana stamp + fail nishan.
             lastRefreshFailed = true
-            buildJson(ctx, items, updatedAt)
+            buildJson(ctx, items, updatedAt) to true
         }
     }
 
@@ -1132,16 +1157,17 @@ class FeedWorker(
             // 6 ghante me ek baar hi aata hai, uska
             // kaam hi taaza lana hai. Fail par purana
             // cache waisa hi rehta hai (refreshLocked).
-            FeedEngine.refresh(applicationContext, force = true)
+            val (_, refreshFailed) = FeedEngine
+                .refreshWithStatus(
+                    applicationContext, force = true
+                )
             // Cache save fail ho toh retry: pehle safal
             // maan kar 6 ghante purani khabar rehti thi.
             // Retry seema-band (baaki worker wala niyam):
             // pakki gadbad par bina-seema retry agla
             // 6-ghante chakkar hi rok deta tha. 3 koshish
             // ke baad agla chakkar phir layega.
-            if (FeedEngine.lastRefreshFailed &&
-                runAttemptCount < 3
-            ) {
+            if (refreshFailed && runAttemptCount < 3) {
                 Result.retry()
             } else {
                 Result.success()

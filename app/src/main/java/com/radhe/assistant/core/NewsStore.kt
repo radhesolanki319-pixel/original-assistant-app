@@ -75,7 +75,12 @@ object NewsStore {
             emptyList()
         } else {
             val arr = JSONArray(BoundedRead.fileText(f, 500_000))
-            val parsed = (0 until minOf(arr.length(), MAX_ITEMS))
+            // §401: file-kram ke pehle 50 hi padhne se
+            // 51vi ke baad wali nayi khabar bhi pehle
+            // badlav par chup-chaap mit jati thi. File
+            // seema (500KB) ke andar saari parse karo,
+            // ts-kram se nayi MAX_ITEMS neeche bachegi.
+            val parsed = (0 until minOf(arr.length(), 2_000))
                 .mapNotNull { i ->
                     val obj = arr.optJSONObject(i)
                         ?: return@mapNotNull null
@@ -146,6 +151,7 @@ object NewsStore {
             // Dohre/khaali id theek karo, warna ek khabar
             // padhi karne par dusri bhi padhi ho jati thi.
             val ordered = parsed.sortedByDescending { it.ts }
+                .take(MAX_ITEMS)
             var nextId = ordered.maxOfOrNull { it.id } ?: 0L
             val seen = mutableSetOf<Long>()
             ordered.map { item ->

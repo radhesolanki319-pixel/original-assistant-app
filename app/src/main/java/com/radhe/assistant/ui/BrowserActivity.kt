@@ -277,13 +277,30 @@ class BrowserActivity : Activity() {
                             // pata (rebinding) chhoot nahi
                             // payega — dabbe me LOCAL
                             // chetaavni aayi hi nahi thi.
+                            // §401: origin pin — wahi host
+                            // dusra port/scheme alag seva
+                            // hai, chhoot nahi payegi.
+                            val reqOrigin = BrowserBridge
+                                .originOf(uri.toString())
                             val exempt = host.isNotEmpty() &&
                                 ((host == BrowserBridge
                                     .approvedHost &&
-                                    pageHost == host) ||
+                                    pageHost == host &&
+                                    (BrowserBridge
+                                        .approvedOrigin
+                                        .isBlank() ||
+                                        reqOrigin ==
+                                        BrowserBridge
+                                            .approvedOrigin)) ||
                                     (request.isForMainFrame &&
                                         host == BrowserBridge
-                                            .pendingHost)) &&
+                                            .pendingHost &&
+                                        (BrowserBridge
+                                            .pendingOrigin
+                                            .isBlank() ||
+                                            reqOrigin ==
+                                            BrowserBridge
+                                                .pendingOrigin))) &&
                                 (UrlGuard
                                     .isLiteralPrivateHost(host) ||
                                     !UrlGuard
@@ -299,9 +316,20 @@ class BrowserActivity : Activity() {
                             if (hostVerdict.size > 1024) {
                                 hostVerdict.clear()
                             }
-                            val blocked = hostVerdict.getOrPut(host) {
-                                UrlGuard.isPrivateHost(host)
-                            }
+                            // §401: sirf blocked=true cache
+                            // hoga. Public faisla hamesha
+                            // bandh jata tha — baad me wahi
+                            // naam private pate par ghum
+                            // jaye (rebinding) toh bina
+                            // jaanch nikal jata tha.
+                            val blocked = hostVerdict[host]
+                                ?: UrlGuard.isPrivateHost(host)
+                                    .also { verdict ->
+                                        if (verdict) {
+                                            hostVerdict[host] =
+                                                true
+                                        }
+                                    }
                             if (!blocked) {
                                 null
                             } else {
@@ -328,10 +356,28 @@ class BrowserActivity : Activity() {
                             val parsed = UrlGuard.parseHttp(url ?: "")
                             val host = parsed?.host?.lowercase()
                                 ?.trimEnd('.').orEmpty()
+                            val pageOrigin = BrowserBridge
+                                .originOf(url ?: "")
+                            val originApproved =
+                                (host == BrowserBridge
+                                    .approvedHost &&
+                                    (BrowserBridge
+                                        .approvedOrigin
+                                        .isBlank() ||
+                                        pageOrigin ==
+                                        BrowserBridge
+                                            .approvedOrigin)) ||
+                                    (host == BrowserBridge
+                                        .pendingHost &&
+                                        (BrowserBridge
+                                            .pendingOrigin
+                                            .isBlank() ||
+                                            pageOrigin ==
+                                            BrowserBridge
+                                                .pendingOrigin))
                             if (host.isNotEmpty() &&
                                 UrlGuard.isLiteralPrivateHost(host) &&
-                                host != BrowserBridge.approvedHost &&
-                                host != BrowserBridge.pendingHost
+                                !originApproved
                             ) {
                                 view?.stopLoading()
                                 addressView.text =
@@ -347,7 +393,9 @@ class BrowserActivity : Activity() {
                             // ke alawa wala page (data: aadi)
                             // bhi anumati saaf karta hai.
                             if (parsed != null) {
-                                BrowserBridge.notePageHost(host)
+                                BrowserBridge.notePageHost(
+                                    host, pageOrigin
+                                )
                             } else if (!url.isNullOrBlank() &&
                                 url != "about:blank"
                             ) {
@@ -415,8 +463,17 @@ class BrowserActivity : Activity() {
                             // hi nahi, page ka JS/tap hi aata hai —
                             // purana page pending local pate par
                             // khud ghum kar anumati nahi utha sakta.
+                            val navOrigin = BrowserBridge
+                                .originOf(uri.toString())
                             if (UrlGuard.isLiteralPrivateHost(host) &&
-                                host != BrowserBridge.approvedHost
+                                !(host == BrowserBridge
+                                    .approvedHost &&
+                                    (BrowserBridge
+                                        .approvedOrigin
+                                        .isBlank() ||
+                                        navOrigin ==
+                                        BrowserBridge
+                                            .approvedOrigin))
                             ) {
                                 addressView.text =
                                     "Roka gaya: page local pate " +
@@ -507,6 +564,12 @@ class BrowserActivity : Activity() {
                     BrowserBridge.pendingHost
                 }
             )
+            outState.putString(
+                "browser_approved_origin",
+                BrowserBridge.approvedOrigin.ifBlank {
+                    BrowserBridge.pendingOrigin
+                }
+            )
         } catch (ignored: Throwable) {
         }
     }
@@ -539,11 +602,21 @@ class BrowserActivity : Activity() {
                 // utha sakta. Baaki page aam jaal se guzrega.
                 val host = savedParsed.host.orEmpty()
                     .lowercase().trimEnd('.')
+                val savedOrigin = savedState
+                    .getString("browser_approved_origin")
+                    .orEmpty()
                 if (host.isNotEmpty() &&
                     host == savedState
-                        .getString("browser_approved_host")
+                        .getString("browser_approved_host") &&
+                    (savedOrigin.isBlank() ||
+                        BrowserBridge.originOf(
+                            savedCurrent
+                        ) == savedOrigin)
                 ) {
-                    BrowserBridge.noteApprovedHost(host)
+                    BrowserBridge.noteApprovedHost(
+                        host,
+                        BrowserBridge.originOf(savedCurrent)
+                    )
                 }
                 view.loadUrl(savedCurrent)
             } else {
@@ -555,7 +628,10 @@ class BrowserActivity : Activity() {
         }
         val parsed = UrlGuard.parseHttp(url)
         if (parsed != null) {
-            BrowserBridge.noteApprovedHost(parsed.host.orEmpty())
+            BrowserBridge.noteApprovedHost(
+                parsed.host.orEmpty(),
+                BrowserBridge.originOf(url)
+            )
             view.loadUrl(url)
         } else {
             view.loadUrl("about:blank")

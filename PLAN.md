@@ -20528,3 +20528,62 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §401 Feed/browser/screen + data audit jaal (2026-12-19 subah, 10:33 run)
+
+Do-agent audit ke pakke jaal band (design/boli/persona
+achhuta):
+
+- **Feed injection:** Discuss (khabar + subah-brief)
+  headline/brief ab WEB-DATA bandhi me, nishan saaf,
+  seema-band — kachchi user-hidayat nahi banegi.
+  Subah-haal save copy me headline scrub bhi.
+- **Browser SSRF:** local anumati origin-pin
+  (scheme+host+port) — 127.0.0.1:3000 ki haan se
+  gateway port nahi khulega; intercept/navigation/
+  saved-state teeno me. Subresource host cache me
+  sirf blocked=true (rebinding jaal). browser_type
+  rahasya naam badhe (sms/enter code, pass/pwd/card/
+  iban, akela code chhote/tel dabbe par). Click/type
+  JS me 12s deadline — kataar wala der ka action nahi.
+- **Screen:** api key/passphrase/private key/seed
+  phrase dabba rahasya (padhna+type band), SECRET
+  shabdon me token/secret/api key. Separator wala
+  alag-dabba OTP mask. typeText perform taaze dabbe
+  par, replace me bhi purana text milan lazmi.
+- **Data/memory:** Usage padhai 4MB + likhne se pehle
+  purane din kaat kar seema ke andar (quarantine
+  jaal band); NewsStore saari entry parse karke
+  nayi 50; Library photo decode lakshya dim (OOM),
+  suchi sort mtime ek baar; proactive raat/recent
+  par proof-scan nahi, content substr 2000, nishan
+  asal bhejne ke samay ka; FeedWorker retry apne
+  chakkar ke natije par, global jhande par nahi.
+- **Baaki:** music seedhi bajte bina-naam gaane par
+  rukegi (toggle band nahi karega); checkpoint
+  list/find restore wale taale me; anumati dabbe
+  kataav-nishan + newline nakli kataar band
+  (todo/rollback/patch); transcribe mana par
+  snapshot turant mitega; ScreenVision pause par
+  pending frame saaf; widget update rate-seema;
+  naya-build nishan yaad me bhi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1394 class,
+sirf purani warnings. index.html script node --check
+pass. git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§401 agle ek-saath build me jayenge,
+v188 phone proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo me
+tracked + password build file me (user faisla),
+cf-connecting-ip live jaanch (push ke baad), JS
+sandbox WebView seema (dabbe me imaandar likha hai).
+**WAITING_USER:** v188 phone par lagana + band
+haal se asal awaaz/gaane ka naam proof, pairing
+code, teen dimag, Drive, sticker/screen proof,
+Jenna brain key/Google login, nayi chaabi, LAN
+door faisla. 'Sab chalta hai' proof se pehle nahi.

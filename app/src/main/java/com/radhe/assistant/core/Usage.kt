@@ -316,6 +316,21 @@ object UsageStore {
                     .take(excess).forEach { days.remove(it) }
             }
             root.put("days", days)
+            // §401: likhi file padhai-seema (4MB) ke
+            // andar rahe — restore wali bhari file ek
+            // add se seema paar karke agle add par
+            // quarantine na ho. Sabse purane din pehle
+            // katein, aaj kabhi nahi.
+            while (root.toString().length > 3_500_000) {
+                val dayKeys = mutableListOf<String>()
+                val dayIter = days.keys()
+                while (dayIter.hasNext()) {
+                    dayKeys.add(dayIter.next())
+                }
+                val oldest = dayKeys.sorted()
+                    .firstOrNull { it != day } ?: break
+                days.remove(oldest)
+            }
             write(context, root)
         } catch (ignored: Throwable) {
         }
@@ -332,7 +347,13 @@ object UsageStore {
         if (StoreGuard.isSymlink(target)) {
             null
         } else if (target.exists()) {
-            JSONObject(BoundedRead.fileText(target, 1_000_000))
+            JSONObject(
+                // §401: 60 din x 100 model x lambe naam
+                // 1MB paar kar sakte the — kata JSON
+                // kharab maan kar poora hisaab
+                // quarantine ho jata tha.
+                BoundedRead.fileText(target, 4_000_000)
+            )
         } else {
             JSONObject()
         }

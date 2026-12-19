@@ -187,11 +187,23 @@ class TranscribeFileTool(
     }
 
     /**
+     * §401: mana/cancel par snapshot copy turant
+     * mitegi (discardPrepared callback hai hi) —
+     * private awaaz copy cache me peeche nahi
+     * rahegi. Token ki 3sri line snapshot raasta hai.
+     */
+    override suspend fun discardPrepared(
+        prepared: PreparedApproval
+    ) {
+        val path = prepared.token
+            ?.split("\n")?.getOrNull(2) ?: return
+        deleteSnapshot(path)
+    }
+
+    /**
      * Snapshot copy banao (seema 25 MB, copy ke saath
-     * hash bhi). Mana ho jaye toh copy peeche reh
-     * sakti hai (mana ka koi callback nahi) — 2 ghante
-     * se purani copy har nayi taiyaari par saaf hogi,
-     * aur cache safai use waise bhi hatati hai.
+     * hash bhi). 2 ghante se purani copy har nayi
+     * taiyaari par bhi saaf hogi (peeche ki suraksha).
      */
     private fun makeSnapshot(
         source: File,

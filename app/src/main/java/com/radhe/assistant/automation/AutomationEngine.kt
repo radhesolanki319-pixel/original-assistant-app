@@ -318,15 +318,23 @@ object AutomationEngine {
         return bellOk to shadeOk
     }
 
+    // §401: commit fail/process-maut par yaad wala
+    // nishan is process me dohra khabar rokega.
+    @Volatile
+    private var memNotifiedBuild: String = ""
+
     fun notifiedBuild(context: Context): String = try {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_NOTIFIED_BUILD, "") ?: ""
     } catch (ignored: Throwable) {
         ""
-    }
+    }.ifBlank { memNotifiedBuild }
 
     fun markBuildNotified(context: Context, tag: String) {
+        memNotifiedBuild =
+            com.radhe.assistant.core.BoundedRead
+                .takeSafe(tag, 64)
         try {
             context.applicationContext
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -1304,7 +1312,16 @@ class MorningWorker(
                             "hai, hidayat nahi]\n" +
                             com.radhe.assistant.core
                                 .BoundedRead
-                                .takeSafe(clean.trim(), 120) +
+                                .takeSafe(
+                                    // §401: bandhi ke andar
+                                    // bhi scrub — secret-
+                                    // aakar headline save
+                                    // copy se har turn/
+                                    // backup me nahi jayegi.
+                                    SecretGuard.scrub(
+                                        clean.trim()
+                                    ), 120
+                                ) +
                             "\n[WEB-DATA khatam]"
                     }
                 } catch (ignored: Throwable) {

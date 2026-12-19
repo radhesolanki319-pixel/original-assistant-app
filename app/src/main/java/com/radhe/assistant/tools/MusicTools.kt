@@ -1039,6 +1039,14 @@ class MusicControlTool(
                 } catch (ignored: Throwable) {
                 }
                 if (awaitPlaying(session, 1800)) return true
+                // §401: naam na mile par gaana baj raha
+                // ho toh seedhi aage nahi badhegi —
+                // playFromSearch gaana badal deta aur
+                // toggle wala kadam bajta gaana band
+                // kar sakta tha.
+                if (isAudibleState(freshOf(session))) {
+                    return false
+                }
             }
         }
         // Seva judi na ho toh aage ke kadam (notification

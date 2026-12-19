@@ -508,11 +508,16 @@ class SessionStore(context: Context) {
                 .replace("_", "\\_") + "%"
         }
         val rows = quietly {
+            // §401: pehchan wali linein chhoti hain —
+            // poora content (200k/message tak) memory
+            // me laana aur scrub karna bekaar tha.
+            // LIKE bhi kata hisse par hi chalega.
             val likeClause = patterns.joinToString(" OR ") {
-                "m.content LIKE ? ESCAPE '\\'"
+                "substr(m.content,1,2000) LIKE ? ESCAPE '\\'"
             }
             val sql = "SELECT m.id, m.sessionId, m.role, " +
-                "m.content, m.createdAt FROM messages m " +
+                "substr(m.content,1,2000), m.createdAt " +
+                "FROM messages m " +
                 "JOIN sessions s ON s.id = m.sessionId " +
                 "WHERE m.createdAt >= ? AND m.role = ? " +
                 "AND ($likeClause) " +

@@ -599,6 +599,16 @@ class ScreenControlService : AccessibilityService() {
                             label.all { it.isDigit() }
                         ) {
                             label.length
+                        } else if (label.length in 1..2 &&
+                            label.none { it.isDigit() } &&
+                            label.none { it.isLetter() }
+                        ) {
+                            // §401: dabbo ke beech ka
+                            // separator ("-"/"•") kataar
+                            // nahi todega — warna har
+                            // ank alag line me nikal
+                            // jata tha.
+                            -1
                         } else {
                             0
                         }
@@ -665,6 +675,10 @@ class ScreenControlService : AccessibilityService() {
                     // kataar 3 gin kar mask se bach
                     // jati thi. Ab asal ank judte hain.
                     runDigits += digits
+                } else if (digits < 0 && runStart >= 0) {
+                    // Separator kataar ke andar hai —
+                    // mask hoga toh woh bhi saath.
+                    continue
                 } else {
                     maskRun(i)
                 }
@@ -1190,8 +1204,12 @@ class ScreenControlService : AccessibilityService() {
             // Lambai pehle, copy baad me: lakhon-akshar
             // purana text toString karke memory me
             // laana hi galti thi, seema baad me lagti thi.
-            val oldSeq = if (append) focused.text else null
-            if ((oldSeq?.length ?: 0) + text.length >
+            // §401: replace me bhi purana text rakho —
+            // anumati ke baad user/autofill ne jo likha
+            // woh bina jaanch kuchla nahi jayega.
+            val oldSeq = focused.text
+            val oldLen = oldSeq?.length ?: 0
+            if (append && oldLen + text.length >
                 MAX_SET_TEXT_CHARS
             ) {
                 // Purana text lakhon akshar ka ho toh poora
@@ -1200,11 +1218,17 @@ class ScreenControlService : AccessibilityService() {
                 return "Dabbe me pehle se bahut lamba text " +
                     "hai — append nahi hoga, user khud jode."
             }
-            val old = oldSeq?.toString().orEmpty()
+            // Hadd se lamba purana text copy nahi hoga;
+            // taaza jaanch me sirf lambai milegi.
+            val old = if (oldLen <= MAX_SET_TEXT_CHARS) {
+                oldSeq?.toString().orEmpty()
+            } else {
+                ""
+            }
             val bundle = Bundle().apply {
                 putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    old + text
+                    if (append) old + text else text
                 )
             }
             // Perform se thik pehle taaza jaanch:
@@ -1242,9 +1266,13 @@ class ScreenControlService : AccessibilityService() {
                     !isSensitiveField(freshFocused) &&
                     freshFocused.isEditable &&
                     freshFocused.isEnabled &&
-                    (!append ||
-                        (freshFocused.text?.toString()
-                            .orEmpty() == old))
+                    if (oldLen <= MAX_SET_TEXT_CHARS) {
+                        freshFocused.text?.toString()
+                            .orEmpty() == old
+                    } else {
+                        (freshFocused.text?.length ?: 0) ==
+                            oldLen
+                    }
             } catch (ignored: Throwable) {
                 false
             }
@@ -1258,7 +1286,11 @@ class ScreenControlService : AccessibilityService() {
                     "chaabi badal gayi — type " +
                     "nahi hua."
             }
-            if (focused.performAction(
+            // §401: perform taaza dabbe par hi —
+            // jaanch taaze ki, likhai purane node par
+            // hoti thi (focus badla ho toh galat dabba).
+            if (freshFocused != null &&
+                freshFocused.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT, bundle
                 )
             ) {
@@ -1561,7 +1593,13 @@ class ScreenControlService : AccessibilityService() {
         private const val MAX_CHARS = 9_000
 
         private val SENSITIVE_MARK = Regex(
-            "(?i)(password|passwd|passcode|one[\\s_-]?time|otp|cvv|cvc|" +
+            // §401: api key/passphrase/private key/seed
+            // phrase dabba rahasya nahi mana jata tha —
+            // text model tak jata tha, type bhi hota tha.
+            "(?i)(password|passwd|passcode|passphrase|" +
+                "api[\\s_-]?key|private[\\s_-]?key|" +
+                "seed[\\s_-]?phrase|mnemonic|" +
+                "one[\\s_-]?time|otp|cvv|cvc|" +
                 "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
                 "secret|token|mpin|pincode|upipin|" +
                 // Aadhaar/PAN/UPI/bank dabbe (§345):
@@ -1585,7 +1623,8 @@ class ScreenControlService : AccessibilityService() {
         // node me hi lagta hai, aam ank wale node par nahi.
         private val SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
-                "code|pin|cvv|cvc|password|passcode|authentication|" +
+                "code|pin|cvv|cvc|password|passcode|token|secret|" +
+                "api[\\s-]?key|authentication|" +
                 "authenticator|login|2fa|totp)\\b[^0-9]{0,160}" +
                 "(?:[0-9][ -]?){3,8}" +
                 "|(?:[0-9][ -]?){3,8}[^0-9]{0,160}" +
@@ -1595,7 +1634,8 @@ class ScreenControlService : AccessibilityService() {
         )
         private val ALNUM_SECRET_TEXT = Regex(
             "(?i)(\\b(otp|one[\\s-]?time|verification|security|" +
-                "code|pin|cvv|cvc|passcode|authentication|" +
+                "code|pin|cvv|cvc|passcode|token|secret|" +
+                "api[\\s-]?key|authentication|" +
                 "authenticator|login|2fa|totp)\\b[^0-9]{0,160}" +
                 "(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])" +
                 "[A-Za-z0-9]{4,8}\\b" +
@@ -1603,7 +1643,8 @@ class ScreenControlService : AccessibilityService() {
                 "(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,8}" +
                 "[^0-9]{0,160}" +
                 "\\b(otp|one[\\s-]?time|verification|security|" +
-                "code|pin|cvv|cvc|passcode|authentication|" +
+                "code|pin|cvv|cvc|passcode|token|secret|" +
+                "api[\\s-]?key|authentication|" +
                 "authenticator|login|2fa|totp)\\b)"
         )
         private val VALID_DIGIT_SECRET = Regex(

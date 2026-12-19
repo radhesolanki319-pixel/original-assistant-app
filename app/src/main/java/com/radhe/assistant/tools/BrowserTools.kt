@@ -75,12 +75,53 @@ object BrowserBridge {
     var pendingHost: String = ""
         private set
 
-    fun noteApprovedHost(host: String) {
+    /**
+     * §401: anumati sirf host se bandhi thi — user
+     * 127.0.0.1:3000 ki haan de toh page redirect/
+     * fetch se 127.0.0.1:8643 (gateway) bina nayi
+     * anumati khol sakta tha. Ab origin (scheme+
+     * host+port) pin hai; khaali origin = purana
+     * host-only raasta (saved-state wala).
+     */
+    @Volatile
+    var approvedOrigin: String = ""
+        private set
+
+    @Volatile
+    var pendingOrigin: String = ""
+        private set
+
+    fun originOf(url: String): String {
+        val uri = UrlGuard.parseHttp(url) ?: return ""
+        val scheme = uri.scheme.lowercase()
+        val host = uri.host.orEmpty().lowercase()
+            .trimEnd('.')
+        if (host.isEmpty()) return ""
+        val port = if (uri.port > 0) {
+            uri.port
+        } else if (scheme == "https") {
+            443
+        } else {
+            80
+        }
+        return "$scheme://$host:$port"
+    }
+
+    fun noteApprovedHost(host: String, origin: String = "") {
         pendingHost = host.lowercase().trimEnd('.')
+        pendingOrigin = origin
         // Nayi anumati purani ko khatam karti hai: purana
         // page naye pate ke load hote-hote purane local
         // host ke tukde nahi mangwayega.
         approvedHost = ""
+        approvedOrigin = ""
+    }
+
+    fun clearPendingIf(host: String) {
+        if (pendingHost == host) {
+            pendingHost = ""
+            pendingOrigin = ""
+        }
     }
 
     /**
@@ -90,14 +131,19 @@ object BrowserBridge {
      * koi public page ghuma kar wapas usi local pate par
      * bina nayi anumati ja sakta tha.
      */
-    fun notePageHost(host: String) {
+    fun notePageHost(host: String, origin: String = "") {
         val h = host.lowercase().trimEnd('.')
         if (h.isEmpty()) return
-        if (h == pendingHost) {
+        if (h == pendingHost &&
+            (pendingOrigin.isBlank() || origin.isBlank() ||
+                origin == pendingOrigin)
+        ) {
             // Anumati wala page asal me shuru hua — ab
-            // usi host ke tukde chal sakte hain.
+            // usi origin ke tukde chal sakte hain.
             approvedHost = h
+            approvedOrigin = pendingOrigin
             pendingHost = ""
+            pendingOrigin = ""
         } else {
             // Alag host ka page shuru hua — purani
             // anumati (approved) ke saath pending bhi
@@ -110,13 +156,17 @@ object BrowserBridge {
             // pending dekh kar rokta hi nahi, ulta
             // approved me badal deta tha).
             approvedHost = ""
+            approvedOrigin = ""
             pendingHost = ""
+            pendingOrigin = ""
         }
     }
 
     fun clearApprovedHost() {
         approvedHost = ""
+        approvedOrigin = ""
         pendingHost = ""
+        pendingOrigin = ""
     }
 
     /**
@@ -188,7 +238,9 @@ object BrowserBridge {
             currentUrl = ""
             currentTitle = ""
             approvedHost = ""
+            approvedOrigin = ""
             pendingHost = ""
+            pendingOrigin = ""
             loadWaiter?.done?.complete(false)
             loadWaiter = null
         }
@@ -321,7 +373,9 @@ object BrowserBridge {
                             // ka redirect beech me aakar ya toh
                             // anumati utha sakta tha ya nayi
                             // notePageHost safai use mita deti.
-                            noteApprovedHost(host)
+                            noteApprovedHost(
+                                host, originOf(url)
+                            )
                             // Initiated loadUrl se theek
                             // pehle, main thread par: isse
                             // pehle khatam hua purana load
@@ -331,9 +385,7 @@ object BrowserBridge {
                         } catch (ignored: Throwable) {
                             // Load shuru hi nahi hua —
                             // pending atka na rahe.
-                            if (pendingHost == host) {
-                                pendingHost = ""
-                            }
+                            clearPendingIf(host)
                             waiter.done.complete(false)
                         }
                     }
@@ -354,7 +406,7 @@ object BrowserBridge {
                 // der se load-puri bhej sake, isliye
                 // initiated yahin se hai.
                 waiter.initiated = true
-                noteApprovedHost(host)
+                noteApprovedHost(host, originOf(url))
                 try {
                     val intent = Intent(
                         context, BrowserActivity::class.java
@@ -399,8 +451,8 @@ object BrowserBridge {
                 // ka koi page use nahi uthayega. Page shuru
                 // ho chuka ho toh pending approved me badal
                 // chuka hota hai, yeh use nahi chhuta.
-                if (host.isNotEmpty() && pendingHost == host) {
-                    pendingHost = ""
+                if (host.isNotEmpty()) {
+                    clearPendingIf(host)
                 }
             }
         }
@@ -1415,6 +1467,8 @@ class BrowserClickTool : Tool {
         val token = prepared.token ?: return PIN_GONE_MSG
         val js = """
             (function(){
+              if (Date.now() > ${System.currentTimeMillis() + 12_000L})
+                return ${jsQuote(PIN_GONE_MSG)};
               $JS_PRIVATE_HOST
               $JS_PIN_HELPERS
               var pin = jennaTakePin(${jsQuote(token)});
@@ -1663,6 +1717,8 @@ class BrowserTypeTool : Tool {
         val token = prepared.token ?: return PIN_GONE_MSG
         val js = """
             (function(){
+              if (Date.now() > ${System.currentTimeMillis() + 12_000L})
+                return ${jsQuote(PIN_GONE_MSG)};
               $JS_PRIVATE_HOST
               $JS_PIN_HELPERS
               $JS_TYPE_FINDER
@@ -1750,10 +1806,22 @@ private val JS_TYPE_FINDER = """
         (el.getAttribute('autocomplete')||'')+' '+
         jennaLabelText(el))
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
-      var re = /(password|passwd|passcode|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no|expiry)|cc[-_ ](number|csc|exp)|verification[-_ ]?code|secret|token|expiry|mpin|pincode|upipin|(^|[\s_-])(pin|auth)([\s_-]|$))/;
+      // §401: aam naam bhi rahasya hain — "sms code",
+      // "enter code", "pass", "pwd", "card", "iban"
+      // pehle nikal jate the.
+      var re = /(password|passwd|passcode|passphrase|one[-_ ]?time|otp|cvv|cvc|credit[-_ ]?card|card[-_ ]?(number|no|expiry)|cc[-_ ](number|csc|exp)|verification[-_ ]?code|(sms|verify|login|security|enter)[-_ ]?code|secret|token|expiry|mpin|pincode|upipin|credential|iban|(^|[\s_-])(pin|auth|pass|pwd|card)([\s_-]|$))/;
       var sensitive = re.test(hint) || re.test(rawHint);
-      return (el.type||'').toLowerCase() === 'password' ||
-        sensitive;
+      var elType = (el.type||'').toLowerCase();
+      var maxLen = el.maxLength || 0;
+      var loneCode = /(^|[\s_-])code([\s_-]|$)/
+        .test(hint) || /(^|[\s_-])code([\s_-]|$)/
+        .test(rawHint);
+      if (loneCode && (elType === 'tel' ||
+          elType === 'number' ||
+          (maxLen > 0 && maxLen <= 8))) {
+        sensitive = true;
+      }
+      return elType === 'password' || sensitive;
     }
     function jennaFindField(want){
       var els = document.querySelectorAll('input,textarea');

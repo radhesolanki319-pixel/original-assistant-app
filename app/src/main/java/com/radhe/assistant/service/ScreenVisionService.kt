@@ -529,6 +529,20 @@ class ScreenVisionService : Service() {
                     // milegi, jhoothi photo se behtar.
                     if (myGeneration == generation) {
                         ScreenVision.clearFrame()
+                        // §401: throttle me atka pending
+                        // frame bhi saaf — warna pause ke
+                        // baad purani screen encode hokar
+                        // "taaza" bankar wapas zinda ho
+                        // jati thi.
+                        synchronized(this@ScreenVisionService) {
+                            try {
+                                pendingImage?.close()
+                            } catch (ignored: Throwable) {
+                            }
+                            pendingImage = null
+                            pendingReader = null
+                            pendingSession = 0L
+                        }
                     }
                 }
 

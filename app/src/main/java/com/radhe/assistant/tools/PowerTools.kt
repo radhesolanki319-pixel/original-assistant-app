@@ -44,6 +44,21 @@ private fun sha256Hex(bytes: ByteArray): String =
 private fun sha256Hex(text: String): String =
     sha256Hex(text.toByteArray(Charsets.UTF_8))
 
+/**
+ * §401: anumati dabbe me kataav bina nishan ke nahi,
+ * aur naam/raasta/text ke asal newline nakli kataar
+ * ("Note: surakshit hai") nahi banayenge.
+ */
+private fun dialogShown(text: String, cap: Int): String {
+    val flat = text.replace('\n', ' ').replace('\r', ' ')
+    return if (flat.length <= cap) {
+        flat
+    } else {
+        flat.take(cap) +
+            " … (kul ${text.length} akshar, aage kata hai)"
+    }
+}
+
 private const val CONTENT_CHANGED_MSG =
     "File ka content anumati ke beech badal gaya, " +
         "isliye purani haan yahan nahi chalegi. " +
@@ -332,7 +347,7 @@ class TodoDoneTool(context: Context) : Tool {
                 }
             }
             result ?: ("Is id ka kaam nahi mila: " +
-                PromptFence.strip(id.take(64)) +
+                PromptFence.strip(dialogShown(id, 64)) +
                 " — todo_list se sahi id dekho.")
         }
     }
@@ -359,9 +374,10 @@ class TodoDeleteTool(context: Context) : Tool {
         }
         return if (text == null) {
             "Suchi se kaam hatana hai, par is id ka kaam mila nahi: " +
-                id.take(64)
+                dialogShown(id, 64)
         } else {
-            "Suchi se yeh kaam hata du?\n\n" + text.take(300)
+            "Suchi se yeh kaam hata du?\n\n" +
+                dialogShown(text, 300)
         }
     }
 
@@ -389,9 +405,10 @@ class TodoDeleteTool(context: Context) : Tool {
         return PreparedApproval(
             dialogDetail = if (text == null) {
                 "Suchi se kaam hatana hai, par is id ka kaam mila nahi: " +
-                    id.take(64)
+                    dialogShown(id, 64)
             } else {
-                "Suchi se yeh kaam hata du?\n\n" + text.take(300)
+                "Suchi se yeh kaam hata du?\n\n" +
+                dialogShown(text, 300)
             },
             token = text?.let { sha256Hex(it) } ?: ""
         )
@@ -456,7 +473,7 @@ class TodoDeleteTool(context: Context) : Tool {
             when {
                 removed == null ->
                     "Is id ka kaam nahi mila: " +
-                        PromptFence.strip(id.take(64))
+                        PromptFence.strip(dialogShown(id, 64))
                 !store.save(kept) -> "Hata nahi paya — jagah jaancho."
                 else -> "Hata diya: " +
                     SecretGuard.scrub(
@@ -641,7 +658,15 @@ object Checkpoints {
         }
     }
 
-    fun list(context: Context): List<File> = try {
+    // §401: list/find bhi usi taale me — restore ke
+    // folder-swap ke khaali pal me dir() ka mkdirs
+    // khaali checkpoints/ bana kar rename/rollback
+    // dono gira sakta tha.
+    fun list(context: Context): List<File> = locked {
+        listLocked(context)
+    }
+
+    private fun listLocked(context: Context): List<File> = try {
         // Folder ya checkpoint file symlink ho toh bahar
         // ki file suchi/rollback me nahi aayegi.
         if (StoreGuard.isSymlink(dir(context))) {
@@ -679,7 +704,12 @@ object Checkpoints {
         emptyList()
     }
 
-    fun find(context: Context, name: String): File? {
+    fun find(context: Context, name: String): File? =
+        locked { findLocked(context, name) }
+
+    private fun findLocked(
+        context: Context, name: String
+    ): File? {
         // Seedha naam se khoj: suchi ab bounded top-N
         // hai, purana checkpoint usse bahar ho toh bhi
         // rollback use dhoondh payega. Naam me raasta
@@ -768,8 +798,10 @@ class CheckpointRollbackTool(
         }
         // Lamba naam/raasta dabba atka sakta hai.
         return "Purani copy wapas rakhna hai:\n" +
-            "Checkpoint: ${name.take(300)} ($copyInfo)\n" +
-            "File: ${path.take(300)} ($targetInfo)" +
+            "Checkpoint: ${dialogShown(name, 300)} " +
+            "($copyInfo)\n" +
+            "File: ${dialogShown(path, 300)} " +
+            "($targetInfo)" +
             workspace.approvalTargetNote(path)
     }
 
@@ -997,7 +1029,7 @@ class PatchFileTool(
                     "haan ke baad bhi yeh badlav nahi chalega)"
             }
         return "File ka hissa badalna hai: " +
-            ToolArgs.string(args, "path").take(300) +
+            dialogShown(ToolArgs.string(args, "path"), 300) +
             workspace.approvalTargetNote(
                 ToolArgs.string(args, "path")
             ) +
