@@ -22002,3 +22002,34 @@ same-URL DOM pin), widget phone jaanch.
 gaane ka naam proof, teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §424 Origin merge saaf (2026-12-19 raat, 22:33 run)
+
+- Push se pehle wala atka merge pura: origin/master
+  ke 3 relay commit (pairing claim grace nonce-bandhi
+  + Anti-Kiwi bridge /bridge/send + /bridge/inbox)
+  local me mila liye. Takraav sirf relay/server.js
+  par tha.
+- Jaanch pehle: origin ke saare route aur function
+  local relay me pehle se maujood hain (grace +
+  bridge mazboot roop me, §377/§412/§422), upar se
+  local me /commands/ bhi hai. Isliye takraav me
+  local roop rakha — merge ke baad relay/server.js
+  pehle jaisa hi hai (HEAD se diff khaali), koi
+  origin feature khoya nahi.
+- Jaanch: node --check saaf; local smoke pass —
+  /healthz 200, bridge send + dedupe + inbox sahi,
+  galat pairing code 404.
+- Local merge commit sirf, push/APK nahi —
+  §381–§424 agle ek-saath build me jayenge,
+  v188 band-haalat awaaz proof pehle. Ab local
+  origin se peeche nahi hai; agla push seedha hoga.
+Bache jaal: Drive resumable upload (phone test
+pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof, teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.
