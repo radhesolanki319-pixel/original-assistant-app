@@ -606,19 +606,57 @@ class MusicControlTool(
         val targetPackage = controller?.packageName ?: LARK_PACKAGE
         val deadline = SystemClock.elapsedRealtime() +
             minOf(timeoutMs, maxOf(0L, remainingMs() - 300L))
-        while (true) {
-            // Usi app ke kisi bhi session par asal
-            // bajna dikhe toh pakka — pehla placeholder
-            // bajte dusre ko chhupa deta tha.
-            if (sessions().any {
-                    it.packageName == targetPackage &&
-                        isPlaying(it)
-                }
-            ) {
-                return true
+        // §411 Anti review: STATE_PLAYING + naam ke
+        // saath position aage badhta bhi dikhe, tabhi
+        // pakka. Kuch player position dete hi nahi
+        // (-1) — wahan wahi gaana 900ms tak lagatar
+        // bajta dikhe toh proof, warna seedhi aage
+        // badh kar bajta gaana badal sakti thi.
+        var proofTitle: String? = null
+        var proofPos = -1L
+        var proofSince = 0L
+        fun positionOf(c: MediaController): Long {
+            return try {
+            val st = c.playbackState ?: return -1L
+            if (st.position < 0L) return -1L
+            val speed = st.playbackSpeed
+            val age = SystemClock.elapsedRealtime() -
+                st.lastPositionUpdateTime
+            if (speed > 0f && age in 0..10_000L) {
+                st.position + (age * speed).toLong()
+            } else {
+                st.position
             }
-            if (controller != null && isPlaying(controller)) {
-                return true
+        } catch (ignored: Throwable) {
+            -1L
+        }
+        }
+        while (true) {
+            val playing = sessions().firstOrNull {
+                it.packageName == targetPackage && isPlaying(it)
+            } ?: controller?.takeIf { isPlaying(it) }
+            if (playing != null) {
+                val title = realTitle(playing)
+                val pos = positionOf(playing)
+                val now = SystemClock.elapsedRealtime()
+                if (title != proofTitle) {
+                    proofTitle = title
+                    proofPos = pos
+                    proofSince = now
+                } else if (pos >= 0L && proofPos >= 0L &&
+                    pos >= proofPos + 250L &&
+                    now - proofSince >= 500L
+                ) {
+                    return true
+                } else if ((pos < 0L || proofPos < 0L) &&
+                    now - proofSince >= 900L
+                ) {
+                    return true
+                }
+            } else {
+                proofTitle = null
+                proofPos = -1L
+                proofSince = 0L
             }
             if (!stillValid()) {
                 revokedHit = true
@@ -999,30 +1037,16 @@ class MusicControlTool(
             val steps: List<() -> Unit> = listOf(
                 { pressPlay(session) },
                 {
-                    // Khaali khoj = "kuch bhi bajao" —
-                    // kai player is par aakhri/playlist
-                    // utha lete hain. §410: focus extras
-                    // bina kai player khaali khoj ko
-                    // nazarandaaz kar dete hain (v188
-                    // proof me yeh kadam bhi no-op tha)
-                    // — audio focus saath bhejo.
-                    val extras = Bundle().apply {
-                        putString(
-                            MediaStore.EXTRA_MEDIA_FOCUS,
-                            "vnd.android.cursor.item/audio"
-                        )
-                    }
-                    controls.playFromSearch("", extras)
+                    // Khaali khoj = "kuch bhi bajao".
+                    // §411 Anti review: audio-focus
+                    // extras beasar hai (focus player
+                    // khud maangta hai) — §410 wala
+                    // extras hata diya, saada null.
+                    controls.playFromSearch("", null)
                     firedSideEffect = true
                 },
                 {
-                    val extras = Bundle().apply {
-                        putString(
-                            MediaStore.EXTRA_MEDIA_FOCUS,
-                            "vnd.android.cursor.item/audio"
-                        )
-                    }
-                    controls.prepareFromSearch("", extras)
+                    controls.prepareFromSearch("", null)
                     firedSideEffect = true
                     controls.play()
                 },
@@ -1266,8 +1290,13 @@ class MusicControlTool(
         val queue = ArrayDeque<Branch>()
         queue.addLast(Branch(root, 0, 2))
         val visited = HashSet<String>()
-        val candidates =
-            mutableListOf<Triple<String, Int, Int>>()
+        data class Cand(
+            val mediaId: String,
+            val score: Int,
+            val order: Int,
+            val uri: android.net.Uri?
+        )
+        val candidates = mutableListOf<Cand>()
         var order = 0
         while (queue.isNotEmpty() &&
             visited.size < 40 &&
@@ -1297,8 +1326,13 @@ class MusicControlTool(
                 val title = item.description?.title
                     ?.toString().orEmpty()
                 if (item.isPlayable) {
-                    candidates += Triple(
-                        id, branch.score, order++
+                    candidates += Cand(
+                        id, branch.score, order++,
+                        try {
+                            item.description?.mediaUri
+                        } catch (ignored: Throwable) {
+                            null
+                        }
                     )
                 }
                 if (item.isBrowsable &&
@@ -1326,17 +1360,17 @@ class MusicControlTool(
             }
             // Roz wali (playlist/recent) shakha se
             // gaana mil gaya toh ped aur nahi khodna.
-            if (candidates.any { it.second >= 3 }) break
+            if (candidates.any { it.score >= 3 }) break
         }
         val ranked = candidates
-            .distinctBy { it.first }
+            .distinctBy { it.mediaId }
             .sortedWith(
-                compareByDescending<
-                    Triple<String, Int, Int>> { it.second }
-                    .thenBy { it.third }
+                compareByDescending<Cand> { it.score }
+                    .thenBy { it.order }
             )
             .take(3)
-        for ((mediaId, _, _) in ranked) {
+        for (cand in ranked) {
+            val mediaId = cand.mediaId
             if (!fireAllowed(2_800L)) return false
             try {
                 controls.playFromMediaId(mediaId, null)
@@ -1346,6 +1380,23 @@ class MusicControlTool(
             }
             if (awaitPlaying(proofController, 2500)) {
                 return true
+            }
+            // §411 Anti: playFromMediaId no-op ho aur
+            // browse item apna content URI de raha ho
+            // toh wahi URI ACTION_VIEW se seedha Lark
+            // ko do (m3u/audio). URI sirf Lark ke apne
+            // ped se aaya hai — andaaze wala gaana
+            // kabhi nahi, roz wali playlist hi.
+            val uri = cand.uri
+            if (uri != null &&
+                (uri.scheme == "content" ||
+                    uri.scheme == "file") &&
+                fireAllowed(2_800L) &&
+                viewUriInLark(uri)
+            ) {
+                if (awaitPlaying(proofController, 2500)) {
+                    return true
+                }
             }
             // Naam bina baj raha ho toh dusra gaana
             // mat chalao — seedhi yahin rukegi.
@@ -1358,6 +1409,38 @@ class MusicControlTool(
         }
         return false
     }
+
+    /**
+     * §411: browse item ka content URI Lark ko
+     * ACTION_VIEW se do. Type URI se: .m3u/.m3u8
+     * playlist type, warna audio. Grant sirf
+     * content URI par, package Lark pakka.
+     */
+    private fun viewUriInLark(uri: android.net.Uri): Boolean =
+        try {
+            val path = uri.toString().lowercase()
+            val type = when {
+                path.endsWith(".m3u") ||
+                    path.endsWith(".m3u8") ->
+                    "application/vnd.apple.mpegurl"
+                else -> "audio/*"
+            }
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, type)
+                .setPackage(LARK_PACKAGE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (uri.scheme == "content") {
+                intent.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            context.startActivity(intent)
+            firedSideEffect = true
+            larkOpened = true
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
 
     /** Browser ped ki ek shakha ke bacche, seema ke saath. */
     private suspend fun loadChildren(
@@ -1434,25 +1517,34 @@ class MusicControlTool(
         // tha. Kuch baar, thodi-thodi der par, wahi
         // pakke label khojo (exact hi, "Playlists"
         // kabhi nahi dabega).
+        // §411 Anti: exact label fragile hai —
+        // anchored regex (play all/shuffle/play/
+        // resume/tap to play) + resource-id wala
+        // play button. "Playlists" anchored regex
+        // se kabhi nahi dabega.
         repeat(4) {
             delay(minOf(1400L, maxOf(0L, remainingMs())))
-            for (label in listOf(
-                "Play", "Tap to play", "Resume"
-            )) {
-                if (!fireAllowed(400L)) return false
-                val result = try {
-                    service.tapByText(
-                        label, LARK_PACKAGE,
-                        exactOnly = true,
-                        stillValid = stillValid
-                    )
-                } catch (ignored: Throwable) {
-                    ""
-                }
-                if (result.contains("ho gaya")) {
-                    firedSideEffect = true
-                    return true
-                }
+            if (!fireAllowed(400L)) return false
+            val result = try {
+                service.tapByPattern(
+                    Regex(
+                        "(?i)^(play all|shuffle( play)?|" +
+                            "play|resume( playing)?|" +
+                            "tap to play)$"
+                    ),
+                    Regex(
+                        "(?i)(^|[_/])(btn_?play|play_?btn|" +
+                            "play|resume)([_/]|$)"
+                    ),
+                    LARK_PACKAGE,
+                    stillValid = stillValid
+                )
+            } catch (ignored: Throwable) {
+                ""
+            }
+            if (result.contains("ho gaya")) {
+                firedSideEffect = true
+                return true
             }
         }
         return false
