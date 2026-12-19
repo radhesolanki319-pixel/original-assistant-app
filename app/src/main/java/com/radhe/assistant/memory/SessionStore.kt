@@ -306,33 +306,21 @@ class SessionStore(context: Context) {
         WRITE_LOCK.withLock {
         val id = currentSessionIdLocked() ?: return@withLock null
         val session = dao.sessionById(id) ?: return@withLock null
-        val messages = dao.recentMessages(id, 2_000).reversed()
-        if (messages.isEmpty()) return@withLock null
         val base = SecretGuard.scrub(session.title)
             .ifBlank { "Chat" }
         val title = BoundedRead.takeSafe(
             BoundedRead.takeSafe(base, 53) + " (copy)", 60
         )
         val now = System.currentTimeMillis()
-        val newId = dao.insertSession(
-            SessionEntity(title = title, createdAt = now, updatedAt = now)
-        )
-        try {
-            for (message in messages) {
-                dao.insertMessage(
-                    message.copy(id = 0, sessionId = newId)
-                )
-            }
-        } catch (error: Throwable) {
-            // Aadhi copy purani chat suchi me anath na bane.
-            try {
-                withContext(NonCancellable) {
-                    dao.deleteSessionWithMessages(newId)
-                }
-            } catch (ignored: Throwable) {
-            }
-            throw error
-        }
+        // Copy DAO transaction me tukdo me banti hai:
+        // taaza 2000 message poore RAM me nahi aate aur
+        // process maut par aadhi copy nahi bachti
+        // (pehle catch-delete sirf exception par tha).
+        val newId = dao.duplicateSession(
+            id,
+            SessionEntity(title = title, createdAt = now, updatedAt = now),
+            2_000
+        ) ?: return@withLock null
         prefs.edit()
             .putLong(KEY_ACTIVE_SESSION, newId).commit()
         newId
@@ -947,13 +935,14 @@ class SessionStore(context: Context) {
                 // session tak hai, poore import tak nahi —
                 // chat ka save zyada der nahi rukta.
                 WRITE_LOCK.withLock {
-                    val newId = dao.insertSession(session.entity)
+                    // Session+message ek transaction me:
+                    // process maut par aadha session nahi
+                    // bachega (catch-delete exception par
+                    // hi tha, maut par nahi).
+                    val newId = dao.insertSessionWithMessages(
+                        session.entity, session.messages
+                    )
                     importedIds.add(newId)
-                    for (message in session.messages) {
-                        dao.insertMessage(
-                            message.copy(sessionId = newId)
-                        )
-                    }
                 }
                 sessionCount++
                 messageCount += session.messages.size

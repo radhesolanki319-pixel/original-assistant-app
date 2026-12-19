@@ -207,11 +207,13 @@ class SkillListTool(private val skills: SkillStore) : Tool {
                 // Naam/varnan ke andar bandhi-nishan ho toh
                 // woh hate — pehle suchi bina saaf hue jati
                 // thi, jhootha ant ban sakta tha.
-                PromptFence.strip(
-                    items.joinToString("\n") { (name, about) ->
-                        if (about.isBlank()) "- $name"
-                        else "- $name: $about"
-                    }
+                SecretGuard.scrub(
+                    PromptFence.strip(
+                        items.joinToString("\n") { (name, about) ->
+                            if (about.isBlank()) "- $name"
+                            else "- $name: $about"
+                        }
+                    )
                 ) + if (items.size >= 200) {
                     "\n... pehli 200 skill dikhayi gayi hain"
                 } else {

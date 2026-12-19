@@ -184,6 +184,22 @@ object CrashRecorder {
             ),
             "***"
         )
+        // Pate ke raaste wala token (/reset/<token>):
+        // naam-wala jaal use pakadta hi nahi tha, aur
+        // galti-sandesh me pura magic/reset pata aa
+        // sakta hai. Sandesh me ghuse har pate par
+        // UrlShown wala segment niyam chalao — query/
+        // fragment ke mulya aur raaste ke token tukde
+        // miteinge, aam pata waisa hi rahega.
+        s = s.replace(
+            Regex("(?i)https?://[^\\s\"'<>]+")
+        ) { match -> UrlShown.shown(match.value) }
+        // Ant me SecretGuard.scrub bhi: upar ke jaal
+        // aur scrub ke jaal alag-alag hain (32+ akshar
+        // ank+akshar wala bina-naam token, AWS-aakar
+        // aadi sirf scrub me hain) — report/chat tak
+        // jaane se pehle dono se guzre.
+        s = SecretGuard.scrub(s)
         return BoundedRead.takeSafe(s, 500)
     }
 

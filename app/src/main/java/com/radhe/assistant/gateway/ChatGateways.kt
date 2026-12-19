@@ -744,14 +744,14 @@ object DiscordGateway {
                     context, "discord", authorId,
                     code, settings.discordPairCode()
                 ) &&
-                // Beech me token/channel/code badla ho toh
-                // purani pairing naye par nahi chadhegi.
-                settings.discordBotToken == token &&
-                settings.discordChannelId == channel &&
-                settings.discordPairCode() == code
+                // Token/channel/code/malik jaanch +
+                // likhai + code badalna ek hi taale
+                // me: beech me badlav ho toh purani
+                // pairing naye par nahi chadhegi.
+                settings.pairDiscordIfCurrent(
+                    token, channel, code, authorId
+                )
             ) {
-                settings.discordOwnerId = authorId
-                settings.rotateDiscordPairCode()
                 send(context, http, token, channel,
                     "Jud gaya. Ab yaha se baat kar sakte ho.",
                     authorId, gen)
@@ -1410,12 +1410,12 @@ object SlackGateway {
                     context, "slack", userId,
                     code, settings.slackPairCode()
                 ) &&
-                settings.slackBotToken == token &&
-                settings.slackChannelId == channel &&
-                settings.slackPairCode() == code
+                // Token/channel/code/malik jaanch +
+                // likhai + code badalna ek hi taale me.
+                settings.pairSlackIfCurrent(
+                    token, channel, code, userId
+                )
             ) {
-                settings.slackOwnerId = userId
-                settings.rotateSlackPairCode()
                 send(context, http, token, channel,
                     "Jud gaya. Ab yaha se baat kar sakte ho.",
                     userId, gen)

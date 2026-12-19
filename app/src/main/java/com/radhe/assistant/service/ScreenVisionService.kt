@@ -250,6 +250,11 @@ class ScreenVisionService : Service() {
     // Har nayi shuruaat ki pehchan: purani projection ka
     // onStop nayi shuruaat ko band na kar de.
     @Volatile private var generation = 0
+    // Aakhri asal shuruaat ka startId (taale ke andar
+    // hi badalta/padha jata hai): band karna usi
+    // startId par hoga, taaki beech me aayi nayi
+    // shuruaat purane band se na mare.
+    @Volatile private var latestStartId = -1
     private var handler: Handler? = null
     // Throttle me atka aakhri frame: screen ruk jaye toh
     // yahi encode hoga, warna aakhri badlav kabhi dikhta
@@ -285,7 +290,7 @@ class ScreenVisionService : Service() {
     ): Int {
         try {
             if (intent?.action == ACTION_STOP) {
-                stopVision()
+                stopVision(stopStartId = startId)
                 return START_NOT_STICKY
             }
             val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -318,6 +323,7 @@ class ScreenVisionService : Service() {
             synchronized(this) {
                 generation++
                 stopping = false
+                latestStartId = startId
                 releaseResources()
                 // Android 14 niyam: pehle mediaProjection
                 // type ke saath foreground, phir
@@ -809,7 +815,10 @@ class ScreenVisionService : Service() {
         thread = null
     }
 
-    private fun stopVision(expectedGeneration: Int? = null) {
+    private fun stopVision(
+        expectedGeneration: Int? = null,
+        stopStartId: Int? = null
+    ) {
         synchronized(this) {
             if (expectedGeneration != null &&
                 expectedGeneration != generation
@@ -820,16 +829,34 @@ class ScreenVisionService : Service() {
             stopping = true
             generation++
             releaseResources()
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+            // Foreground hatana + stopSelf bhi usi
+            // taale ke andar, aur stopSelf usi
+            // startId par jis shuruaat ko band kar
+            // rahe hain: pehle yeh taale ke bahar
+            // bina-startId hota tha — beech me nayi
+            // shuruaat aa jaye toh purana band nayi
+            // vision ki notification hata kar poori
+            // service hi maar deta tha. Nayi
+            // shuruaat kataar me ho toh stopSelf
+            // (purana startId) system par be-asar
+            // rahega aur nayi shuruaat chalegi.
+            try {
+                if (Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.N
+                ) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (ignored: Throwable) {
             }
-        } catch (ignored: Throwable) {}
-        try { stopSelf() } catch (ignored: Throwable) {}
+            val id = stopStartId ?: latestStartId
+            try {
+                if (id >= 0) stopSelf(id) else stopSelf()
+            } catch (ignored: Throwable) {
+            }
+        }
     }
 
     override fun onDestroy() {

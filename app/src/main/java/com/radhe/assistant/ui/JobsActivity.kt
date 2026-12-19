@@ -314,13 +314,25 @@ class JobsActivity : Activity() {
                         this@JobsActivity
                     ).settings
                     if (settings.mcpEnabled) {
-                        settings.mcpEnabled = false
-                        text = "MCP CHALU KARO"
-                        Toast.makeText(
-                            this@JobsActivity,
-                            "MCP band ho gaya",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        // Likhai fail ho toh band ka
+                        // jhooth nahi: asal haalat hi
+                        // dikhegi, wajah saaf.
+                        if (settings.setMcpEnabled(false)) {
+                            text = "MCP CHALU KARO"
+                            Toast.makeText(
+                                this@JobsActivity,
+                                "MCP band ho gaya",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            text = "MCP BAND KARO"
+                            Toast.makeText(
+                                this@JobsActivity,
+                                "MCP band nahi hua — " +
+                                    "likhai fail, phir try karo",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } else {
                         // Token asal me bane tabhi chalu —
                         // tijori fail ho toh jhoothi
@@ -332,14 +344,23 @@ class JobsActivity : Activity() {
                                     "token nahi bana",
                                 Toast.LENGTH_LONG
                             ).show()
-                        } else {
-                            settings.mcpEnabled = true
+                        } else if (
+                            settings.setMcpEnabled(true)
+                        ) {
                             text = "MCP BAND KARO"
                             Toast.makeText(
                                 this@JobsActivity,
                                 "MCP chalu — COPY MCP " +
                                     "TOKEN se token lo",
                                 Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            text = "MCP CHALU KARO"
+                            Toast.makeText(
+                                this@JobsActivity,
+                                "MCP chalu nahi hua — " +
+                                    "likhai fail, phir try karo",
+                                Toast.LENGTH_LONG
                             ).show()
                         }
                     }

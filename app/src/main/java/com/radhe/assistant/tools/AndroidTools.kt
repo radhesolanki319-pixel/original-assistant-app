@@ -14,6 +14,7 @@ import java.util.Locale
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UrlShown
 import kotlinx.coroutines.Dispatchers
@@ -610,40 +611,104 @@ class ClipboardTool(private val context: Context) : Tool {
         }
     }
 
-    override suspend fun run(argsJson: String): String = withContext(Dispatchers.Main) {
+    override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
         val action = ToolArgs.string(args, "action").trim().lowercase()
-        try {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                as? ClipboardManager
-                ?: return@withContext "Clipboard nahi mila"
+        return try {
             when (action) {
                 "read" -> {
-                    val text = clipboard.primaryClip
-                        ?.takeIf { it.itemCount > 0 }
-                        ?.getItemAt(0)?.coerceToText(context)?.toString()
-                    if (text.isNullOrEmpty()) {
-                        "Clipboard khaali hai"
-                    } else if (text.length > MAX_CLIP_CHARS) {
-                        // Kata ho toh imaandar note — model
-                        // aadhe text ko poora na samjhe.
-                        "Clipboard (pehle $MAX_CLIP_CHARS akshar, " +
-                            "kul ${text.length}): " +
-                            text.take(MAX_CLIP_CHARS)
-                    } else {
-                        "Clipboard: " + text
+                    // Sirf saada text item, seema pehle:
+                    // coerceToText URI wale clip par dusri
+                    // app ke provider ko bula kar bina seema
+                    // text Main par laata tha. URI/intent/
+                    // HTML clip padhenge hi nahi.
+                    // Main par sirf item pakadna + seema-
+                    // band tukda; scrub Main ke bahar.
+                    val fetched = withContext(Dispatchers.Main) {
+                        val clipboard = context.getSystemService(
+                            Context.CLIPBOARD_SERVICE
+                        ) as? ClipboardManager
+                            ?: return@withContext Triple(
+                                "Clipboard nahi mila", "", 0
+                            )
+                        val item = clipboard.primaryClip
+                            ?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)
+                            ?: return@withContext Triple(
+                                "Clipboard khaali hai", "", 0
+                            )
+                        val raw = item.text
+                        when {
+                            raw != null -> Triple(
+                                "",
+                                raw.subSequence(
+                                    0,
+                                    minOf(
+                                        raw.length,
+                                        MAX_CLIP_CHARS
+                                    )
+                                ).toString(),
+                                raw.length
+                            )
+                            item.uri != null -> Triple(
+                                "Clipboard me link/file hai, " +
+                                    "saada text nahi — suraksha " +
+                                    "ke liye nahi padha.",
+                                "", 0
+                            )
+                            else -> Triple(
+                                "Clipboard me saada text " +
+                                    "nahi hai — nahi padha.",
+                                "", 0
+                            )
+                        }
+                    }
+                    val (note, bounded, total) = fetched
+                    when {
+                        note.isNotEmpty() -> note
+                        bounded.isEmpty() -> "Clipboard khaali hai"
+                        total > MAX_CLIP_CHARS ->
+                            // Kata ho toh imaandar note —
+                            // model aadhe text ko poora na
+                            // samjhe. Rahasya-aakar scrub.
+                            "Clipboard (pehle $MAX_CLIP_CHARS " +
+                                "akshar, kul $total): " +
+                                SecretGuard.scrub(bounded)
+                        else -> "Clipboard: " +
+                            SecretGuard.scrub(bounded)
                     }
                 }
                 "write" -> {
                     val text = ToolArgs.string(args, "text")
-                    if (text.isEmpty()) return@withContext "text khaali hai — kya rakhu?"
+                    if (text.isEmpty()) {
+                        return "text khaali hai — kya rakhu?"
+                    }
                     if (text.length > MAX_CLIP_CHARS) {
-                        return@withContext "Text hadd se lamba " +
+                        return "Text hadd se lamba " +
                             "hai (seema $MAX_CLIP_CHARS akshar) — " +
                             "clipboard par nahi rakha."
                     }
-                    clipboard.setPrimaryClip(ClipData.newPlainText("assistant", text))
-                    "Clipboard par rakh diya (${text.length} akshar)"
+                    val done = withContext(Dispatchers.Main) {
+                        val clipboard = context.getSystemService(
+                            Context.CLIPBOARD_SERVICE
+                        ) as? ClipboardManager
+                        if (clipboard == null) {
+                            false
+                        } else {
+                            clipboard.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    "assistant", text
+                                )
+                            )
+                            true
+                        }
+                    }
+                    if (done) {
+                        "Clipboard par rakh diya " +
+                            "(${text.length} akshar)"
+                    } else {
+                        "Clipboard nahi mila"
+                    }
                 }
                 else -> "action sirf read ya write hoga, mila: " +
                     PromptFence.strip(action)

@@ -514,8 +514,16 @@ object WakeWordEngine {
         listening = false
         // Band→chalu jaldi ho toh purana viram naye engine
         // ko behra na rakhe; purana session bhi bekaar.
-        micSessionOpen = false
-        micSessionUntilMs = 0L
+        // Par chat mic abhi khula ho (seema bachi ho) toh
+        // uska jhanda yaha mat mitao: pehle stop→start
+        // par jhanda mit jata tha aur wake dusra mic
+        // kholkar chat mic se takrata tha. Jhanda sirf
+        // seema beetne par (beginListen) ya resume(MIC)
+        // par saaf hoga; beeta hua yahi saaf kar do.
+        if (System.currentTimeMillis() >= micSessionUntilMs) {
+            micSessionOpen = false
+            micSessionUntilMs = 0L
+        }
         micPauseUntilMs = 0L
         ttsPauseUntilMs = 0L
         wakePauseUntilMs = 0L

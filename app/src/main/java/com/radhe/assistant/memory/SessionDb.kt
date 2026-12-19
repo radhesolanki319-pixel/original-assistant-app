@@ -97,6 +97,97 @@ interface SessionDao {
     @Insert
     suspend fun insertMessage(message: MessageEntity): Long
 
+    @Insert
+    suspend fun insertMessages(messages: List<MessageEntity>)
+
+    /**
+     * Session + uske saare message ek hi transaction
+     * me: pehle alag-alag insert the — process beech
+     * me mar jaye toh aadhi copy/import suchi me reh
+     * jati thi aur dobara chalane par dohra banta tha.
+     * Message ke sessionId yahi naye id se badalte hain.
+     */
+    @Transaction
+    suspend fun insertSessionWithMessages(
+        session: SessionEntity,
+        messages: List<MessageEntity>
+    ): Long {
+        val newId = insertSession(session)
+        // Batch tukdo me: ek badi list ka ek hi
+        // statement bhi memory/statement seema phula
+        // sakta tha; transaction ek hi rahega.
+        for (chunk in messages.chunked(100)) {
+            insertMessages(
+                chunk.map { it.copy(id = 0, sessionId = newId) }
+            )
+        }
+        return newId
+    }
+
+    /** Taaza [offset]ve message ki pehchan (duplicate
+     *  ki shuruaat), na ho toh null. */
+    @Query(
+        "SELECT id FROM messages WHERE sessionId = :sessionId " +
+            "ORDER BY id DESC LIMIT 1 OFFSET :offset"
+    )
+    suspend fun nthRecentMessageId(
+        sessionId: Long,
+        offset: Int
+    ): Long?
+
+    /**
+     * Baatcheet ki copy ek hi transaction me, tukdo me:
+     * pehle taaza 2000 message poore RAM me aate the
+     * (har content 200k akshar tak — 400M akshar ka
+     * jaal) aur insert alag-alag the, process maut par
+     * aadhi copy bachti thi. Ab seema wali pehchan se
+     * 20-20 ke tukde padh-likh hote hain, sab ek
+     * transaction me. Khaali chat par null, kuch nahi
+     * banta.
+     */
+    @Transaction
+    suspend fun duplicateSession(
+        sourceId: Long,
+        copy: SessionEntity,
+        maxMessages: Int
+    ): Long? {
+        if (messageCount(sourceId) == 0) return null
+        // Taaza maxMessages ki sabse purani pehchan;
+        // usse kam message hon toh shuru se.
+        val boundary = if (maxMessages > 0) {
+            nthRecentMessageId(sourceId, maxMessages - 1)
+        } else {
+            null
+        }
+        var afterId = if (boundary != null) {
+            boundary - 1
+        } else {
+            0L
+        }
+        val newId = insertSession(copy)
+        var copied = 0
+        while (copied < maxMessages) {
+            val chunk = messagesAfter(
+                sourceId, afterId,
+                minOf(20, maxMessages - copied)
+            )
+            if (chunk.isEmpty()) break
+            insertMessages(
+                chunk.map {
+                    it.copy(id = 0, sessionId = newId)
+                }
+            )
+            copied += chunk.size
+            afterId = chunk.last().id
+        }
+        if (copied == 0) {
+            // Khaali khol peeche nahi chhoote ga.
+            deleteSession(newId)
+            return null
+        }
+        return newId
+    }
+
     @Query(
         "SELECT * FROM messages WHERE sessionId = :sessionId " +
             "ORDER BY id DESC LIMIT :limit"

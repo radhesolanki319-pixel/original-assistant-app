@@ -1046,6 +1046,26 @@ class DownloadFileTool(private val context: Context) : Tool {
                 return null to "Save ka raasta workspace " +
                     "ke bahar ja raha hai — mana hai."
             }
+            // Manzoor parent backups/exports ke andar
+            // ho toh bhi mana: aam auzaaron ke liye woh
+            // hisse band hain, download link ghum kar
+            // wahan copy/secret-file nahi rakhega
+            // (resolve wala hi niyam, canonical hisso par).
+            val parentSegments = if (parentPath == rootPath) {
+                emptyList()
+            } else {
+                parentPath.removePrefix(
+                    rootPath + File.separator
+                ).split(File.separator)
+            }
+            if (parentSegments.any {
+                    it.equals("backups", ignoreCase = true) ||
+                        it.equals("exports", ignoreCase = true)
+                }
+            ) {
+                return null to "Save ka raasta backups/" +
+                    "exports ke andar ja raha hai — mana hai."
+            }
             // Pakka .part naam pehle se padi usi naam ki file ko
             // chup-chaap mita deta tha — khaali tmp naam pakdo
             // (write_file wala hi jaal).
@@ -1094,11 +1114,22 @@ class DownloadFileTool(private val context: Context) : Tool {
                     } catch (ignored: Throwable) {
                         null
                     }
-                    if (target.exists() || parentNow == null ||
-                        (parentNow != rootPath &&
-                            !parentNow.startsWith(
-                                rootPath + File.separator
-                            ))
+                    val partParentNow = try {
+                        part.parentFile?.canonicalPath
+                    } catch (ignored: Throwable) {
+                        null
+                    }
+                    // Sirf "workspace ke andar" kaafi nahi:
+                    // download ke beech parent link ghum
+                    // kar backups/exports ya dusre folder
+                    // par chala gaya ho toh file manzoor
+                    // jagah ki jagah wahan chali jati thi.
+                    // Aakhri parent wahi canonical hona
+                    // chahiye jo shuru me manzoor tha, aur
+                    // .part bhi wahi pada ho.
+                    if (target.exists() ||
+                        parentNow != parentPath ||
+                        partParentNow != parentPath
                     ) {
                         false
                     } else {

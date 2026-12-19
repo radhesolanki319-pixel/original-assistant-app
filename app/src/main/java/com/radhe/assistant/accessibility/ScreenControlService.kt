@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
@@ -31,6 +33,42 @@ import kotlin.coroutines.resume
  * - Har raasta Throwable jaal me — seva app ko kabhi nahi girayegi.
  */
 class ScreenControlService : AccessibilityService() {
+
+    // Mutating kaam (tap/type/scroll/global) ek
+    // samay par ek hi: pehle do maang ek saath
+    // chal sakti thi — ek ka gesture dusre ke
+    // type/scroll ke beech ghus kar galat dabbe/
+    // screen par asar kar sakta tha. Mutex
+    // coroutine wala hai, thread-band taala nahi:
+    // saare caller suspend ya runBlocking me hain
+    // (ScreenTools/MusicTools/MuseDoor), isliye
+    // intezaar me thread nahi phansta, aur gesture
+    // ke paar coroutine thread badal jaye tab bhi
+    // taala sahi khulta hai (ReentrantLock wahan
+    // girta). tapByText ke andar wala tapAt
+    // unlocked internal raasta leta hai — dohra
+    // taala deadlock nahi banega.
+    private val mutationMutex = Mutex()
+
+    /**
+     * Perform/dispatch se thik pehle taaza root par
+     * package+fingerprint dobara jaancho: khoj/walk
+     * ke dauraan screen badal gayi ho toh purana
+     * node/bindoo nayi screen par nahi chalega.
+     * Taaza root na mile/gire toh badli hui maano
+     * (fail-closed).
+     */
+    private fun freshScreenChanged(
+        expectedPackage: String?,
+        expectedFingerprint: String?
+    ): Boolean = try {
+        val fresh = rootInActiveWindow
+        fresh == null ||
+            appChanged(fresh, expectedPackage) ||
+            screenChanged(fresh, expectedFingerprint)
+    } catch (ignored: Throwable) {
+        true
+    }
 
     override fun onServiceConnected() {
         instance = this
@@ -69,6 +107,43 @@ class ScreenControlService : AccessibilityService() {
     ): String = value?.let {
         it.subSequence(0, minOf(it.length, cap)).toString()
     }.orEmpty()
+
+    /**
+     * Refresh ke baad node ka label ab bhi wahi
+     * nishana hai kya (rahasya dabba kabhi nahi).
+     * Khoj wala hi niyam: exactOnly par pakka
+     * barabar, warna substring.
+     */
+    private fun nodeMatchesTarget(
+        node: AccessibilityNodeInfo,
+        target: String,
+        exactOnly: Boolean
+    ): Boolean = try {
+        if (isSensitiveField(node)) {
+            false
+        } else {
+            val rawText = cappedText(node.text, 8_192)
+            val text = if (
+                looksLikeSecretText(rawText, node.isEditable)
+            ) "" else rawText
+            val rawDesc =
+                cappedText(node.contentDescription, 8_192)
+            val desc = if (looksLikeSecretText(rawDesc)) {
+                ""
+            } else {
+                rawDesc
+            }
+            if (exactOnly) {
+                text.trim().equals(target, true) ||
+                    desc.trim().equals(target, true)
+            } else {
+                text.contains(target, ignoreCase = true) ||
+                    desc.contains(target, ignoreCase = true)
+            }
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
 
     /** Event rakhe nahi jate — koi recording nahi. */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -552,6 +627,17 @@ class ScreenControlService : AccessibilityService() {
                 }
             }
             walk(root, 0)
+            // Walk ke baad bhi taaza jaanch: walk ke
+            // dauraan screen badal gayi ho toh purani
+            // screen ka text nayi anumati ke naam par
+            // model tak nahi jayega.
+            if (freshScreenChanged(
+                    expectedPackage, expectedFingerprint
+                )
+            ) {
+                return "Saamne wali app/screen badal gayi — " +
+                    "screen nahi padhi, nayi anumati lagegi."
+            }
             // Lage hue 1-3 ank wale dabbo ki kataar
             // (kul 4+ ank) ek hi OTP hai — poori
             // kataar mask karo, ank alag-alag
@@ -616,6 +702,19 @@ class ScreenControlService : AccessibilityService() {
         exactOnly: Boolean = false,
         expectedFingerprint: String? = null,
         // §385: perform se thik pehle revoke jaanch.
+        stillValid: () -> Boolean = { true }
+    ): String = mutationMutex.withLock {
+        tapByTextLocked(
+            wanted, expectedPackage, exactOnly,
+            expectedFingerprint, stillValid
+        )
+    }
+
+    private suspend fun tapByTextLocked(
+        wanted: String,
+        expectedPackage: String? = null,
+        exactOnly: Boolean = false,
+        expectedFingerprint: String? = null,
         stillValid: () -> Boolean = { true }
     ): String {
         val target = wanted.trim()
@@ -759,29 +858,107 @@ class ScreenControlService : AccessibilityService() {
             val best = (exactFound.ifEmpty { found })
                 .minByOrNull { it.third }?.first
                 ?: found.first().first
+            // Pehla clickable purvaj hi asal nishana
+            // hai — usi par ruko. Pehle perform fail
+            // ho toh upar ke bade container par chadh
+            // kar click ho jata tha, jo dusra hi kaam
+            // kar sakta tha.
+            var clickable: AccessibilityNodeInfo? = null
             var node: AccessibilityNodeInfo? = best
             var hops = 0
             while (node != null && hops++ < MAX_DEPTH) {
+                if (node.isClickable) {
+                    clickable = node
+                    break
+                }
+                node = node.parent
+            }
+            val clickNode = clickable
+            if (clickNode != null) {
+                // Perform se thik pehle sab taaza:
+                // root par package+fingerprint, best
+                // aur purvaj refresh karke dikhai/
+                // chalu haalat, aur best ka label ab
+                // bhi wahi hai kya. Khoj ke baad
+                // screen/node badla ho toh purana
+                // node nayi cheez par nahi dabega.
                 if (!stillValid()) {
                     return "Darwaza band ho gaya ya " +
                         "chaabi badal gayi — click " +
                         "nahi hua."
                 }
-                if (node.isClickable &&
-                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (freshScreenChanged(
+                        expectedPackage,
+                        expectedFingerprint
+                    )
+                ) {
+                    return "Saamne wali app/screen " +
+                        "badal gayi — click nahi hua, " +
+                        "nayi anumati lagegi."
+                }
+                val bestAlive = try {
+                    best.refresh() &&
+                        best.isVisibleToUser &&
+                        best.isEnabled &&
+                        nodeMatchesTarget(
+                            best, target, exactOnly
+                        )
+                } catch (ignored: Throwable) {
+                    false
+                }
+                val ancestorAlive = try {
+                    clickNode.refresh() &&
+                        clickNode.isClickable &&
+                        clickNode.isVisibleToUser &&
+                        clickNode.isEnabled
+                } catch (ignored: Throwable) {
+                    false
+                }
+                if (!bestAlive || !ancestorAlive) {
+                    return "\"${PromptFence.strip(target)}\" " +
+                        "screen par hil gaya ya band " +
+                        "hai — click nahi hua, " +
+                        "screen_read karke dobara karo."
+                }
+                if (!stillValid()) {
+                    return "Darwaza band ho gaya ya " +
+                        "chaabi badal gayi — click " +
+                        "nahi hua."
+                }
+                if (clickNode.performAction(
+                        AccessibilityNodeInfo.ACTION_CLICK
+                    )
                 ) {
                     return "\"${PromptFence.strip(target)}\" par click ho gaya."
                 }
-                node = node.parent
+                // Perform fail: upar mat chadho.
+                // Neeche gesture fallback usi best
+                // ke bindu par hai — wahi nishana,
+                // bada container nahi.
+            }
+            // Gesture fallback se pehle bhi taaza
+            // jaanch: best refresh, label wahi,
+            // dikhai+chalu, bounds asal. Khoj ke
+            // baad node hil gaya ho (list
+            // auto-scroll) toh purana bindu dusri
+            // cheez par padta tha.
+            if (freshScreenChanged(
+                    expectedPackage, expectedFingerprint
+                )
+            ) {
+                return "Saamne wali app/screen badal " +
+                    "gayi — click nahi hua, nayi " +
+                    "anumati lagegi."
             }
             val bounds = Rect()
-            best.getBoundsInScreen(bounds)
-            // Khoj ke baad node hil gaya ho (list
-            // auto-scroll) toh purana bindu dusri cheez
-            // par padta tha — fallback se pehle node
-            // ab bhi dikh raha hai kya, yahi jaancho.
             val stillVisible = try {
-                best.isVisibleToUser && bounds.width() > 0 &&
+                val alive = best.refresh() &&
+                    best.isVisibleToUser && best.isEnabled &&
+                    nodeMatchesTarget(
+                        best, target, exactOnly
+                    )
+                if (alive) best.getBoundsInScreen(bounds)
+                alive && bounds.width() > 0 &&
                     bounds.height() > 0
             } catch (ignored: Throwable) {
                 false
@@ -791,7 +968,10 @@ class ScreenControlService : AccessibilityService() {
                     "screen par hil gaya — click nahi hua, " +
                     "screen_read karke dobara karo."
             }
-            val (tapped, tapReason) = tapAt(
+            // Unlocked internal raasta: taala pehle
+            // se tapByText ke paas hai, dohra taala
+            // deadlock banata.
+            val (tapped, tapReason) = tapAtLocked(
                 bounds.centerX(), bounds.centerY(),
                 expectedPackage, expectedFingerprint,
                 stillValid
@@ -817,6 +997,19 @@ class ScreenControlService : AccessibilityService() {
      * taaki bulane wala wahi tap na dohraye.
      */
     suspend fun tapAt(
+        x: Int,
+        y: Int,
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null,
+        stillValid: () -> Boolean = { true }
+    ): Pair<Boolean, String> = mutationMutex.withLock {
+        tapAtLocked(
+            x, y, expectedPackage,
+            expectedFingerprint, stillValid
+        )
+    }
+
+    private suspend fun tapAtLocked(
         x: Int,
         y: Int,
         expectedPackage: String? = null,
@@ -850,6 +1043,43 @@ class ScreenControlService : AccessibilityService() {
             // gesture use jayega, anumati wali app ko
             // nahi — tap rok kar wajah do.
             if (occluderAt(x, y, root.windowId)) {
+                return false to
+                    "Bindu ke upar dusri window hai " +
+                    "(PiP, keyboard ya overlay) — tap " +
+                    "nahi hua. Use hatao/band karo, " +
+                    "phir screen_read karke dobara karo."
+            }
+            if (!stillValid()) {
+                return false to
+                    "Darwaza band ho gaya ya chaabi " +
+                    "badal gayi — tap nahi hua."
+            }
+            // Dispatch se thik pehle taaza root:
+            // jaanch ke baad app/screen badli ho
+            // ya bindu ke upar nayi window aa gayi
+            // ho toh gesture nayi screen par nahi
+            // jayega.
+            val freshRoot = rootInActiveWindow
+            if (freshRoot == null ||
+                appChanged(freshRoot, expectedPackage) ||
+                screenChanged(
+                    freshRoot, expectedFingerprint
+                )
+            ) {
+                return false to
+                    "Saamne wali app/screen badal gayi — " +
+                    "tap nahi hua, nayi anumati lagegi."
+            }
+            val freshBounds = Rect()
+            freshRoot.getBoundsInScreen(freshBounds)
+            if (x < freshBounds.left ||
+                x >= freshBounds.right ||
+                y < freshBounds.top ||
+                y >= freshBounds.bottom
+            ) {
+                return false to ""
+            }
+            if (occluderAt(x, y, freshRoot.windowId)) {
                 return false to
                     "Bindu ke upar dusri window hai " +
                     "(PiP, keyboard ya overlay) — tap " +
@@ -900,7 +1130,22 @@ class ScreenControlService : AccessibilityService() {
      * jaisa rahasya dabba hamesha mana. append=true toh purane
      * text ke aage judta hai.
      */
-    fun typeText(
+    suspend fun typeText(
+        text: String,
+        append: Boolean,
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null,
+        expectedFocused: String? = null,
+        stillValid: () -> Boolean = { true }
+    ): String = mutationMutex.withLock {
+        typeTextLocked(
+            text, append, expectedPackage,
+            expectedFingerprint, expectedFocused,
+            stillValid
+        )
+    }
+
+    private fun typeTextLocked(
         text: String,
         append: Boolean,
         expectedPackage: String? = null,
@@ -962,6 +1207,52 @@ class ScreenControlService : AccessibilityService() {
                     old + text
                 )
             }
+            // Perform se thik pehle taaza jaanch:
+            // root par package+fingerprint, aur
+            // chuna dabba ab bhi wahi hai kya
+            // (taaza root se focus phir pakdo,
+            // pehchan milao, rahasya/editable
+            // dobara). Beech me focus badla ho toh
+            // purani haan naye dabbe par nahi
+            // lagegi; append me purana text bhi
+            // wahi ho, warna beech me likha text
+            // kuchla jayega.
+            val freshRoot = rootInActiveWindow
+            if (freshRoot == null ||
+                appChanged(freshRoot, expectedPackage) ||
+                screenChanged(
+                    freshRoot, expectedFingerprint
+                )
+            ) {
+                return "Saamne wali app/screen badal " +
+                    "gayi — type nahi hua, nayi " +
+                    "anumati lagegi."
+            }
+            val freshFocused = try {
+                freshRoot.findFocus(
+                    AccessibilityNodeInfo.FOCUS_INPUT
+                )
+            } catch (ignored: Throwable) {
+                null
+            }
+            val focusedAlive = try {
+                freshFocused != null &&
+                    nodeDescriptor(freshFocused) ==
+                        nodeDescriptor(focused) &&
+                    !isSensitiveField(freshFocused) &&
+                    freshFocused.isEditable &&
+                    freshFocused.isEnabled &&
+                    (!append ||
+                        (freshFocused.text?.toString()
+                            .orEmpty() == old))
+            } catch (ignored: Throwable) {
+                false
+            }
+            if (!focusedAlive) {
+                return "Chuna hua dabba badal gaya — " +
+                    "type nahi hua, nayi anumati " +
+                    "lagegi."
+            }
             if (!stillValid()) {
                 return "Darwaza band ho gaya ya " +
                     "chaabi badal gayi — type " +
@@ -984,6 +1275,18 @@ class ScreenControlService : AccessibilityService() {
 
     /** Screen ghumao — pehle scrollable node, warna swipe gesture. */
     suspend fun scrollScreen(
+        forward: Boolean,
+        expectedPackage: String? = null,
+        expectedFingerprint: String? = null,
+        stillValid: () -> Boolean = { true }
+    ): String = mutationMutex.withLock {
+        scrollScreenLocked(
+            forward, expectedPackage,
+            expectedFingerprint, stillValid
+        )
+    }
+
+    private suspend fun scrollScreenLocked(
         forward: Boolean,
         expectedPackage: String? = null,
         expectedFingerprint: String? = null,
@@ -1040,6 +1343,44 @@ class ScreenControlService : AccessibilityService() {
                     "chaabi badal gayi — scroll " +
                     "nahi hua."
             }
+            // Perform se thik pehle taaza jaanch:
+            // khoj ke baad screen badli ho toh
+            // purana container nayi screen par
+            // nahi ghumega; container refresh
+            // karke dikhai/chalu bhi dobara
+            // (root khud scrollable ho toh woh
+            // chhoot waisi hi jo khoj me thi).
+            val scrollNode = scrollable
+            if (scrollNode != null) {
+                if (freshScreenChanged(
+                        expectedPackage,
+                        expectedFingerprint
+                    )
+                ) {
+                    return "Saamne wali app/screen " +
+                        "badal gayi — scroll nahi " +
+                        "hua, nayi anumati lagegi."
+                }
+                val scrollAlive = try {
+                    scrollNode.refresh() &&
+                        scrollNode.isScrollable &&
+                        (scrollNode === root ||
+                            (scrollNode.isVisibleToUser &&
+                                scrollNode.isEnabled))
+                } catch (ignored: Throwable) {
+                    false
+                }
+                if (!scrollAlive) {
+                    return "Screen hil gayi — scroll " +
+                        "nahi hua, screen_read karke " +
+                        "dobara karo."
+                }
+                if (!stillValid()) {
+                    return "Darwaza band ho gaya ya " +
+                        "chaabi badal gayi — scroll " +
+                        "nahi hua."
+                }
+            }
             if (scrollable?.performAction(action) == true) {
                 return if (forward) "Screen neeche ghum gayi."
                 else "Screen upar ghum gayi."
@@ -1074,6 +1415,21 @@ class ScreenControlService : AccessibilityService() {
                     "(PiP, keyboard ya overlay) — scroll " +
                     "nahi hua. Use hatao/band karo, phir " +
                     "screen_read karke dobara karo."
+            }
+            if (!stillValid()) {
+                return "Darwaza band ho gaya ya " +
+                    "chaabi badal gayi — scroll " +
+                    "nahi hua."
+            }
+            // Dispatch se thik pehle taaza root:
+            // swipe nayi app/screen par nahi jayega.
+            if (freshScreenChanged(
+                    expectedPackage, expectedFingerprint
+                )
+            ) {
+                return "Saamne wali app/screen badal " +
+                    "gayi — scroll nahi hua, nayi " +
+                    "anumati lagegi."
             }
             if (!stillValid()) {
                 return "Darwaza band ho gaya ya " +
@@ -1120,7 +1476,15 @@ class ScreenControlService : AccessibilityService() {
     }
 
     /** Phone ke bade button: back / home / recents / notifications. */
-    fun globalAction(
+    suspend fun globalAction(
+        name: String,
+        expectedPackage: String? = null,
+        stillValid: () -> Boolean = { true }
+    ): String = mutationMutex.withLock {
+        globalActionLocked(name, expectedPackage, stillValid)
+    }
+
+    private fun globalActionLocked(
         name: String,
         expectedPackage: String? = null,
         stillValid: () -> Boolean = { true }
@@ -1150,6 +1514,22 @@ class ScreenControlService : AccessibilityService() {
                 return "Darwaza band ho gaya ya " +
                     "chaabi badal gayi — button " +
                     "nahi daba."
+            }
+            // Perform se thik pehle taaza package
+            // jaanch dobara: beech me app badli ho
+            // toh button nayi app par nahi dabega.
+            if (expectedPackage != null) {
+                val freshPkg = try {
+                    rootInActiveWindow?.packageName
+                        ?.toString()
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (freshPkg != expectedPackage) {
+                    return "Saamne wali app badal " +
+                        "gayi — button nahi daba, " +
+                        "nayi anumati lagegi."
+                }
             }
             if (performGlobalAction(action)) {
                 "$name ho gaya."

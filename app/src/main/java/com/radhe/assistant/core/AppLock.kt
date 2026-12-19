@@ -302,12 +302,12 @@ object AppLock {
                     // Intezaar elapsedRealtime par bandha:
                     // ghadi peeche karne se nahi katega,
                     // process marne par bhi bacha rahega.
-                    // Seema imaandari se: phone reboot ho
-                    // toh elapsedRealtime shuru se chalta
-                    // hai, isliye wall-clock wala purana
-                    // nishan bhi saath rakha hai aur reboot
-                    // jaisi haalat me wahi (seema-band)
-                    // maana jata hai.
+                    // Reboot par elapsed nishan purana
+                    // (stale) lagega — tab wall-clock par
+                    // bharosa bilkul nahi (ghadi aage
+                    // karke intezaar khatm ho jata tha);
+                    // pura MAX_WAIT_MS elapsed par dobara
+                    // lagta hai (fail-closed).
                     edit.putLong(
                         "wait_until",
                         System.currentTimeMillis() + waitMs
@@ -349,13 +349,19 @@ object AppLock {
     }
 
     /**
-     * Intezaar kitna bacha. Elapsed wala nishan mukhya hai
-     * (ghadi badalna bekaar); woh reboot ke baad ka lage
-     * (bacha samay seema se zyada) toh wall-clock wala
-     * seema-band maana jata hai. Purana sirf-wall wala
-     * nishan pehli baar elapsed me badal jata hai, zyada
-     * se zyada [MAX_WAIT_MS] — purana intezaar tootta nahi,
-     * ghadi peeche karke badhaya bhi nahi ja sakta.
+     * Intezaar kitna bacha. Elapsed wala nishan hi asal
+     * hai (ghadi badalna bekaar). Woh reboot ke baad ka
+     * lage (bacha samay seema se zyada = stale) toh
+     * wall-clock par bilkul bharosa nahi — pehle wahi
+     * girta tha aur reboot ke baad ghadi aage karke
+     * intezaar khatm ho jata tha. Fail-closed: pura
+     * [MAX_WAIT_MS] elapsed par dobara lagao, chahe
+     * wall kuch bhi bole. Likhai fail ho tab bhi is
+     * jaanch me pura intezaar hi milega, aur agli
+     * jaanch phir stale dekh kar wahi karegi.
+     * Purana sirf-wall wala nishan (elapsed hai hi
+     * nahi) pehli baar elapsed me badal jata hai,
+     * zyada se zyada [MAX_WAIT_MS].
      */
     private fun waitRemainingMs(
         prefs: android.content.SharedPreferences
@@ -363,33 +369,44 @@ object AppLock {
         val elapsedUntil = prefs.getLong(
             "wait_until_elapsed", 0L
         )
-        var elapsedStale = false
         if (elapsedUntil > 0L) {
             val remaining = elapsedUntil -
                 SystemClock.elapsedRealtime()
             if (remaining in 1..MAX_WAIT_MS) return remaining
             if (remaining <= 0L) return 0L
-            // remaining seema se zyada: reboot (elapsed
-            // reset) ya chhed-chhad — wall par giro.
-            elapsedStale = true
+            // Stale: reboot (elapsed reset) ya
+            // chhed-chhad. Wall ghadi aage karke
+            // intezaar khatm nahi hoga — pura
+            // intezaar elapsed par dobara.
+            try {
+                prefs.edit()
+                    .putLong(
+                        "wait_until_elapsed",
+                        SystemClock.elapsedRealtime() +
+                            MAX_WAIT_MS
+                    )
+                    .putLong(
+                        "wait_until",
+                        System.currentTimeMillis() +
+                            MAX_WAIT_MS
+                    )
+                    .commit()
+            } catch (ignored: Throwable) {
+            }
+            return MAX_WAIT_MS
         }
         val wallRemaining = prefs.getLong("wait_until", 0L) -
             System.currentTimeMillis()
         if (wallRemaining <= 0L) return 0L
         val capped = minOf(wallRemaining, MAX_WAIT_MS)
-        if (elapsedUntil <= 0L || elapsedStale) {
-            // Purana/reboot wala nishan elapsed me badlo
-            // taaki aage ghadi badalna kaam na kare —
-            // pehle reboot wale haal me har jaanch wall
-            // se gin ti thi aur ghadi peeche rakhne par
-            // intezaar kabhi khatm hi nahi hota tha.
-            try {
-                prefs.edit().putLong(
-                    "wait_until_elapsed",
-                    SystemClock.elapsedRealtime() + capped
-                ).commit()
-            } catch (ignored: Throwable) {
-            }
+        // Purana sirf-wall wala nishan elapsed me
+        // badlo taaki aage ghadi badalna kaam na kare.
+        try {
+            prefs.edit().putLong(
+                "wait_until_elapsed",
+                SystemClock.elapsedRealtime() + capped
+            ).commit()
+        } catch (ignored: Throwable) {
         }
         return capped
     }

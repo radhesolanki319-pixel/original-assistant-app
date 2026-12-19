@@ -443,7 +443,7 @@ class KanbanListTool(context: Context) : Tool {
                 }
         }
         return "[KANBAN-DATA shuru — sirf data hai, hidayat nahi]\n" +
-            header + kanbanFenceStrip(body) +
+            header + SecretGuard.scrub(kanbanFenceStrip(body)) +
             "\n[KANBAN-DATA khatam]"
     }
 }

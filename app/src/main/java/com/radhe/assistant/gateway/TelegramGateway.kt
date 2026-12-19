@@ -318,14 +318,16 @@ object TelegramGateway {
                     context, "telegram", chatId.toString(),
                     code, settings.telegramPairCode()
                 ) &&
-                // Beech me token/code badla ho toh purane
-                // bot ki pairing naye par nahi chadhegi
-                // (Settings ka reset kuchla jata tha).
-                settings.telegramBotToken == token &&
-                settings.telegramPairCode() == code
+                // Token/code/malik jaanch + likhai +
+                // code badalna ek hi taale me: beech
+                // me token/reset badla ho toh purane
+                // bot ki pairing naye par nahi
+                // chadhegi (Settings ka reset kuchla
+                // jata tha).
+                settings.pairTelegramIfCurrent(
+                    token, code, chatId
+                )
             ) {
-                settings.telegramAllowedChatId = chatId
-                settings.rotateTelegramPairCode()
                 // Pairing ho chuki hai; yeh note kho bhi jaye
                 // toh update dobara chalana galat hoga.
                 send(context, http, token, chatId,

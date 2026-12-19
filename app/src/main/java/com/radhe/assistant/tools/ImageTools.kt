@@ -274,8 +274,13 @@ class ImageGenerateTool(
                     bytes = executeCancellable(
                         http.newCall(builder.build())
                     ) { response ->
+                        // Poora jawab cap bhi asal seema ke
+                        // hisab se: base64 roop + JSON
+                        // sajawat ki jagah. Pehle 24M tha,
+                        // seema se badi tasveer ka jawab
+                        // poora RAM me aata tha.
                         val text = BoundedRead.text(
-                            response.body, 24_000_000
+                            response.body, MAX_RESPONSE_BYTES
                         )
                         if (!response.isSuccessful) {
                             keyRefused = isKeyQuotaRefusal(
@@ -463,7 +468,19 @@ class ImageGenerateTool(
         val first = data.optJSONObject(0) ?: return null
         val b64 = first.optString("b64_json").trim()
         if (b64.isNotEmpty()) {
-            if (b64.length > MAX_IMAGE_BYTES * 2) return null
+            // Lambai decode se PEHLE asal seema par:
+            // 15 MB byte ka base64 ceil(15MB/3)*4
+            // akshar hota hai. Pehle seema dugni thi —
+            // decode ~23 MB bana kar baad me kataav
+            // jaanchta tha. Beech ke whitespace ginati
+            // me nahi (lapeta base64 bhi chalega).
+            var b64Chars = 0
+            for (ch in b64) {
+                if (!ch.isWhitespace()) {
+                    b64Chars++
+                    if (b64Chars > MAX_B64_CHARS) return null
+                }
+            }
             return try {
                 Base64.decode(b64, Base64.DEFAULT)
             } catch (ignored: Throwable) {
@@ -567,6 +584,15 @@ class ImageGenerateTool(
         private const val MAX_PROMPT_CHARS = 4_000
         private const val MAX_MODEL_CHARS = 200
         private const val MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+        // ceil(MAX_IMAGE_BYTES / 3) * 4 — 15 MB ka
+        // base64 roop isse lamba ho hi nahi sakta.
+        private const val MAX_B64_CHARS =
+            ((MAX_IMAGE_BYTES + 2) / 3) * 4
+
+        // Jawab = base64 + JSON sajawat (64k jagah).
+        private const val MAX_RESPONSE_BYTES =
+            MAX_B64_CHARS + 65_536
 
         private val http: OkHttpClient by lazy {
             OkHttpClient.Builder()

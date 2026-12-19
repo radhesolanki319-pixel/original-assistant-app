@@ -20143,3 +20143,70 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §395 UI/voice/tools/memory audit jaal (2026-12-19 subah, 06:33 run)
+
+Do-agent audit ke 20 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Drive dialog relock:** dialog track hota hai, relock/
+  onPause/onDestroy par band; panel ke har dabav se pehle
+  locked-recheck gate — bina PIN Backup/Restore/Disconnect
+  nahi. Seema: panel ke andar ke listener memory/ me hain,
+  gate+dismiss hi raasta hai.
+- **Accessibility taaza jaanch + taala:** perform se thik
+  pehle fresh root package+fingerprint, best/purvaj
+  refresh+visible+enabled+label milan; pehle clickable
+  purvaj par ruko, fail par upar mat chadho. Tap/type/
+  scroll/global par service Mutex (suspend, deadlock nahi).
+  readScreen walk ke baad bhi recheck.
+- **AppLock reboot:** stale-elapsed par wall-clock par
+  girna band — fail-closed pura MAX_WAIT_MS elapsed par
+  dobara; ghadi aage karke intezaar khatm nahi.
+- **Crash token leak:** clean() ke ant me pate par
+  UrlShown segment niyam + SecretGuard.scrub.
+- **Sensitive toggle:** MCP/Muse darwaza/approval-once/
+  wake-word commit natija-jaanch ke saath; fail par memory
+  purani haalat par, UI ko fail dikhta hai, epoch sirf
+  safal commit par.
+- **ScreenVision/WakeWord/pairing/poll:** purana stop
+  startId ke saath taale ke andar (nayi vision nahi
+  maregi); wake stop par unexpired mic-session bacha;
+  Telegram/Discord/Slack pairing atomic pairIfCurrent ek
+  hi SHARED_LOCK me (token/code/malik/code-rotate);
+  PIN unlock par chat-sync poll dobara post.
+- **Session import/export TOCTOU:** import ek hi taale me
+  ek baar bytes padhta hai, pin-hash usi par; export pin
+  taale ke andar likhne se pehle dobara milta hai.
+- **Plugin schema/URL:** enum/const/pattern/property-naam
+  seema-band, install dabbe me poora saaf schema; POST se
+  pehle plugin ab bhi wahi naam+tool+URL hai jaanch.
+- **Download/clipboard/scrub:** download parent canonical
+  milan + backups/exports mana; clipboard sirf saada text,
+  lambai pehle, scrub ke saath; goals/kanban/skill-list/
+  plugin output par SecretGuard.scrub.
+- **browser_type manzil:** submit ho ya na ho, manzil
+  dabbe me + blocked-destination jaanch hamesha.
+- **Chat transaction:** import/duplicate DAO @Transaction,
+  duplicate 20-20 tukdo me (poora RAM nahi, aadhi copy
+  nahi). learning_search sach-much read-only (hits khoj
+  se nahi badhte). Image base64 lambai decode se pehle
+  asal seema par.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub /tmp me, -Xmx3g) exit 0, 0 error, 1375 class, sirf
+purani warnings. git diff --check saaf, saaf key grep
+0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§395 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla).
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

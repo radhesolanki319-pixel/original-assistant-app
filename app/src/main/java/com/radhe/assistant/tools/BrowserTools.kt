@@ -1531,7 +1531,7 @@ class BrowserTypeTool : Tool {
               var chosen = found.el;
               if (jennaSensitive(chosen))
                 return JSON.stringify({ok:false,why:'sensitive'});
-              if ($submit && chosen.form && jennaBlockedDest(chosen))
+              if (chosen.form && jennaBlockedDest(chosen))
                 return JSON.stringify({ok:false,why:'blocked'});
               var snap = {
                 hint: found.hint,
@@ -1628,9 +1628,12 @@ class BrowserTypeTool : Tool {
                 append("\nDabbe ke andar likha: \"")
                     .append(placeholder).append("\"")
             }
-            if (submit && dest.isNotBlank()) {
-                append("\nForm jayega: ").append(dest)
-            }
+            // Manzil hamesha dikhao, submit ho ya na ho:
+            // bharte hi page ka JS khud bhej sakta hai,
+            // isliye haan manzil dekh kar hi milegi
+            // (blocked jaanch bhi upar hamesha hai).
+            append("\nForm ki manzil: ")
+            append(dest.ifBlank { "(koi form nahi hai)" })
             append("\n\nPage: ").append(page)
             append("\n\nBharne wala text:\n").append(value)
         }
@@ -1681,7 +1684,7 @@ class BrowserTypeTool : Tool {
                 return ${jsQuote(PIN_GONE_MSG)};
               if (jennaSensitive(chosen))
                 return 'NAHI: password/OTP/card jaisa rahasya dabba main kabhi nahi bharta. User khud bharega.';
-              if ($submit && chosen.form && jennaBlockedDest(chosen))
+              if (chosen.form && jennaBlockedDest(chosen))
                 return 'NAHI: yeh form local ya anjaan pate par bhejta hai — kuch nahi bhara gaya.';
               var val = ${jsQuote(value)};
               chosen.focus();

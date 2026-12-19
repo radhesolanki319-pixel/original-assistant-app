@@ -104,6 +104,77 @@ class JennaActivity : Activity() {
         }
     }
 
+    // Drive sync dabba bhi track hoga: pehle woh
+    // museDialogs se bahar banta tha, tala lagne/
+    // peeche jaane par bhi zinda rehta tha aur
+    // Backup/Restore/Connect bina PIN dab sakta
+    // tha. Dabba yahi banta hai (panel wahi asal
+    // DriveSyncManager wala), taaki band karna
+    // aur tala-jaanch dono yaha pakke hon.
+    private var driveDialog: android.app.AlertDialog? = null
+
+    private fun dismissDriveDialog() {
+        val dialog = driveDialog
+        driveDialog = null
+        try { dialog?.dismiss() } catch (ignored: Throwable) {}
+    }
+
+    private fun showDriveSyncDialog() {
+        if (!museActionAllowed()) return
+        dismissDriveDialog()
+        try {
+            // Panel ke har dabav (Backup/Restore/
+            // Connect) se pehle tala dobara jaancho:
+            // dabba khula rehte tala lag jaye toh
+            // dabav panel tak pahunchega hi nahi,
+            // dabba band ho jayega.
+            val gate = object : android.widget.LinearLayout(
+                this@JennaActivity
+            ) {
+                override fun dispatchTouchEvent(
+                    event: android.view.MotionEvent
+                ): Boolean {
+                    if (AppLock.isLocked(this@JennaActivity)) {
+                        this@JennaActivity.dismissDriveDialog()
+                        return true
+                    }
+                    return super.dispatchTouchEvent(event)
+                }
+
+                override fun dispatchKeyEvent(
+                    event: android.view.KeyEvent
+                ): Boolean {
+                    if (AppLock.isLocked(this@JennaActivity)) {
+                        this@JennaActivity.dismissDriveDialog()
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }
+            gate.orientation =
+                android.widget.LinearLayout.VERTICAL
+            com.radhe.assistant.memory.DriveSyncManager
+                .attachSettingsCard(this@JennaActivity, gate)
+            val scroll =
+                android.widget.ScrollView(this@JennaActivity)
+            scroll.addView(gate)
+            if (!museActionAllowed()) return
+            val dialog = android.app.AlertDialog.Builder(
+                this@JennaActivity
+            )
+                .setView(scroll)
+                .setNegativeButton("Band Karo", null)
+                .show()
+            driveDialog = dialog
+            dialog.setOnDismissListener {
+                if (driveDialog === dialog) {
+                    driveDialog = null
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /** Muse Connection ka koi bhi kaam sirf tala
      *  khula + screen saamne + zinda ho tabhi. */
     private fun museActionAllowed(): Boolean = try {
@@ -2270,6 +2341,23 @@ class JennaActivity : Activity() {
                     }
                     maybeStartListening()
                     syncChatFromDb()
+                    // PIN khulne par poll kataar phir
+                    // shuru: pehle onAppUnlocked poll
+                    // lagata hi nahi tha — tala ke
+                    // peeche onPause/onResume wali
+                    // kataar ruk chuki hoti thi, isliye
+                    // khuli chat peeche ke naye bulbule
+                    // tab tak nahi dekhti thi jab tak
+                    // app peeche-saamne na ho. Dohri
+                    // kataar na bane, pehle hatao.
+                    try {
+                        window.decorView
+                            .removeCallbacks(chatSyncPoll)
+                        window.decorView.postDelayed(
+                            chatSyncPoll, 15_000L
+                        )
+                    } catch (ignored: Throwable) {
+                    }
                     web?.evaluateJavascript(
                         "window.__jennaSyncNews && " +
                             "window.__jennaSyncNews()",
@@ -2409,6 +2497,7 @@ class JennaActivity : Activity() {
             // relock se pehle chal jata tha.
             try { approvalUi.detach() } catch (ignored: Throwable) {}
             dismissMuseDialogs()
+            dismissDriveDialog()
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
             // Atka wake/mic kaam chhod do — PIN khulne par
             // purana kaam apne aap nahi chalega.
@@ -2514,6 +2603,10 @@ class JennaActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        // Drive dabba peeche jaate hi band: wapas
+        // aane par tala laga ho toh woh bina PIN
+        // Backup/Restore ka raasta na bane.
+        dismissDriveDialog()
         try {
             window.decorView.removeCallbacks(chatSyncPoll)
         } catch (ignored: Throwable) {
@@ -2540,6 +2633,7 @@ class JennaActivity : Activity() {
         // App band toh awaaz bhi band — peeche bolti nahi rahegi.
         try { VoiceEngine.stop() } catch (ignored: Throwable) {}
         dismissMuseDialogs()
+        dismissDriveDialog()
         try { approvalUi.detach() } catch (ignored: Throwable) {}
         turnGeneration.incrementAndGet()
         turnJob?.cancel()
@@ -4030,12 +4124,24 @@ class JennaActivity : Activity() {
                                 .MuseDoorServer
                                 .revokeInFlight()
                         }
-                        settings.museDoorEnabled = !enabled
+                        val doorSaved = settings
+                            .setMuseDoorEnabled(!enabled)
                         com.radhe.assistant.gateway.MuseDoorServer
                             .refresh(this@JennaActivity)
                         com.radhe.assistant.gateway.MuseRelayClient
                             .refresh(this@JennaActivity)
-                        if (enabled) {
+                        if (!doorSaved) {
+                            // Likhai fail: darwaza purani
+                            // haalat par hi hai, user ko
+                            // saaf pata chale.
+                            android.widget.Toast.makeText(
+                                this@JennaActivity,
+                                "Darwaza haalat nahi badli — " +
+                                    "phir try karo",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        if (enabled && doorSaved) {
                             // §379: darwaza band = chalu
                             // pairing code bhi turant mare,
                             // 10 minute claimable na rahe.
@@ -4201,9 +4307,7 @@ class JennaActivity : Activity() {
                 // bahar wala try use pakad hi nahi sakta.
                 try {
                     if (!locked()) {
-                        com.radhe.assistant.memory
-                            .DriveSyncManager
-                            .openDriveDialog(this@JennaActivity)
+                        showDriveSyncDialog()
                     }
                 } catch (ignored: Throwable) {
                 }

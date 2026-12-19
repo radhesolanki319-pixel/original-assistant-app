@@ -128,6 +128,68 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /**
+     * Samvedansheel toggle (darwaza/mic/approval) pakki
+     * likhai se: commit() ka natija jaancho, fail ho toh
+     * memory purani haalat par wapas (commit fail par
+     * bhi memory badal chuki hoti hai — warna band
+     * kiya darwaza is process me band dikhta aur
+     * restart par phir chalu milta, ya ulta). Epoch
+     * jaisi peedhi sirf safal commit par badlegi.
+     * Natija sach = disk par pakka lag gaya; UI fail
+     * par imaandar khabar degi, jhoothi haalat nahi.
+     */
+    private fun commitSensitiveBoolean(
+        key: String,
+        value: Boolean,
+        onCommitted: () -> Unit = {}
+    ): Boolean = synchronized(SHARED_LOCK) {
+        val snap = snapshotPrefs(listOf(key))
+        val ok = try {
+            prefs.edit().putBoolean(key, value).commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!ok) {
+            restorePrefs(listOf(key), snap)
+            false
+        } else {
+            onCommitted()
+            true
+        }
+    }
+
+    /** Malik-pehchan pakki likhai se (pairing/reset):
+     *  commit fail ho toh memory purani haalat par
+     *  wapas, warna aadhi pairing restart par
+     *  ulta-pad sakti thi. SHARED_LOCK ke andar
+     *  bulaya jata hai, taala reentrant hai. */
+    private fun commitOwnerLong(
+        key: String, value: Long
+    ): Boolean = synchronized(SHARED_LOCK) {
+        val snap = snapshotPrefs(listOf(key))
+        val ok = try {
+            prefs.edit().putLong(key, value).commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!ok) restorePrefs(listOf(key), snap)
+        ok
+    }
+
+    private fun commitOwnerString(
+        key: String, value: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        val snap = snapshotPrefs(listOf(key))
+        val ok = try {
+            prefs.edit().putString(key, value).commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!ok) restorePrefs(listOf(key), snap)
+        ok
+    }
+
     // Lambe token yaad me bhi — har gateway request par tijori
     // kholna mehnga hai, aur tijori fail ho toh bhi ek hi token
     // is process me chale (Jobs me dikha = gateway wala).
@@ -801,18 +863,16 @@ class SettingsStore(context: Context) {
     var mcpEnabled: Boolean
         get() = prefs.getBoolean(KEY_MCP_ENABLED, false)
         set(value) {
-            synchronized(SHARED_LOCK) {
-                // §386: commit — apply kho jaye toh
-                // band kiya darwaza restart par phir
-                // chalu milta tha.
-                prefs.edit()
-                    .putBoolean(KEY_MCP_ENABLED, value)
-                    .commit()
-                // Band/chalu dono par peedhi badle:
-                // intezaar me atki call purani haalat
-                // ke bharose aage na badhe.
-                mcpTokenEpoch++
-            }
+            setMcpEnabled(value)
+        }
+
+    /** MCP darwaza pakka badlo; fail par purani
+     *  haalat wapas aur natija jhooth. Peedhi sirf
+     *  safal commit par: intezaar me atki call
+     *  purani haalat ke bharose aage na badhe. */
+    fun setMcpEnabled(value: Boolean): Boolean =
+        commitSensitiveBoolean(KEY_MCP_ENABLED, value) {
+            mcpTokenEpoch++
         }
 
     /** MCP token — sirf user ke chalu/copy/rotate
@@ -895,10 +955,13 @@ class SettingsStore(context: Context) {
     var museDoorEnabled: Boolean
         get() = prefs.getBoolean(KEY_MUSE_DOOR, false)
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putBoolean(KEY_MUSE_DOOR, value).commit()
-            }
+            setMuseDoorEnabled(value)
         }
+
+    /** Muse darwaza pakka badlo; fail par purani
+     *  haalat wapas aur natija jhooth. */
+    fun setMuseDoorEnabled(value: Boolean): Boolean =
+        commitSensitiveBoolean(KEY_MUSE_DOOR, value)
 
     /**
      * Muse darwaze ki chaabi — gateway token se alag,
@@ -1012,24 +1075,39 @@ class SettingsStore(context: Context) {
     var telegramBotToken: String
         get() = vault.get(KeyVault.SLOT_TELEGRAM)
         set(value) {
-            val clean = value.trim()
-            if (clean.isBlank()) return
-            val old = vault.get(KeyVault.SLOT_TELEGRAM)
-            // Tijori likhai fail ho (bada chipkaya text /
-            // Keystore galti) toh purana token hi bacha hai —
-            // pairing/cursor tab mat mitao, warna malik bina
-            // wajah dobara pair karega aur wajah dikhegi nahi.
-            val saved = vault.put(clean, KeyVault.SLOT_TELEGRAM)
-            if (saved && old.isNotBlank() && old != clean) {
-                telegramOffset = 0L
-                resetTelegramPairing()
+            // Poora badlav ek hi SHARED_LOCK me:
+            // pairIfCurrent ke beech token badal kar
+            // purani pairing naye bot par nahi
+            // chadhegi, aur reset aadha nahi hoga.
+            synchronized(SHARED_LOCK) {
+                val clean = value.trim()
+                if (clean.isNotBlank()) {
+                    val old = vault.get(KeyVault.SLOT_TELEGRAM)
+                    // Tijori likhai fail ho (bada chipkaya
+                    // text / Keystore galti) toh purana
+                    // token hi bacha hai — pairing/cursor
+                    // tab mat mitao, warna malik bina
+                    // wajah dobara pair karega aur wajah
+                    // dikhegi nahi.
+                    val saved = vault.put(
+                        clean, KeyVault.SLOT_TELEGRAM
+                    )
+                    if (saved && old.isNotBlank() &&
+                        old != clean
+                    ) {
+                        telegramOffset = 0L
+                        resetTelegramPairing()
+                    }
+                }
             }
         }
 
     /** Malik ka Telegram chat id; 0 = pairing abhi baki. */
     var telegramAllowedChatId: Long
         get() = prefs.getLong(KEY_TELEGRAM_CHAT, 0L)
-        set(value) { prefs.edit().putLong(KEY_TELEGRAM_CHAT, value).apply() }
+        set(value) {
+            commitOwnerLong(KEY_TELEGRAM_CHAT, value)
+        }
 
     /** Agla update kahan se padhna hai (dohra jawab na jaye). */
     var telegramOffset: Long
@@ -1037,25 +1115,73 @@ class SettingsStore(context: Context) {
         set(value) { prefs.edit().putLong(KEY_TELEGRAM_OFFSET, value).apply() }
 
     /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
-    @Synchronized
     fun telegramPairCode(): String =
         pairCode(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR)
 
     /** Naya pairing code (pairing ke baad purana bekaar). */
-    @Synchronized
-    fun rotateTelegramPairCode(): String {
-        clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
-        return rotatePairCode(
-            KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR
-        )
+    fun rotateTelegramPairCode(): String =
+        synchronized(SHARED_LOCK) {
+            clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR
+            )
+        }
+
+    /** Pairing todo — malik hatao, naya code banao.
+     *  Poora ek hi SHARED_LOCK me: beech me pair
+     *  hota malik reset ko kuchal nahi payega, aur
+     *  reset ke beech purana code chal nahi payega.
+     *  (@Synchronized instance-taala hata diya —
+     *  SHARED_LOCK se ulta kram deadlock banata.) */
+    fun resetTelegramPairing() {
+        synchronized(SHARED_LOCK) {
+            telegramAllowedChatId = 0L
+            clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR
+            )
+        }
     }
 
-    /** Pairing todo — malik hatao, naya code banao. */
-    @Synchronized
-    fun resetTelegramPairing() {
-        telegramAllowedChatId = 0L
-        clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
-        rotateTelegramPairCode()
+    /**
+     * Pairing ek hi SHARED_LOCK me pakki: token ab
+     * bhi wahi, malik abhi khaali, code ab bhi wahi
+     * — teeno jaanch, malik likhai aur code badalna
+     * ek saath. Pehle jaanch aur likhai alag-alag
+     * thi: beech me token/reset badal jaye toh
+     * purane bot ki pairing naye par chadh jati
+     * thi, aur do pair-koshish dono malik ban
+     * sakti thi. Likhai fail = pairing nahi,
+     * purani haalat wapas.
+     */
+    fun pairTelegramIfCurrent(
+        token: String, code: String, ownerChatId: Long
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            when {
+                token.isBlank() || code.isBlank() ||
+                    ownerChatId == 0L -> false
+                vault.get(KeyVault.SLOT_TELEGRAM) !=
+                    token -> false
+                telegramAllowedChatId != 0L -> false
+                pairCode(
+                    KeyVault.SLOT_TELEGRAM_PAIR,
+                    KEY_TELEGRAM_PAIR
+                ) != code -> false
+                !commitOwnerLong(
+                    KEY_TELEGRAM_CHAT, ownerChatId
+                ) -> false
+                else -> {
+                    rotatePairCode(
+                        KeyVault.SLOT_TELEGRAM_PAIR,
+                        KEY_TELEGRAM_PAIR
+                    )
+                    true
+                }
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
     }
 
     // ---- Discord darwaza (Phase 6 bacha hissa) ----
@@ -1066,37 +1192,55 @@ class SettingsStore(context: Context) {
     var discordBotToken: String
         get() = vault.get(KeyVault.SLOT_DISCORD)
         set(value) {
-            val clean = value.trim()
-            if (clean.isBlank()) return
-            val old = vault.get(KeyVault.SLOT_DISCORD)
-            // Tijori likhai fail ho (bada chipkaya text /
-            // Keystore galti) toh purana token hi bacha hai —
-            // pairing/cursor tab mat mitao, warna malik bina
-            // wajah dobara pair karega aur wajah dikhegi nahi.
-            val saved = vault.put(clean, KeyVault.SLOT_DISCORD)
-            // Naya bot = nayi pairing, purana cursor bhi saaf
-            // (Telegram wala hi niyam).
-            if (saved && old.isNotBlank() && old != clean) {
-                discordLastMessageId = ""
-                discordBaselineDone = false
-                resetDiscordPairing()
+            // Telegram wala hi niyam: poora badlav
+            // ek hi SHARED_LOCK me, pairIfCurrent
+            // ke beech token badal kar purani
+            // pairing naye bot par nahi chadhegi.
+            synchronized(SHARED_LOCK) {
+                val clean = value.trim()
+                if (clean.isNotBlank()) {
+                    val old = vault.get(KeyVault.SLOT_DISCORD)
+                    // Tijori likhai fail ho toh purana
+                    // token hi bacha hai — pairing/
+                    // cursor tab mat mitao.
+                    val saved = vault.put(
+                        clean, KeyVault.SLOT_DISCORD
+                    )
+                    // Naya bot = nayi pairing, purana
+                    // cursor bhi saaf.
+                    if (saved && old.isNotBlank() &&
+                        old != clean
+                    ) {
+                        discordLastMessageId = ""
+                        discordBaselineDone = false
+                        resetDiscordPairing()
+                    }
+                }
             }
         }
 
     var discordChannelId: String
         get() = prefs.getString(KEY_DISCORD_CHANNEL, "") ?: ""
         set(value) {
-            val clean = value.trim().take(64)
-            val old = discordChannelId
-            prefs.edit().putString(KEY_DISCORD_CHANNEL, clean).apply()
-            // Channel badla toh purane channel ka cursor naye
-            // channel ke purane-id wale message chhod deta.
-            if (old.isNotBlank() && old != clean) {
-                discordLastMessageId = ""
-                discordBaselineDone = false
-                // Purane channel me dikha pair code naye
-                // channel me nahi chalega.
-                rotateDiscordPairCode()
+            // Channel badlav + code badalna ek hi
+            // SHARED_LOCK me: pairIfCurrent ke beech
+            // channel badal kar purane channel ki
+            // pairing naye par nahi chadhegi.
+            synchronized(SHARED_LOCK) {
+                val clean = value.trim().take(64)
+                val old = discordChannelId
+                prefs.edit()
+                    .putString(KEY_DISCORD_CHANNEL, clean).apply()
+                // Channel badla toh purane channel ka
+                // cursor naye channel ke purane-id
+                // wale message chhod deta.
+                if (old.isNotBlank() && old != clean) {
+                    discordLastMessageId = ""
+                    discordBaselineDone = false
+                    // Purane channel me dikha pair code
+                    // naye channel me nahi chalega.
+                    rotateDiscordPairCode()
+                }
             }
         }
 
@@ -1104,7 +1248,9 @@ class SettingsStore(context: Context) {
     var discordOwnerId: String
         get() = prefs.getString(KEY_DISCORD_OWNER, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_OWNER, value.trim().take(128)).apply()
+            commitOwnerString(
+                KEY_DISCORD_OWNER, value.trim().take(128)
+            )
         }
 
     /** Aakhri padha message id — dohra jawab na jaye. */
@@ -1129,23 +1275,67 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_DISCORD_BASELINE, value).apply()
         }
 
-    @Synchronized
     fun discordPairCode(): String =
         pairCode(KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR)
 
-    @Synchronized
-    fun rotateDiscordPairCode(): String {
-        clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
-        return rotatePairCode(
-            KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
-        )
+    fun rotateDiscordPairCode(): String =
+        synchronized(SHARED_LOCK) {
+            clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
+            )
+        }
+
+    /** Pairing todo — poora ek hi SHARED_LOCK me
+     *  (Telegram wala hi niyam, instance-taala
+     *  ulta kram deadlock banata tha). */
+    fun resetDiscordPairing() {
+        synchronized(SHARED_LOCK) {
+            discordOwnerId = ""
+            clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
+            )
+        }
     }
 
-    @Synchronized
-    fun resetDiscordPairing() {
-        discordOwnerId = ""
-        clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
-        rotateDiscordPairCode()
+    /**
+     * Pairing ek hi SHARED_LOCK me pakki: token +
+     * channel ab bhi wahi, malik abhi khaali, code
+     * ab bhi wahi — jaanch, malik likhai aur code
+     * badalna ek saath (Telegram wala hi jaal).
+     * Likhai fail = pairing nahi, purani haalat
+     * wapas.
+     */
+    fun pairDiscordIfCurrent(
+        token: String, channel: String,
+        code: String, ownerId: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val cleanOwner = ownerId.trim().take(128)
+            when {
+                token.isBlank() || code.isBlank() ||
+                    cleanOwner.isBlank() -> false
+                vault.get(KeyVault.SLOT_DISCORD) !=
+                    token -> false
+                discordChannelId != channel -> false
+                discordOwnerId.isNotBlank() -> false
+                pairCode(
+                    KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
+                ) != code -> false
+                !commitOwnerString(
+                    KEY_DISCORD_OWNER, cleanOwner
+                ) -> false
+                else -> {
+                    rotatePairCode(
+                        KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
+                    )
+                    true
+                }
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
     }
 
     // ---- Slack darwaza (Phase 6 bacha hissa) ----
@@ -1153,37 +1343,54 @@ class SettingsStore(context: Context) {
     var slackBotToken: String
         get() = vault.get(KeyVault.SLOT_SLACK)
         set(value) {
-            val clean = value.trim()
-            if (clean.isBlank()) return
-            val old = vault.get(KeyVault.SLOT_SLACK)
-            // Tijori likhai fail ho (bada chipkaya text /
-            // Keystore galti) toh purana token hi bacha hai —
-            // pairing/cursor tab mat mitao, warna malik bina
-            // wajah dobara pair karega aur wajah dikhegi nahi.
-            val saved = vault.put(clean, KeyVault.SLOT_SLACK)
-            // Naya bot = nayi pairing, purana cursor bhi saaf
-            // (Telegram wala hi niyam).
-            if (saved && old.isNotBlank() && old != clean) {
-                slackLastTs = ""
-                slackBaselineDone = false
-                resetSlackPairing()
+            // Telegram wala hi niyam: poora badlav
+            // ek hi SHARED_LOCK me, pairIfCurrent
+            // ke beech token badal kar purani
+            // pairing naye bot par nahi chadhegi.
+            synchronized(SHARED_LOCK) {
+                val clean = value.trim()
+                if (clean.isNotBlank()) {
+                    val old = vault.get(KeyVault.SLOT_SLACK)
+                    // Tijori likhai fail ho toh purana
+                    // token hi bacha hai — pairing/
+                    // cursor tab mat mitao.
+                    val saved = vault.put(
+                        clean, KeyVault.SLOT_SLACK
+                    )
+                    // Naya bot = nayi pairing, purana
+                    // cursor bhi saaf.
+                    if (saved && old.isNotBlank() &&
+                        old != clean
+                    ) {
+                        slackLastTs = ""
+                        slackBaselineDone = false
+                        resetSlackPairing()
+                    }
+                }
             }
         }
 
     var slackChannelId: String
         get() = prefs.getString(KEY_SLACK_CHANNEL, "") ?: ""
         set(value) {
-            val clean = value.trim().take(64)
-            val old = slackChannelId
-            prefs.edit().putString(KEY_SLACK_CHANNEL, clean).apply()
-            // Channel badla toh purana ts naye channel ke
-            // message chhod deta.
-            if (old.isNotBlank() && old != clean) {
-                slackLastTs = ""
-                slackBaselineDone = false
-                // Purane channel me dikha pair code naye
-                // channel me nahi chalega.
-                rotateSlackPairCode()
+            // Channel badlav + code badalna ek hi
+            // SHARED_LOCK me: pairIfCurrent ke beech
+            // channel badal kar purane channel ki
+            // pairing naye par nahi chadhegi.
+            synchronized(SHARED_LOCK) {
+                val clean = value.trim().take(64)
+                val old = slackChannelId
+                prefs.edit()
+                    .putString(KEY_SLACK_CHANNEL, clean).apply()
+                // Channel badla toh purana ts naye
+                // channel ke message chhod deta.
+                if (old.isNotBlank() && old != clean) {
+                    slackLastTs = ""
+                    slackBaselineDone = false
+                    // Purane channel me dikha pair code
+                    // naye channel me nahi chalega.
+                    rotateSlackPairCode()
+                }
             }
         }
 
@@ -1191,7 +1398,9 @@ class SettingsStore(context: Context) {
     var slackOwnerId: String
         get() = prefs.getString(KEY_SLACK_OWNER, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_OWNER, value.trim().take(128)).apply()
+            commitOwnerString(
+                KEY_SLACK_OWNER, value.trim().take(128)
+            )
         }
 
     /** Aakhri padhe message ka ts — dohra jawab na jaye. */
@@ -1209,23 +1418,67 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_SLACK_BASELINE, value).apply()
         }
 
-    @Synchronized
     fun slackPairCode(): String =
         pairCode(KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR)
 
-    @Synchronized
-    fun rotateSlackPairCode(): String {
-        clearPairLock(KeyVault.SLOT_SLACK_PAIR)
-        return rotatePairCode(
-            KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
-        )
+    fun rotateSlackPairCode(): String =
+        synchronized(SHARED_LOCK) {
+            clearPairLock(KeyVault.SLOT_SLACK_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
+            )
+        }
+
+    /** Pairing todo — poora ek hi SHARED_LOCK me
+     *  (Telegram wala hi niyam, instance-taala
+     *  ulta kram deadlock banata tha). */
+    fun resetSlackPairing() {
+        synchronized(SHARED_LOCK) {
+            slackOwnerId = ""
+            clearPairLock(KeyVault.SLOT_SLACK_PAIR)
+            rotatePairCode(
+                KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
+            )
+        }
     }
 
-    @Synchronized
-    fun resetSlackPairing() {
-        slackOwnerId = ""
-        clearPairLock(KeyVault.SLOT_SLACK_PAIR)
-        rotateSlackPairCode()
+    /**
+     * Pairing ek hi SHARED_LOCK me pakki: token +
+     * channel ab bhi wahi, malik abhi khaali, code
+     * ab bhi wahi — jaanch, malik likhai aur code
+     * badalna ek saath (Telegram wala hi jaal).
+     * Likhai fail = pairing nahi, purani haalat
+     * wapas.
+     */
+    fun pairSlackIfCurrent(
+        token: String, channel: String,
+        code: String, ownerId: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        try {
+            val cleanOwner = ownerId.trim().take(128)
+            when {
+                token.isBlank() || code.isBlank() ||
+                    cleanOwner.isBlank() -> false
+                vault.get(KeyVault.SLOT_SLACK) !=
+                    token -> false
+                slackChannelId != channel -> false
+                slackOwnerId.isNotBlank() -> false
+                pairCode(
+                    KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
+                ) != code -> false
+                !commitOwnerString(
+                    KEY_SLACK_OWNER, cleanOwner
+                ) -> false
+                else -> {
+                    rotatePairCode(
+                        KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
+                    )
+                    true
+                }
+            }
+        } catch (ignored: Throwable) {
+            false
+        }
     }
 
     /**
@@ -1645,8 +1898,15 @@ class SettingsStore(context: Context) {
     var approvalOncePerSession: Boolean
         get() = prefs.getBoolean(KEY_APPROVAL_ONCE, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_APPROVAL_ONCE, value).apply()
+            setApprovalOncePerSession(value)
         }
+
+    /** Approval mode pakka badlo; fail par purani
+     *  haalat wapas aur natija jhooth — apply kho
+     *  jaye toh restart par purana (zyada dheela)
+     *  mode chup-chaap wapas aa jata tha. */
+    fun setApprovalOncePerSession(value: Boolean): Boolean =
+        commitSensitiveBoolean(KEY_APPROVAL_ONCE, value)
 
     var backgroundReview: Boolean
         get() = prefs.getBoolean(KEY_BACKGROUND_REVIEW, true)
@@ -1730,7 +1990,15 @@ class SettingsStore(context: Context) {
 
     var wakeWordEnabled: Boolean
         get() = prefs.getBoolean(KEY_WAKE_ENABLED, false)
-        set(value) { prefs.edit().putBoolean(KEY_WAKE_ENABLED, value).apply() }
+        set(value) {
+            setWakeWordEnabled(value)
+        }
+
+    /** Wake word (mic) pakka badlo; fail par purani
+     *  haalat wapas aur natija jhooth — band kiya
+     *  mic restart par chup-chaap chalu na mile. */
+    fun setWakeWordEnabled(value: Boolean): Boolean =
+        commitSensitiveBoolean(KEY_WAKE_ENABLED, value)
 
     /** Jagane wala shabd; khaali ho toh asal "hey jenna". */
     var wakePhrase: String
@@ -2011,28 +2279,49 @@ class SettingsStore(context: Context) {
     /** Bot token mitao = darwaza band. Pairing/cursor bhi
      *  saaf, warna dusra bot jodne par purana malik/cursor
      *  naye bot par chadh jata (token-badalne wala niyam). */
-    fun clearTelegramToken(): Boolean {
-        if (!clearSecret(KeyVault.SLOT_TELEGRAM)) return false
-        telegramOffset = 0L
-        resetTelegramPairing()
-        return telegramBotToken.isBlank()
-    }
+    fun clearTelegramToken(): Boolean =
+        synchronized(SHARED_LOCK) {
+            // Mitana + pairing saaf ek hi taale me:
+            // beech me naya token/pairing ghus kar
+            // aadha reset na khaye.
+            if (!clearSecret(KeyVault.SLOT_TELEGRAM)) {
+                false
+            } else {
+                telegramOffset = 0L
+                resetTelegramPairing()
+                telegramBotToken.isBlank()
+            }
+        }
 
-    fun clearDiscordToken(): Boolean {
-        if (!clearSecret(KeyVault.SLOT_DISCORD)) return false
-        discordLastMessageId = ""
-        discordBaselineDone = false
-        resetDiscordPairing()
-        return discordBotToken.isBlank()
-    }
+    fun clearDiscordToken(): Boolean =
+        synchronized(SHARED_LOCK) {
+            // Mitana + pairing saaf ek hi taale me:
+            // beech me naya token/pairing ghus kar
+            // aadha reset na khaye.
+            if (!clearSecret(KeyVault.SLOT_DISCORD)) {
+                false
+            } else {
+                discordLastMessageId = ""
+                discordBaselineDone = false
+                resetDiscordPairing()
+                discordBotToken.isBlank()
+            }
+        }
 
-    fun clearSlackToken(): Boolean {
-        if (!clearSecret(KeyVault.SLOT_SLACK)) return false
-        slackLastTs = ""
-        slackBaselineDone = false
-        resetSlackPairing()
-        return slackBotToken.isBlank()
-    }
+    fun clearSlackToken(): Boolean =
+        synchronized(SHARED_LOCK) {
+            // Mitana + pairing saaf ek hi taale me:
+            // beech me naya token/pairing ghus kar
+            // aadha reset na khaye.
+            if (!clearSecret(KeyVault.SLOT_SLACK)) {
+                false
+            } else {
+                slackLastTs = ""
+                slackBaselineDone = false
+                resetSlackPairing()
+                slackBotToken.isBlank()
+            }
+        }
 
     fun clearWhatsappToken(): Boolean =
         clearSecret(KeyVault.SLOT_WHATSAPP)

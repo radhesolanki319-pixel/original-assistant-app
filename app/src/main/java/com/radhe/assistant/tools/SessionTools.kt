@@ -26,52 +26,35 @@ import kotlinx.coroutines.withContext
 private const val MAX_IMPORT_FILE_BYTES = 5_000_000L
 
 /**
- * Seema-band SHA-256 nishan: sirf aam file, aur
- * padhai seema+1 byte par rukti hai. Pehle dono
- * hash jagah bina seema padhti thi — jaanch ke baad
- * file badh jaye (ya FIFO jaisi khaas file ho, jiska
- * length 0 dikhta hai) toh hash padhai atak/phul
- * sakti thi. Seema paar ya galti par null.
+ * Import file ek hi baar seema-band padho: hash aur
+ * asal import/preview ek hi bytes par honge. Pehle
+ * hash alag padhai se aur import dusri padhai se hota
+ * tha — beech me file badal jaye (link ghum jaye) toh
+ * dabbe me dikhi/haan wali file aur import hui file
+ * alag ho sakti thi. Seema paar/gair-aam file/galti
+ * par null.
  */
-private fun cappedSha256(file: File): String? = try {
+private fun readCappedImportBytes(file: File): ByteArray? = try {
     if (!file.isFile) {
         null
     } else {
-        val digest = java.security.MessageDigest
-            .getInstance("SHA-256")
-        var total = 0L
-        var over = false
-        file.inputStream().use { input ->
-            val buffer = ByteArray(32 * 1024)
-            while (!over) {
-                val room = MAX_IMPORT_FILE_BYTES + 1 - total
-                if (room <= 0) {
-                    over = true
-                    break
-                }
-                val read = input.read(
-                    buffer, 0,
-                    minOf(buffer.size.toLong(), room).toInt()
-                )
-                if (read < 0) break
-                total += read
-                if (total > MAX_IMPORT_FILE_BYTES) {
-                    over = true
-                } else {
-                    digest.update(buffer, 0, read)
-                }
-            }
-        }
-        if (over) {
+        val bytes = BoundedRead.fileBytes(
+            file, (MAX_IMPORT_FILE_BYTES + 1).toInt()
+        )
+        if (bytes.size.toLong() > MAX_IMPORT_FILE_BYTES) {
             null
         } else {
-            digest.digest()
-                .joinToString("") { "%02x".format(it) }
+            bytes
         }
     }
 } catch (ignored: Throwable) {
     null
 }
+
+private fun sha256Hex(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it) }
 
 class SessionExportTool(
     private val sessions: SessionStore,
@@ -151,10 +134,21 @@ class SessionExportTool(
         ) {
             return PINNED_FILE_CHANGED_MSG
         }
-        return run(argsJson)
+        // Pin run ke andar taale me bhi lagega: yaha ki
+        // jaanch aur asal likhai ke beech exportJson()
+        // lamba chalta hai, usi beech link ghum jaye toh
+        // sirf yaha wali jaanch purani haan ko nayi file
+        // par chala deti thi (write_file wala hi niyam).
+        return runInternal(argsJson, prepared.token)
     }
 
-    override suspend fun run(argsJson: String): String {
+    override suspend fun run(argsJson: String): String =
+        runInternal(argsJson, null)
+
+    private suspend fun runInternal(
+        argsJson: String,
+        expectedToken: String?
+    ): String {
         val requested = ToolArgs.string(ToolArgs.parse(argsJson), "path")
             .trim()
         if (requested.isNotBlank() &&
@@ -169,6 +163,18 @@ class SessionExportTool(
             // ek saath wahi file na badal de.
             synchronized(WorkspaceFileLock.lock) {
                 try {
+                    // Taale ke andar pin dobara milao:
+                    // exportJson() ke beech raasta ghum
+                    // gaya ho toh copy dusri file par
+                    // nahi likhegi.
+                    if (expectedToken != null &&
+                        requested.isNotBlank() &&
+                        workspace.pinnedTargetForSessionTransfer(
+                            requested
+                        ) != expectedToken
+                    ) {
+                        return@synchronized PINNED_FILE_CHANGED_MSG
+                    }
                     if (StoreGuard.isSymlink(workspace.root)) {
                         return@synchronized "Workspace folder " +
                             "symlink hai — copy bahar nahi " +
@@ -233,7 +239,13 @@ class SessionExportTool(
                         )
                     if (StoreGuard.isSymlink(workspace.root) ||
                         recheck == null ||
-                        recheck.path != file.path
+                        recheck.path != file.path ||
+                        (expectedToken != null &&
+                            requested.isNotBlank() &&
+                            workspace
+                                .pinnedTargetForSessionTransfer(
+                                    requested
+                                ) != expectedToken)
                     ) {
                         return@synchronized "Raasta badal gaya " +
                             "hai — copy nahi likhi gayi."
@@ -354,20 +366,32 @@ class SessionImportTool(
             return "Is file se purani baatcheet laani hai: $shown" +
                 "\n\n(File bahut badi hai, seema 5 MB — import nahi hoga.)" to ""
         }
-        // Nishan preview padhne se pehle: beech me file
-        // badle toh nishan purana rahega aur haan par
-        // jaanch mana karegi, aadhi-badli file nahi
-        // aayegi. Nishan content ka hash hai — pehle
-        // sirf aakar+samay tha, utne hi aakar ki dusri
-        // file samay mila kar badli ja sakti thi
-        // (cron/todo pin wala hi niyam).
-        val token = cappedSha256(file)
-            ?.let { it + "\n" + file.path } ?: ""
+        // Ek hi padhai taale ke andar, raasta dobara
+        // jaanch kar: nishan (content hash) aur preview
+        // ek hi bytes par honge — pehle hash alag aur
+        // preview alag padhai se tha, beech me file
+        // badle toh dabbe me ek file dikhti aur nishan
+        // dusri ka bandhta tha.
+        val importBytes = synchronized(WorkspaceFileLock.lock) {
+            val recheck =
+                workspace.resolveForSessionTransfer(path.trim())
+            if (StoreGuard.isSymlink(workspace.root) ||
+                recheck == null || recheck.path != file.path
+            ) {
+                null
+            } else {
+                readCappedImportBytes(file)
+            }
+        }
+        val token = importBytes
+            ?.let { sha256Hex(it) + "\n" + file.path } ?: ""
         // Asal ginati dabbe me: header ke number par
-        // bharosa nahi, file padh kar gino (seema-band).
+        // bharosa nahi, wahi bytes gin kar (seema-band).
         val preview = try {
-            val text = BoundedRead.fileText(
-                file, MAX_IMPORT_FILE_BYTES.toInt())
+            val text = String(
+                importBytes ?: throw IllegalStateException(),
+                Charsets.UTF_8
+            )
             val root = org.json.JSONObject(text)
             if (root.optString("format") !=
                 "original-assistant-chat-v1"
@@ -493,20 +517,33 @@ class SessionImportTool(
         }
         val file = workspace.resolveForSessionTransfer(path)
             ?: return "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
-        // Dabbe ke baad file badli ho (aakar/samay) ya
-        // raasta ghum kar dusri file par chala gaya ho
-        // (asal raasta alag) toh purani haan par nayi
-        // file import nahi hogi — phir se poochho.
-        // Jaanch sirf isi taiyaari ke token se hai, kisi
-        // saajhe pin se nahi.
+        // Ek hi padhai taale ke andar, raasta dobara
+        // jaanch kar; pin ka hash usi bytes par milega
+        // jo import hoga. Pehle hash jaanch aur padhai
+        // alag-alag, taale ke bahar thi — beech me file
+        // badal/link ghum jaye toh haan wali file ki
+        // jagah dusri file import ho jati thi.
+        val importBytes = withContext(Dispatchers.IO) {
+            synchronized(WorkspaceFileLock.lock) {
+                val recheck =
+                    workspace.resolveForSessionTransfer(path)
+                if (StoreGuard.isSymlink(workspace.root) ||
+                    recheck == null ||
+                    recheck.path != file.path
+                ) {
+                    null
+                } else {
+                    readCappedImportBytes(file)
+                }
+            }
+        }
         if (pinToken != null) {
             val pinnedHash = pinToken.substringBefore("\n")
             val pinnedFile = pinToken.substringAfter("\n", "")
-            val nowHash = withContext(Dispatchers.IO) {
-                cappedSha256(file) ?: ""
-            }
             if (pinnedFile != file.path ||
-                pinnedHash.isEmpty() || pinnedHash != nowHash
+                pinnedHash.isEmpty() ||
+                importBytes == null ||
+                pinnedHash != sha256Hex(importBytes)
             ) {
                 return "File dabbe ke baad badal gayi hai — " +
                     "import nahi hua, phir se bolo toh nayi file" +
@@ -519,22 +556,8 @@ class SessionImportTool(
         if (file.length() > MAX_IMPORT_FILE_BYTES) {
             return "File bahut badi hai (seema 5 MB) — import nahi hua."
         }
-        // Padhne se thik pehle dobara jaanch: raasta
-        // beech me symlink se bahar ghum gaya ho
-        // (canonical badal gaya) toh bahar ka data
-        // import nahi hoga.
-        val recheck = workspace.resolveForSessionTransfer(path)
-        if (StoreGuard.isSymlink(workspace.root) ||
-            recheck == null || recheck.path != file.path
-        ) {
-            return "Raasta badal gaya hai — import nahi hua."
-        }
-        val text = withContext(Dispatchers.IO) {
-            try {
-                BoundedRead.fileText(file, MAX_IMPORT_FILE_BYTES.toInt())
-            } catch (ignored: Throwable) {
-                null
-            }
+        val text = importBytes?.let {
+            String(it, Charsets.UTF_8)
         } ?: return "File nahi padhi gayi: ${PromptFence.strip(path)}"
         val result = sessions.importJson(text)
             ?: return "Yeh is app ki baatcheet copy nahi lagti — import nahi hua."

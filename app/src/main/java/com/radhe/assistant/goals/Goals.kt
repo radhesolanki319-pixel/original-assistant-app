@@ -399,7 +399,9 @@ object GoalStore {
                 "kabhi mat badlo; kaam inki taraf badhe toh " +
                 "goal_progress se pragati likho, pura ho toh " +
                 "goal_complete karo):\n" +
-                PromptFence.strip(lines).take(2500) +
+                SecretGuard.scrub(
+                    PromptFence.strip(lines)
+                ).take(2500) +
                 "\n[GOAL-DATA KHATAM]"
         }
     } catch (ignored: Throwable) {
@@ -407,11 +409,15 @@ object GoalStore {
     }
 }
 
-private fun describe(goal: Goal): String =
+// Restore se aaya goal rahasya-aakar la sakta hai —
+// describe ke har natije (suchi/echo) par scrub,
+// memory/learning wala hi pattern.
+private fun describe(goal: Goal): String = SecretGuard.scrub(
     (if (goal.done) "[Ho gaya] " else "[Chalu] ") + goal.title +
         (if (goal.detail.isBlank()) "" else " — " + goal.detail) +
         (if (goal.notes.isEmpty()) "" else
             "\n  Pragati: " + goal.notes.takeLast(5).joinToString(" | "))
+)
 
 class GoalAddTool(private val context: Context) : Tool {
     // Peeche (cron/gateway) se pakki haalat nahi badlegi —

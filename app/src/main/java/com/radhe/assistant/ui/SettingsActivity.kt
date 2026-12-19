@@ -1898,8 +1898,15 @@ class SettingsActivity : Activity() {
                     saveIfChanged(cloudUrlField, initialCloudUrl) {
                         settings.cloudWorkerUrl = it
                     }
+                    // Samvedansheel toggle likhai fail
+                    // ho toh neeche notSaved me naam
+                    // jayega — "Saved" ka jhooth nahi,
+                    // aur asal haalat purani hi rahegi
+                    // (refresh wahi padhega).
+                    var wakeSaveFailed = false
                     if (wakeOn != initialWakeOn) {
-                        settings.wakeWordEnabled = wakeOn
+                        wakeSaveFailed =
+                            !settings.setWakeWordEnabled(wakeOn)
                     }
                     saveIfChanged(wakePhraseField, initialWakePhrase) {
                         settings.wakePhrase = it
@@ -1910,8 +1917,12 @@ class SettingsActivity : Activity() {
                     if (reviewOn != initialReviewOn) {
                         settings.backgroundReview = reviewOn
                     }
+                    var approvalSaveFailed = false
                     if (approvalOnce != initialApprovalOnce) {
-                        settings.approvalOncePerSession = approvalOnce
+                        approvalSaveFailed = !settings
+                            .setApprovalOncePerSession(
+                                approvalOnce
+                            )
                     }
                     // Gate hamesha stored haalat se, purane
                     // toggle snapshot se nahi.
@@ -1989,6 +2000,12 @@ class SettingsActivity : Activity() {
                         bridgeSecretField.text?.toString().orEmpty(),
                         settings.bridgeSecret
                     )
+                    if (wakeSaveFailed) {
+                        notSaved.add("wake word")
+                    }
+                    if (approvalSaveFailed) {
+                        notSaved.add("permissions")
+                    }
                     if (notSaved.isNotEmpty()) {
                         // Baaki sab save ho chuka hai, isliye
                         // snapshot bhi ab wahi hai. Warna
@@ -2041,10 +2058,19 @@ class SettingsActivity : Activity() {
                         initialWakePhrase =
                             wakePhraseField.text?.toString()
                                 .orEmpty()
-                        initialWakeOn = wakeOn
+                        initialWakeOn = if (wakeSaveFailed) {
+                            settings.wakeWordEnabled
+                        } else {
+                            wakeOn
+                        }
                         initialVoiceOn = voiceOn
                         initialReviewOn = reviewOn
-                        initialApprovalOnce = approvalOnce
+                        initialApprovalOnce =
+                            if (approvalSaveFailed) {
+                                settings.approvalOncePerSession
+                            } else {
+                                approvalOnce
+                            }
                         initialSkinIndex = skinIndex
                         Toast.makeText(
                             this@SettingsActivity,

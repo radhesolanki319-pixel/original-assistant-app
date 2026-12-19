@@ -299,8 +299,12 @@ object LearningStore {
 
     /**
      * Shabdon ke mel se khoj — vishay ka mel sabse bhaari,
-     * phir seekh, phir jude vishay. Mili seekhon ke hits
-     * badhte hain taaki kaam ki seekh upar aati rahe.
+     * phir seekh, phir jude vishay. Sach-much read-only:
+     * pehle hit par poori file dobara likhi jati thi aur
+     * load-seema (taaza 200, field kataav) se purani
+     * seekh khoj chalane bhar se mit jati thi — cron
+     * read-only anumati ke peeche likhai chhupi thi.
+     * Hits ab khoj se nahi badhte; kram rakhe hits par.
      */
     @Synchronized
     fun search(context: Context, query: String, limit: Int = 8): List<Learning> {
@@ -332,16 +336,6 @@ object LearningStore {
             )
             // Negative limit par take() gir jata tha.
             .take(limit.coerceIn(0, 100))
-        if (scored.isNotEmpty()) {
-            val hitIds = scored.map { it.first.id }.toSet()
-            save(context, items.map { item ->
-                if (item.id in hitIds) {
-                    item.copy(hits = minOf(item.hits + 1, MAX_HITS))
-                } else {
-                    item
-                }
-            })
-        }
         return scored.map { it.first }
     }
 
