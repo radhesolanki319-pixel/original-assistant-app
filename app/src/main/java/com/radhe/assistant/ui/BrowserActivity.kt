@@ -526,46 +526,85 @@ class BrowserActivity : Activity() {
                                         ) && !isFinishing &&
                                         !isDestroyed
                                     ) {
-                                        android.app.AlertDialog
-                                            .Builder(
-                                                this@BrowserActivity
-                                            )
-                                            .setTitle(
-                                                "Open in another app?"
-                                            )
-                                            .setMessage(
-                                                scheme + ":\n" +
-                                                    uri.toString()
-                                                        .take(300)
-                                            )
-                                            .setPositiveButton(
-                                                "Open"
-                                            ) { _, _ ->
-                                                try {
-                                                    if (!AppLock
-                                                            .isLocked(
-                                                                this@BrowserActivity
-                                                            ) &&
-                                                        !isFinishing &&
-                                                        !isDestroyed
-                                                    ) {
-                                                        startActivity(
-                                                            Intent(
-                                                                Intent
-                                                                    .ACTION_VIEW,
-                                                                uri
+                                        val uriText =
+                                            uri.toString()
+                                        val builder =
+                                            android.app.AlertDialog
+                                                .Builder(
+                                                    this@BrowserActivity
+                                                )
+                                        if (uriText.length > 300) {
+                                            // Dabba sirf 300
+                                            // akshar dikha
+                                            // sakta tha, par
+                                            // khulta poora
+                                            // pata tha — paise
+                                            // lene wala/rakam
+                                            // 300 ke baad chhup
+                                            // sakta tha. Poora
+                                            // na dikhe toh
+                                            // kholne ka vikalp
+                                            // hi nahi.
+                                            builder
+                                                .setTitle(
+                                                    "Link not opened"
+                                                )
+                                                .setMessage(
+                                                    scheme +
+                                                        " link is " +
+                                                        "too long " +
+                                                        "to check " +
+                                                        "safely (" +
+                                                        uriText
+                                                            .length +
+                                                        " " +
+                                                        "characters), " +
+                                                        "so it was " +
+                                                        "not opened."
+                                                )
+                                                .setPositiveButton(
+                                                    "OK", null
+                                                )
+                                        } else {
+                                            builder
+                                                .setTitle(
+                                                    "Open in " +
+                                                        "another app?"
+                                                )
+                                                .setMessage(
+                                                    scheme +
+                                                        ":\n" +
+                                                        uriText
+                                                )
+                                                .setPositiveButton(
+                                                    "Open"
+                                                ) { _, _ ->
+                                                    try {
+                                                        if (!AppLock
+                                                                .isLocked(
+                                                                    this@BrowserActivity
+                                                                ) &&
+                                                            !isFinishing &&
+                                                            !isDestroyed
+                                                        ) {
+                                                            startActivity(
+                                                                Intent(
+                                                                    Intent
+                                                                        .ACTION_VIEW,
+                                                                    uri
+                                                                )
                                                             )
-                                                        )
+                                                        }
+                                                    } catch (
+                                                        ignored: Throwable
+                                                    ) {
                                                     }
-                                                } catch (
-                                                    ignored: Throwable
-                                                ) {
                                                 }
-                                            }
-                                            .setNegativeButton(
-                                                "Cancel", null
-                                            )
-                                            .showTapGuarded()
+                                                .setNegativeButton(
+                                                    "Cancel", null
+                                                )
+                                        }
+                                        builder.showTapGuarded()
                                     }
                                 } catch (ignored: Throwable) {
                                 }

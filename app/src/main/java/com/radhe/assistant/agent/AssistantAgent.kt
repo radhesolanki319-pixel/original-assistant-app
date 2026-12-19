@@ -1876,28 +1876,37 @@ class AssistantAgent(
                 // batao — aakhri tool maang chalayi nahi gayi hai,
                 // "khaali jawab" kehna jhooth hoga.
                 val hitToolLimit = result.toolCalls.isNotEmpty()
+                // §420 wala nishan seema par ruke jawab me
+                // bhi: pehle sirf khaali-jawab wali line me
+                // tha, isliye "aage badho" par agla turn
+                // ho chuke tool (message bhejna, card
+                // lagana jaise) bina jaanche dohra chala
+                // sakta tha.
+                val attemptedNote =
+                    if (attemptedTools.isEmpty()) "" else
+                        "\n\n(Yeh kaam shuru hue the, " +
+                            "ho chuke ho sakte hain — " +
+                            "bina jaanche dohra mat " +
+                            "chalana: " +
+                            attemptedTools.distinct()
+                                .joinToString(", ") {
+                                    PromptFence.strip(it)
+                                        .take(80)
+                                } + ")"
                 val finalText = when {
                     hitToolLimit && answer.isEmpty() ->
                         "Kaam lamba ho gaya, isliye yahi ruk gayi — " +
                             "aakhri kadam abhi pura nahi hua. " +
-                            "\"Aage badho\" bolo toh wahi se jaari karungi."
+                            "\"Aage badho\" bolo toh wahi se jaari karungi." +
+                            attemptedNote
                     hitToolLimit ->
                         answer + "\n\n(Kaam lamba ho gaya, isliye yahi " +
                             "ruk gayi — aakhri kadam abhi pura nahi " +
-                            "hua. \"Aage badho\" bolo toh jaari karungi.)"
+                            "hua. \"Aage badho\" bolo toh jaari karungi.)" +
+                            attemptedNote
                     answer.isEmpty() ->
                         "arre, jawab khaali aa gaya 🥺 ek baar " +
-                            "phir bolo na" +
-                            if (attemptedTools.isEmpty()) "" else
-                                "\n\n(Yeh kaam shuru hue the, " +
-                                    "ho chuke ho sakte hain — " +
-                                    "bina jaanche dohra mat " +
-                                    "chalana: " +
-                                    attemptedTools.distinct()
-                                        .joinToString(", ") {
-                                            PromptFence.strip(it)
-                                                .take(80)
-                                        } + ")"
+                            "phir bolo na" + attemptedNote
                     fullTextTruncated ->
                         answer + "\n\n[Jawab bahut lamba " +
                             "ho gaya tha, isliye yahi rok " +

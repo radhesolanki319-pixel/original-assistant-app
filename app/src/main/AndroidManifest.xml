@@ -156,20 +156,29 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- configChanges JennaActivity jaisa lamba:
+             dark mode/font/bhasha/keyboard badalne par
+             screen dobara na bane — bhare hue dabbe aur
+             aadhi setting bachi rahe. -->
         <activity
             android:name=".ui.SettingsActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode|fontScale|locale|layoutDirection|density" />
 
         <!-- Browser ek hi screen: standard mode me dusra
              open intent nayi copy stack kar sakta tha aur
              neeche wali screen bridge se kat jaati thi.
              singleTask me wahi screen saamne aati hai aur
              naya pata onNewIntent se milta hai. -->
+        <!-- configChanges JennaActivity jaisa lamba:
+             ghumane/dark mode/font badalne par screen
+             dobara na bane — WebView ka page, bhara
+             form aur peeche ki history bachi rahe. -->
         <activity
             android:name=".ui.BrowserActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode|fontScale|locale|layoutDirection|density"
             android:windowSoftInputMode="adjustResize" />
 
         <activity

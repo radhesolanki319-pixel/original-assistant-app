@@ -1371,13 +1371,31 @@ class SettingsActivity : Activity() {
                 setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
-                        settings.resetTelegramPairing()
-                        visibility = android.view.View.GONE
+                        // Safalta tabhi, jab malik asal
+                        // me saaf ho — commit fail par
+                        // button waisa hi rahega, jhoothi
+                        // "removed" khabar nahi jayegi.
+                        val removed =
+                            settings.resetTelegramPairing() &&
+                                settings
+                                    .telegramAllowedChatId == 0L
                         pairNote.text = telegramPairNoteText()
-                        Toast.makeText(
-                            this@SettingsActivity, "Pairing removed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        if (removed) {
+                            visibility =
+                                android.view.View.GONE
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing removed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing could not be " +
+                                    "removed — try again",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }
@@ -1419,13 +1437,30 @@ class SettingsActivity : Activity() {
                 setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
-                        settings.resetDiscordPairing()
-                        visibility = android.view.View.GONE
-                        discordPairNote.text = discordPairNoteText()
-                        Toast.makeText(
-                            this@SettingsActivity, "Pairing removed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        // Telegram wala hi niyam: malik
+                        // asal me saaf ho tabhi safalta.
+                        val removed =
+                            settings.resetDiscordPairing() &&
+                                settings.discordOwnerId
+                                    .isBlank()
+                        discordPairNote.text =
+                            discordPairNoteText()
+                        if (removed) {
+                            visibility =
+                                android.view.View.GONE
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing removed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing could not be " +
+                                    "removed — try again",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }
@@ -1467,13 +1502,30 @@ class SettingsActivity : Activity() {
                 setPadding(dp(16), dp(12), dp(16), dp(12))
                 setOnClickListener {
                     try {
-                        settings.resetSlackPairing()
-                        visibility = android.view.View.GONE
-                        slackPairNote.text = slackPairNoteText()
-                        Toast.makeText(
-                            this@SettingsActivity, "Pairing removed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        // Telegram wala hi niyam: malik
+                        // asal me saaf ho tabhi safalta.
+                        val removed =
+                            settings.resetSlackPairing() &&
+                                settings.slackOwnerId
+                                    .isBlank()
+                        slackPairNote.text =
+                            slackPairNoteText()
+                        if (removed) {
+                            visibility =
+                                android.view.View.GONE
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing removed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                this@SettingsActivity,
+                                "Pairing could not be " +
+                                    "removed — try again",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     } catch (ignored: Throwable) {
                     }
                 }

@@ -162,6 +162,17 @@ object GoalStore {
             // phir filter tha, restore ke pehle blank
             // title asal goalon ko load se gira dete
             // the aur agla save unhe kuchal deta tha.
+            // Seema se zyada valid goal (restore file)
+            // chup-chaap kat-te the aur agla save kata
+            // hissa pakka kar deta tha — aisi file
+            // kharab hai (cron wala tareeka): null par
+            // quarantine + bell chalega. Theek seema
+            // par wali suchi waisi hi load hogi.
+            if (parsed.size > MAX_GOALS) {
+                throw IllegalStateException(
+                    "goals suchi hadd se badi"
+                )
+            }
             val capped = parsed.take(MAX_GOALS)
             var nextId = (capped.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()

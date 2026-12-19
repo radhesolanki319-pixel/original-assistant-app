@@ -267,6 +267,11 @@ class JennaActivity : Activity() {
     @Volatile private var pendingDraft: String? = null
     // Widget/shortcut/wake se awaaz: asal phone mic khulega.
     @Volatile private var pendingListen = false
+    // Pending mic maang kab aayi (elapsedRealtime):
+    // purani maang par mic apne aap nahi khulega —
+    // screen minute baad saamne aaye toh achanak mic
+    // khulna galat hai. Taaza widget/wake tap waisa hi.
+    @Volatile private var pendingListenAtMs = 0L
     // Mic dialog asal me khula hai — dohra tap dusra
     // recognizer nahi kholega.
     @Volatile private var micInFlight = false
@@ -743,8 +748,12 @@ class JennaActivity : Activity() {
                 // sakti hai (action+extra dono jaane hue) —
                 // usse mic apne aap nahi khulega, shortcut
                 // sirf app kholega, mic user ke tap se.
-                listen && trusted ->
+                listen && trusted -> {
                     pendingListen = true
+                    pendingListenAtMs =
+                        android.os.SystemClock
+                            .elapsedRealtime()
+                }
             }
             // Notification (shade) tap ka link: sirf
             // apne token wala raasta, tala khula ho
@@ -1590,6 +1599,12 @@ class JennaActivity : Activity() {
         }
     }
 
+    /** Pending mic maang 5 second se purani hai kya. */
+    private fun pendingListenExpired(): Boolean =
+        pendingListenAtMs <= 0L ||
+            android.os.SystemClock.elapsedRealtime() -
+                pendingListenAtMs > 5_000L
+
     /** Widget/shortcut/wake awaaz: phone ka asal mic. */
     private fun maybeStartListening() {
         if (AppLock.isLocked(this)) {
@@ -1602,6 +1617,14 @@ class JennaActivity : Activity() {
             }
             return
         }
+        // Purani pending maang chhod do: screen der
+        // baad saamne aane par mic achanak nahi
+        // khulega. Taaza maang (widget/wake tap,
+        // mic button) 5 second ke andar waisi hi.
+        if (pendingListen && pendingListenExpired()) {
+            pendingListen = false
+            return
+        }
         if (!pendingListen || !resumed) return
         try {
             window.decorView.postDelayed({
@@ -1611,11 +1634,11 @@ class JennaActivity : Activity() {
                         return@postDelayed
                     }
                     // Der ke beech screen peeche chali gayi toh
-                    // sunna kho nahi jayega — pending waisa hi
-                    // rahega, wapas aane par onResume phir
-                    // koshish karega. Pehle pending pehle hi
-                    // saaf ho jata tha aur mic kabhi khulta hi
-                    // nahi tha.
+                    // pending waisa hi rahega, wapas aane par
+                    // onResume phir koshish karega — par sirf
+                    // 5 second ki seema ke andar; usse der
+                    // baad wapas aane par purani maang
+                    // maybeStartListening me chhoot jayegi.
                     if (!resumed) return@postDelayed
                     // Der ke beech tala lag gaya ho toh mic
                     // maang chhod do — PIN khulne par purana
@@ -1630,6 +1653,12 @@ class JennaActivity : Activity() {
                     // Dohra tap: pehla runnable pending kha
                     // chuka, dusra dusra mic nahi kholega.
                     if (!pendingListen || micInFlight) {
+                        return@postDelayed
+                    }
+                    // 600ms ki der me maang 5 second se
+                    // purani ho gayi ho toh mic nahi.
+                    if (pendingListenExpired()) {
+                        pendingListen = false
                         return@postDelayed
                     }
                     pendingListen = false
@@ -3512,6 +3541,8 @@ class JennaActivity : Activity() {
             if (micInFlight) return true
             return try {
                 pendingListen = true
+                pendingListenAtMs =
+                    android.os.SystemClock.elapsedRealtime()
                 runOnUiThread {
                     try { maybeStartListening() }
                     catch (ignored: Throwable) {}

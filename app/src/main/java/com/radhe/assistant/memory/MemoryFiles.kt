@@ -103,7 +103,14 @@ class MemoryFiles(context: Context) {
             ""
         } else {
             val text = BoundedRead.fileTailText(file, 262_144).trim()
-            BoundedRead.takeLastSafe(text, maxChars)
+            // Scrub kataav se pehle poori likhai par:
+            // pehle takeLastSafe kat-ta tha aur promptBlock
+            // baad me scrub karta tha — seema par kata
+            // rahasya ka bacha hissa scrub ke pattern se
+            // bach kar prompt me chala jata tha.
+            BoundedRead.takeLastSafe(
+                SecretGuard.scrub(text), maxChars
+            )
         }
     } catch (ignored: Throwable) {
         ""

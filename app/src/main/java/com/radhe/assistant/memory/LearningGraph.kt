@@ -152,6 +152,17 @@ object LearningStore {
                 null
               }
             }
+            // Seema se zyada valid seekh (restore file)
+            // chup-chaap kat-ti thi aur agla save kata
+            // hissa pakka kar deta tha — aisi file
+            // kharab hai (cron wala tareeka): null par
+            // quarantine + bell chalega. Theek seema
+            // par wali suchi waisi hi load hogi.
+            if (parsedAll.size > MAX_LEARNINGS) {
+                throw IllegalStateException(
+                    "seekh suchi hadd se badi"
+                )
+            }
             val parsed = parsedAll.takeLast(MAX_LEARNINGS)
             var nextId = (parsed.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
@@ -245,27 +256,31 @@ object LearningStore {
         lesson: String,
         related: List<String> = emptyList()
     ): Learning? {
-        val cleanTopic = BoundedRead.takeSafe(
-            topic.trim().replace(Regex("\\s+"), " "),
-            MAX_TOPIC_CHARS
-        )
-        val cleanLesson = BoundedRead.takeSafe(
-            lesson.trim().replace(Regex("\\s+"), " "),
-            MAX_LESSON_CHARS
-        )
-        if (cleanTopic.isBlank() || cleanLesson.isBlank()) return null
+        val rawTopic = topic.trim().replace(Regex("\\s+"), " ")
+        val rawLesson = lesson.trim().replace(Regex("\\s+"), " ")
+        if (rawTopic.isBlank() || rawLesson.isBlank()) return null
         // Jude vishay seema-band pehle: hadd-badi suchi
         // ke hazaaron naam har jaanch/safai se guzarte
         // the, jabki rakhne sirf 6 hain.
         val cappedRelated = related.take(64)
         // Rahasya seekh me bhi nahi — seekh har turn prompt
         // me jati hai (memory_save wala hi niyam).
-        if (SecretGuard.looksSecret(cleanTopic) ||
-            SecretGuard.looksSecret(cleanLesson) ||
+        // Jaanch kataav se pehle poori likhai par: pehle
+        // 80/400 par kat kar jaanch hoti thi, seema par
+        // kata aadha rahasya jaanch se bach kar save ho
+        // jata tha.
+        if (SecretGuard.looksSecret(rawTopic) ||
+            SecretGuard.looksSecret(rawLesson) ||
             cappedRelated.any { SecretGuard.looksSecret(it) }
         ) {
             return null
         }
+        val cleanTopic = BoundedRead.takeSafe(
+            rawTopic, MAX_TOPIC_CHARS
+        )
+        val cleanLesson = BoundedRead.takeSafe(
+            rawLesson, MAX_LESSON_CHARS
+        )
         val cleanRelated = cappedRelated
             .map { BoundedRead.takeSafe(it.trim(), MAX_TOPIC_CHARS) }
             .filter { it.isNotBlank() && !it.equals(cleanTopic, true) }

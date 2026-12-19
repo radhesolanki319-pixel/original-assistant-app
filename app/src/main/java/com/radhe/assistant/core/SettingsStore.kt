@@ -1220,15 +1220,21 @@ class SettingsStore(context: Context) {
      *  reset ke beech purana code chal nahi payega.
      *  (@Synchronized instance-taala hata diya —
      *  SHARED_LOCK se ulta kram deadlock banata.) */
-    fun resetTelegramPairing() {
+    /** Natija sach me: malik saaf + naya code pakka
+     *  hua tabhi true. Commit fail par malik purani
+     *  haalat par wapas aata hai (commitOwnerLong),
+     *  aur code na badle toh purana code chal sakta
+     *  hai — dono me bulane wala safalta na kahe. */
+    fun resetTelegramPairing(): Boolean =
         synchronized(SHARED_LOCK) {
             telegramAllowedChatId = 0L
             clearPairLock(KeyVault.SLOT_TELEGRAM_PAIR)
-            rotatePairCode(
+            val rotated = rotatePairCode(
                 KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR
             )
+            telegramAllowedChatId == 0L &&
+                rotated.isNotBlank()
         }
-    }
 
     /**
      * Pairing ek hi SHARED_LOCK me pakki: token ab
@@ -1417,15 +1423,18 @@ class SettingsStore(context: Context) {
     /** Pairing todo — poora ek hi SHARED_LOCK me
      *  (Telegram wala hi niyam, instance-taala
      *  ulta kram deadlock banata tha). */
-    fun resetDiscordPairing() {
+    /** Telegram wala hi niyam: malik saaf + naya
+     *  code pakka hua tabhi true. */
+    fun resetDiscordPairing(): Boolean =
         synchronized(SHARED_LOCK) {
             discordOwnerId = ""
             clearPairLock(KeyVault.SLOT_DISCORD_PAIR)
-            rotatePairCode(
+            val rotated = rotatePairCode(
                 KeyVault.SLOT_DISCORD_PAIR, KEY_DISCORD_PAIR
             )
+            discordOwnerId.isBlank() &&
+                rotated.isNotBlank()
         }
-    }
 
     /**
      * Pairing ek hi SHARED_LOCK me pakki: token +
@@ -1597,15 +1606,18 @@ class SettingsStore(context: Context) {
     /** Pairing todo — poora ek hi SHARED_LOCK me
      *  (Telegram wala hi niyam, instance-taala
      *  ulta kram deadlock banata tha). */
-    fun resetSlackPairing() {
+    /** Telegram wala hi niyam: malik saaf + naya
+     *  code pakka hua tabhi true. */
+    fun resetSlackPairing(): Boolean =
         synchronized(SHARED_LOCK) {
             slackOwnerId = ""
             clearPairLock(KeyVault.SLOT_SLACK_PAIR)
-            rotatePairCode(
+            val rotated = rotatePairCode(
                 KeyVault.SLOT_SLACK_PAIR, KEY_SLACK_PAIR
             )
+            slackOwnerId.isBlank() &&
+                rotated.isNotBlank()
         }
-    }
 
     /**
      * Pairing ek hi SHARED_LOCK me pakki: token +

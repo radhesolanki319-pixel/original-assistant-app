@@ -21820,3 +21820,82 @@ gaane ka naam proof (screen seva chalu karke ya
 agle build par), teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §421 Payment URI + recreate + cap-quarantine + scrub kram (2026-12-19 shaam)
+
+Do-agent audit ke 9 pakke jaal band (design/boli/
+persona achhuta). Teesra audit (tools/gateway)
+atka raha — uske jaal agle run ke liye.
+
+- **Payment URI aadhi haan:** bahari scheme
+  (upi/whatsapp/sms aadi) dabba 300 akshar dikha
+  kar poora pata kholta tha — lene wala/rakam
+  300 ke baad chhup sakta tha. Ab 300 se lamba
+  pata khulta hi nahi, imaandar mana dabba.
+- **Settings/Browser recreate:** configChanges
+  chhota tha — dark-mode/font badlav ya rotation
+  par Settings ke bhare dabbe aur Browser ka
+  page/form/history kho jata tha. Dono par
+  Jenna wali lambi suchi.
+- **Mic pending expiry:** pendingListen bina
+  samay-seema ke tha — Home dabaa kar minute
+  baad wapas aane par mic achanak khul jata tha.
+  Ab 5 second se purana pending gir jata hai.
+- **Unpair sach-boli:** reset commit fail par
+  bhi "Pairing removed" toast + button gayab.
+  Ab reset Boolean lautaata hai (malik saaf +
+  code rotate dono pakke), fail par button
+  rehta hai aur imaandar toast.
+- **Tool-limit attempted note:** 8-round seema
+  par ruke turn me ho chuke kaamon ka note
+  history me nahi tha — "aage badho" par dohra
+  execution mumkin tha. Blank wala note ab
+  dono limit roopon me bhi.
+- **Cron fallback chat:** session kataar se
+  pehle pakda jata tha, agent turn shuru par —
+  kataar me chat badle toh bulbule bant jate
+  the. Fallback ab save ke samay taaza session.
+  Imaandar seema: turn chalte hue chat badle
+  toh fallback nayi chat me ja sakta hai.
+- **Cap-paar suchi quarantine:** restored
+  31 goal / 501 card / 201 seekh load par
+  chup-chaap kat-te the, agla save kataav
+  pakka kar deta tha. Ab cap se zyada valid
+  entry par load null — quarantine+bell
+  (cron wala pattern). Theek cap wali chalti hai.
+- **Scrub kataav se pehle:** learning_add
+  secret-jaanch kataav ke baad thi (aadha
+  secret save + har turn prompt me); memory
+  promptBlock aur kanban list me kataav scrub
+  se pehle tha (seema par kata secret tail
+  bach jata tha). Teeno jagah kram ulta kiya:
+  jaanch/scrub kachche poore text par pehle.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 0 error,
+1466 class, sirf purani warnings. git diff --check
+saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§421 agle ek-saath build me jayenge,
+v188 band-haalat awaaz proof pehle. Push se pehle
+origin/master ke 3 relay commit se merge lagega.
+Bache jaal: tools/gateway audit (atka, agla run),
+Drive resumable upload (>5MB zip phone test
+pehle), cloud worker Idempotency-Key (worker
+repo), cloud_run worker authentication (user
+faisla), Muse door LAN HTTP chaabi (user faisla),
+diagnostic cron-read kataar (user faisla),
+FLAG_SECURE (user faisla), signing keystore repo
+me tracked + password build file me (user
+faisla), cf-connecting-ip live jaanch (push ke
+baad), widget Settings-task phone jaanch,
+ambiguous-POST dohra kharcha (user faisla),
+share-draft nishan (design faisla), SessionDb
+schema badlav se pehle migration (latent),
+same-URL DOM badlav par browser_read pin (faisla).
+**WAITING_USER:** v188 band-haalat asal awaaz/
+gaane ka naam proof (screen seva chalu karke ya
+agle build par), teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.

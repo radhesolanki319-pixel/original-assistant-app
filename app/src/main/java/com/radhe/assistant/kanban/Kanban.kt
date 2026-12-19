@@ -132,6 +132,17 @@ object KanbanStore {
             // §399: cap valid ginati par (goals wala
             // hi jaal) — blank card asal card nahi
             // girayenge.
+            // Seema se zyada valid card (restore file)
+            // chup-chaap kat-te the aur agla save kata
+            // hissa pakka kar deta tha — aisi file
+            // kharab hai (cron wala tareeka): null par
+            // quarantine + bell chalega. Theek seema
+            // par wala board waisa hi load hoga.
+            if (parsed.size > MAX_CARDS) {
+                throw IllegalStateException(
+                    "kanban suchi hadd se badi"
+                )
+            }
             val capped = parsed.take(MAX_CARDS)
             var nextId = (capped.maxOfOrNull { it.id } ?: 0L)
             val seen = mutableSetOf<Long>()
@@ -409,8 +420,13 @@ class KanbanListTool(context: Context) : Tool {
         val shown = mutableListOf<KanbanCard>()
         var used = 0
         for (card in ordered.drop(offset).take(limit)) {
+            // Scrub kataav se pehle poori note par:
+            // pehle take(120) kat-ta tha aur scrub poori
+            // suchi par baad me hota tha — seema par kata
+            // rahasya ka bacha hissa pattern se bach kar
+            // tool-natije me chala jata tha.
             val lineLen = card.title.length +
-                card.note.take(120).length + 16
+                SecretGuard.scrub(card.note).take(120).length + 16
             if (shown.isNotEmpty() && used + lineLen > budget) break
             shown.add(card)
             used += lineLen
@@ -429,7 +445,7 @@ class KanbanListTool(context: Context) : Tool {
                     inColumn.joinToString("") { c ->
                         "\n  [${c.id}] ${c.title}" +
                             if (c.note.isBlank()) "" else
-                                " — ${c.note.take(120)}"
+                                " — ${SecretGuard.scrub(c.note).take(120)}"
                     }
                 }
         }

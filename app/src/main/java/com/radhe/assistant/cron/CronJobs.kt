@@ -1571,10 +1571,6 @@ class CronWorker(
         var turnStarted = false
         var signalKnown = false
         var queueTimeout = false
-        // Session reply se pehle pakdo: fallback bulbula
-        // usi baatcheet me jayega jisme turn chala tha,
-        // beech me badli hui baatcheet me nahi.
-        var cronSessionId: Long? = null
         try {
             val app = AssistantApp.from(applicationContext)
             // Der ki khabar (§346): phone band/doze ke
@@ -1607,7 +1603,6 @@ class CronWorker(
             } else {
                 ""
             }
-            cronSessionId = app.sessions.currentSessionId()
             val answer = withTimeoutOrNull(TURN_TIMEOUT_MS) {
                 // Jawab ke saath bulbula-save ka sach bhi:
                 // key na ho toh hint save hota hi nahi
@@ -1773,8 +1768,15 @@ class CronWorker(
         if (!agentSavedAnswer) {
             val fallbackSaved = try {
                 val app = AssistantApp.from(applicationContext)
+                // Session save ke samay taaza pakdo: agent
+                // apna session turn shuru hone par (kataar
+                // ke baad) pakadta hai, isliye kataar ke
+                // dauraan baatcheet badle toh pehle pakda
+                // session note ko ek chat me aur fallback
+                // natije ko dusri me bhej deta tha. Taaza
+                // pakad note wali hi baatcheet deti hai.
                 app.sessions.saveMessage(
-                    cronSessionId,
+                    app.sessions.currentSessionId(),
                     "assistant", resultText
                 )
             } catch (ignored: Throwable) {
