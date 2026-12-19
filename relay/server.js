@@ -113,10 +113,79 @@ function readerCapError() {
 function isReaderCap(e) {
   return e && e.code === "TOO_MANY_READERS";
 }
+// §426: per-IP + kul rate seema ek jagah. times
+// samay-kram me rehti hai; seema paar wali koshish
+// ginati me nahi judti, warna lagatar flood khidki
+// ko aage dhakel kar asal istemal band rakhta.
+function rateAllow(times, ip, perIp, globalCap) {
+  const now = Date.now();
+  while (times.length && times[0].t < now - 60_000) {
+    times.shift();
+  }
+  let mine = 0;
+  for (const c of times) if (c.ip === ip) mine++;
+  if (mine >= perIp || times.length >= globalCap) {
+    return false;
+  }
+  times.push({ t: now, ip });
+  return true;
+}
 
 // hash -> { hash, poller, pollerTimer, queue, waiting,
 //           pending, lastTouch }
 const rooms = new Map();
+// §426: poller ginati counter/map me — pehle har
+// poll par saare kamre (2048 tak) do baar scan hote
+// the. Poller sirf setPoller/clearPoller se badlega,
+// warna ginati asal haalat se alag ho jayegi.
+let totalPollers = 0;
+const pollersByIp = new Map();
+function pollerIpAdd(ip, delta) {
+  if (!ip) return;
+  const n = (pollersByIp.get(ip) || 0) + delta;
+  if (n <= 0) pollersByIp.delete(ip);
+  else pollersByIp.set(ip, n);
+}
+function clearPoller(room) {
+  if (room.poller) {
+    totalPollers--;
+    pollerIpAdd(room.pollerIp, -1);
+  }
+  room.poller = null;
+  room.pollerInstance = null;
+  room.pollerIp = null;
+  if (room.pollerTimer) {
+    clearTimeout(room.pollerTimer);
+    room.pollerTimer = null;
+  }
+}
+function setPoller(room, res, ip, instance) {
+  if (room.poller && room.poller !== res) {
+    totalPollers--;
+    pollerIpAdd(room.pollerIp, -1);
+  }
+  if (room.poller !== res) {
+    totalPollers++;
+    pollerIpAdd(ip, 1);
+  } else if (room.pollerIp !== ip) {
+    pollerIpAdd(room.pollerIp, -1);
+    pollerIpAdd(ip, 1);
+  }
+  if (room.pollerTimer) {
+    clearTimeout(room.pollerTimer);
+    room.pollerTimer = null;
+  }
+  room.poller = res;
+  room.pollerInstance = instance;
+  room.pollerIp = ip;
+}
+// §426: naye door kamre banane ki rate seema.
+// Pin hue kamre (command/cancel record) evict karna
+// dohra-kaam ka jokhim hai, isliye woh raasta nahi;
+// naya kamra banana hi seema-band hai. Asal Jenna/
+// Muse ka kamra ek baar banta hai, phir wahi chalta
+// hai — maujood kamra is seema se kabhi nahi rukta.
+const doorRoomCreateTimes = []; // {t, ip}
 
 // Kamre full hon toh sabse purana bina-poller kamra
 // hatao — ajnabi nakli chaabiyon se kamre bhar kar asal
@@ -198,7 +267,7 @@ function evictRoom() {
 
 // { room } ya { code, error } — chaabi gayab aur kamra
 // bhara hona alag baatein hain, jawab bhi alag.
-function roomFor(auth) {
+function roomFor(auth, ip) {
   const m = /^Bearer\s+(.+)$/i.exec(auth || "");
   if (!m || m[1].trim().length < 16) {
     return { code: 401, error: "Chaabi gayab hai." };
@@ -207,6 +276,9 @@ function roomFor(auth) {
     .update(m[1].trim()).digest("hex");
   let room = rooms.get(hash);
   if (!room) {
+    if (!rateAllow(doorRoomCreateTimes, ip || "?", 30, 600)) {
+      return { code: 429, error: "Relay bhara hai, thodi der ruko." };
+    }
     if (rooms.size >= MAX_ROOMS && !evictRoom()) {
       return { code: 429, error: "Relay bhara hai, thodi der ruko." };
     }
@@ -229,7 +301,7 @@ function roomFor(auth) {
       // le lega, kaam dohra nahi hoga.
       commands: new Map(),
       ackCapable: false, lastPollAt: 0,
-      ackReplyReaders: 0,
+      ackReplyReaders: 0, creatorIp: ip || null,
     };
     rooms.set(hash, room);
   }
@@ -351,6 +423,16 @@ function pruneCancelled(room) {
 // kamre me 64 entry / kul 4MB jawab. Purani
 // done entry pehle mitegi, pending kabhi nahi.
 const COMMAND_TTL_MS = 900_000;
+// §426: jawab ke byte store ke samay gin kar rakho —
+// pehle har lookup/prune 4MB tak Buffer.byteLength
+// se dobara scan karta tha.
+function cmdBodyBytes(c) {
+  if (typeof c.bodyBytes !== "number") {
+    c.bodyBytes = c.body ? Buffer.byteLength(c.body) : 0;
+  }
+  return c.bodyBytes;
+}
+const commandLookupTimes = []; // {t, ip}
 function pruneCommands(room) {
   if (!room.commands) room.commands = new Map();
   const now = Date.now();
@@ -359,12 +441,12 @@ function pruneCommands(room) {
   }
   let bytes = 0;
   for (const c of room.commands.values()) {
-    bytes += c.body ? Buffer.byteLength(c.body) : 0;
+    bytes += cmdBodyBytes(c);
   }
   for (const [id, c] of room.commands) {
     if (room.commands.size <= 64 && bytes <= 4_000_000) break;
     if (c.state !== "done") continue;
-    bytes -= c.body ? Buffer.byteLength(c.body) : 0;
+    bytes -= cmdBodyBytes(c);
     room.commands.delete(id);
   }
 }
@@ -425,13 +507,7 @@ function flushCancelled(room) {
       pruneCancelled(room);
     }
   });
-  room.poller = null;
-  room.pollerInstance = null;
-  room.pollerIp = null;
-  if (room.pollerTimer) {
-    clearTimeout(room.pollerTimer);
-    room.pollerTimer = null;
-  }
+  clearPoller(room);
   sendJson(res, 200, { cancelled: ids });
   return true;
 }
@@ -562,13 +638,7 @@ function pump(room) {
   if (!room.poller || room.queue.length === 0) return;
   const item = room.queue.shift();
   const res = room.poller;
-  room.poller = null;
-  room.pollerInstance = null;
-  room.pollerIp = null;
-  if (room.pollerTimer) {
-    clearTimeout(room.pollerTimer);
-    room.pollerTimer = null;
-  }
+  clearPoller(room);
   // Ack ka intezaar: jawab khoya ho toh maang kataar
   // ke aage wapas, agle poll par dobara jayegi.
   const waiter = room.waiting.get(item.id);
@@ -646,12 +716,10 @@ function waitingCounts(ip) {
   return { total, mine, unpolled };
 }
 function pollerCountForIp(ip, exceptRoom) {
-  let n = 0;
-  for (const room of rooms.values()) {
-    if (room !== exceptRoom && room.poller &&
-        room.pollerIp === ip) {
-      n++;
-    }
+  let n = pollersByIp.get(ip) || 0;
+  if (exceptRoom && exceptRoom.poller &&
+      exceptRoom.pollerIp === ip) {
+    n--;
   }
   return n;
 }
@@ -666,19 +734,17 @@ function hasBodyFraming(req) {
 }
 
 async function handlePoll(req, res) {
-  const found = roomFor(req.headers.authorization);
+  const ip = clientIp(req);
+  const found = roomFor(req.headers.authorization, ip);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
-  const ip = clientIp(req);
   // §399: kul poller cap bhi — 512 nakli long-poll
   // maxConnections bhar dein toh asal Jenna TCP par
   // hi kat jati thi, reader-reserve kaam hi nahi
   // aata tha. Apna purana poller badalna ginati me
   // nahi (wahi kamra hai).
-  let totalPollers = 0;
-  for (const r of rooms.values()) if (r.poller) totalPollers++;
   // Aakhri 8 poller jagah waiting-wale/taaza-poll
   // kamre ke liye rakhi hain: nakli poller 56 bhar
   // dein toh bhi asal Jenna (maang intezaar me ho
@@ -767,32 +833,20 @@ async function handlePoll(req, res) {
       !room.poller.writableEnded) {
     sendEmpty(room.poller);
   }
-  if (room.pollerTimer) clearTimeout(room.pollerTimer);
-  room.poller = res;
-  room.pollerInstance = instance;
-  room.pollerIp = ip;
+  setPoller(room, res, ip, instance);
   room.lastPollAt = Date.now();
   // Naya poll = pichli cancel khabar pahunch gayi.
   room.cancelSent = null;
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
-      room.poller = null;
-      room.pollerInstance = null;
-      room.pollerIp = null;
-      room.pollerTimer = null;
+      clearPoller(room);
       sendEmpty(res);
       cleanupRoom(room);
     }
   }, POLL_HOLD_MS);
   res.on("close", () => {
     if (room.poller === res) {
-      room.poller = null;
-      room.pollerInstance = null;
-      room.pollerIp = null;
-      if (room.pollerTimer) {
-        clearTimeout(room.pollerTimer);
-        room.pollerTimer = null;
-      }
+      clearPoller(room);
       cleanupRoom(room);
     }
   });
@@ -947,6 +1001,7 @@ async function handleReply(req, res) {
         body = JSON.stringify({ ok: false, error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango." });
       }
       cmd.state = "done"; cmd.code = code; cmd.body = body;
+      cmd.bodyBytes = Buffer.byteLength(body);
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
       pruneCommands(room);
       return sendJson(res, 200, { ok: true });
@@ -989,6 +1044,7 @@ async function handleReply(req, res) {
       room.commands.delete(data.id);
     } else if (cmd) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
+      cmd.bodyBytes = Buffer.byteLength(body);
       cmd.expiresAt = Date.now() + COMMAND_TTL_MS;
       pruneCommands(room);
     }
@@ -996,6 +1052,7 @@ async function handleReply(req, res) {
       waiter.res.writeHead(code, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": Buffer.byteLength(body),
+        "Cache-Control": "no-store",
       });
       waiter.res.end(body);
     }
@@ -1009,6 +1066,14 @@ async function handleReply(req, res) {
 // 202 pending, 404 kabhi shuru hi nahi hua
 // (tabhi same key se retry surakshit hai).
 function handleCommandLookup(req, res, key) {
+  // §426: lookup flood prune/scan se pehle ruke.
+  // Asal caller kuch second me ek baar dekhta hai;
+  // 120/min kaafi margin hai.
+  if (!rateAllow(commandLookupTimes, clientIp(req),
+      120, 6000)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   const found = roomPeek(req.headers.authorization);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
@@ -1033,12 +1098,12 @@ function handleCommandLookup(req, res, key) {
 }
 
 async function handleDoor(req, res, url) {
-  const found = roomFor(req.headers.authorization);
+  const ip = clientIp(req);
+  const found = roomFor(req.headers.authorization, ip);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
-  const ip = clientIp(req);
   // Kul/per-IP cap body se pehle: 200KB body yaad
   // me aane se pehle hi mana.
   const pre = waitingCounts(ip);
@@ -1122,7 +1187,8 @@ async function handleDoor(req, res, url) {
     }
     room.commands.set(id, {
       hash: reqHash, state: "pending", code: 0,
-      body: "", expiresAt: Date.now() + COMMAND_TTL_MS,
+      body: "", bodyBytes: 0,
+      expiresAt: Date.now() + COMMAND_TTL_MS,
     });
     createdCommand = true;
   } else {
@@ -1217,6 +1283,11 @@ async function handleDoor(req, res, url) {
 // akshar, ~60-bit).
 const pairings = new Map(); // hash(code) -> {chaabi, expiresAt, ip}
 const claimTimes = []; // {t, ip}
+// §426: register/cancel par bhi rate seema — pehle
+// bina seema register 409 se chalu code ka pata
+// deta tha (oracle) aur flood bhi khula tha. Asal
+// Jenna register/cancel kabhi-kabhar karti hai.
+const pairRegisterTimes = []; // {t, ip}
 // §377: expiry ke baad chaabi relay ki yaad me padi
 // nahi rahegi — sweeper mari entry mita deta hai.
 const pairSweeper = setInterval(() => {
@@ -1244,7 +1315,7 @@ const roomSweeper = setInterval(() => {
       if (room.commands) {
         for (const [id, c] of room.commands) {
           if (c.state === "done" && c.body) {
-            const n = Buffer.byteLength(c.body);
+            const n = cmdBodyBytes(c);
             totalBytes += n;
             done.push({ room, id, n, exp: c.expiresAt });
           }
@@ -1265,6 +1336,7 @@ const roomSweeper = setInterval(() => {
       }
     }
   } catch (e) { /* sweeper kabhi relay na giraye */ }
+  try { bridgeSweep(); } catch (e) { /* wahi */ }
 }, 60_000);
 if (roomSweeper.unref) roomSweeper.unref();
 // Render/Cloudflare ke peeche asal client IP
@@ -1302,6 +1374,11 @@ async function handlePairRegister(req, res) {
   if (!m || m[1].trim().length < 16 ||
       m[1].trim().length > 128) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
+  }
+  if (!rateAllow(pairRegisterTimes, clientIp(req),
+      30, 3000)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
   }
   let data;
   // Body sirf chhota code hai (~20 byte) — 4KB/5s
@@ -1355,6 +1432,11 @@ async function handlePairCancel(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   if (!m || m[1].trim().length < 16) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
+  }
+  if (!rateAllow(pairRegisterTimes, clientIp(req),
+      30, 3000)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
   }
   // Cancel khaali body wala hai (Jenna 0 byte).
   // Chunked framing bhi mana (poll wala hi jaal).
@@ -1460,6 +1542,76 @@ const BRIDGE_MAX_MSGS = 200;
 // Itni der ke andar chhua kamra "chal raha" hai —
 // nakli tokenon ki bheed use evict nahi karegi.
 const BRIDGE_RECENT_MS = 60 * 60_000;
+// §426: kul bridge yaad seema. Pehle 256 kamre x
+// 200 message x 8000 akshar bina kul seema ke reh
+// sakte the, aur mare message kamra chhue bina
+// kabhi mit-te hi nahi the. Ab kul ~64MB (text
+// lambai ka andaaz), paar ho toh sabse purana
+// message pehle mitega; sweeper TTL mare message
+// saaf karta hai. Mita message dedupe se bhi gaya
+// (ring/TTL eviction jaisa hi bartav), readUpTo
+// peeche nahi jata.
+const BRIDGE_MAX_BYTES = 64_000_000;
+let bridgeBytes = 0;
+// Ek IP ke itne hi surakshit kamre: usse zyada hon
+// toh us IP ke sabse purane surakshit kamre
+// evictable hain — nakli token bhar kar asal kamra
+// band nahi hoga, aur seema ke andar wala (asal)
+// kamra is raaste se kabhi nahi hatega.
+const BRIDGE_MAX_PROTECTED_PER_IP = 8;
+function bridgeRemoveFront(room) {
+  const m = room.msgs.shift();
+  if (!m) return null;
+  room.byId.delete(m.msg_id);
+  const n = m.bytes || 0;
+  room.bytes = Math.max(0, (room.bytes || 0) - n);
+  bridgeBytes = Math.max(0, bridgeBytes - n);
+  return m;
+}
+function bridgeDeleteRoom(hash, room) {
+  bridgeBytes = Math.max(0,
+    bridgeBytes - (room.bytes || 0));
+  room.bytes = 0;
+  bridgeRooms.delete(hash);
+}
+function bridgeEnforceCap() {
+  while (bridgeBytes > BRIDGE_MAX_BYTES) {
+    let victim = null;
+    for (const room of bridgeRooms.values()) {
+      const m = room.msgs[0];
+      if (!m) continue;
+      if (!victim ||
+          m.storedAt < victim.msgs[0].storedAt) {
+        victim = room;
+      }
+    }
+    if (!victim) break;
+    bridgeRemoveFront(victim);
+  }
+}
+function bridgeSweep() {
+  const now = Date.now();
+  const cutoff = now - BRIDGE_TTL_MS;
+  for (const [h, room] of [...bridgeRooms]) {
+    while (room.msgs.length &&
+        room.msgs[0].storedAt < cutoff) {
+      bridgeRemoveFront(room);
+    }
+    // Khaali kamra tabhi mitega jab seq/readUpTo ka
+    // matlab khatam ho: kabhi message gaya hi nahi
+    // (seq 0, adhoori koshish) aur minute bhar
+    // chhua nahi, ya TTL bhar chhua nahi. Warna
+    // seq 1 se shuru hokar client ke after_seq ke
+    // peeche ke naye message chhup jate.
+    if (room.msgs.length === 0 &&
+        ((room.seq === 0 &&
+          now - room.lastTouch > 60_000) ||
+         now - room.lastTouch > BRIDGE_TTL_MS)) {
+      bridgeDeleteRoom(h, room);
+    }
+  }
+  bridgeEnforceCap();
+}
 function bridgeRoomProtected(room, now) {
   // §425: khaali kamra (koi message nahi — nakli
   // token ya adhoori koshish) suraksha nahi payega,
@@ -1502,13 +1654,41 @@ function bridgeRoom(req, create) {
         }
       }
       if (!victim) {
+        // §426: sab surakshit hon toh bhi ek IP ke
+        // seema-se-zyada surakshit kamro me sabse
+        // purana evictable hai (taaza 8 bache rehte
+        // hain — asal kamra taaza chhua hota hai).
+        const byIp = new Map();
+        for (const [h, r] of bridgeRooms) {
+          if (!bridgeRoomProtected(r, now)) continue;
+          const k = r.creatorIp || "?";
+          if (!byIp.has(k)) byIp.set(k, []);
+          byIp.get(k).push([h, r]);
+        }
+        for (const list of byIp.values()) {
+          if (list.length <=
+              BRIDGE_MAX_PROTECTED_PER_IP) continue;
+          list.sort((a, b) =>
+            b[1].lastTouch - a[1].lastTouch);
+          for (const cand of
+              list.slice(BRIDGE_MAX_PROTECTED_PER_IP)) {
+            if (!victim ||
+                cand[1].lastTouch <
+                  victim[1].lastTouch) {
+              victim = cand;
+            }
+          }
+        }
+      }
+      if (!victim) {
         return { code: 429,
           error: "Bridge bhara hai, thodi der ruko." };
       }
-      bridgeRooms.delete(victim[0]);
+      bridgeDeleteRoom(victim[0], victim[1]);
     }
     room = { msgs: [], byId: new Map(), seq: 0,
-      lastTouch: Date.now(),
+      lastTouch: Date.now(), bytes: 0,
+      creatorIp: clientIp(req),
       readUpTo: { anti: 0, kiwi: 0 } };
     bridgeRooms.set(hash, room);
   }
@@ -1517,7 +1697,7 @@ function bridgeRoom(req, create) {
     const cutoff = Date.now() - BRIDGE_TTL_MS;
     while (room.msgs.length &&
         room.msgs[0].storedAt < cutoff) {
-      room.byId.delete(room.msgs.shift().msg_id);
+      bridgeRemoveFront(room);
     }
   }
   return { room: room || null };
@@ -1595,12 +1775,17 @@ async function handleBridgeSend(req, res) {
     seq: ++room.seq,
     storedAt: Date.now(),
   };
+  msg.bytes = msg.text.length + msg.topic.length +
+    msg.msg_id.length;
   room.msgs.push(msg);
   room.byId.set(key, msg);
+  room.bytes = (room.bytes || 0) + msg.bytes;
+  bridgeBytes += msg.bytes;
   while (room.msgs.length > BRIDGE_MAX_MSGS) {
-    room.byId.delete(room.msgs.shift().msg_id);
+    bridgeRemoveFront(room);
   }
-  const { storedAt, ...pub } = msg;
+  bridgeEnforceCap();
+  const { storedAt, bytes, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, deduped: false, msg_id: key, message: pub });
 }
@@ -1644,7 +1829,8 @@ function handleBridgeInbox(req, res, url) {
     }
   }
   return sendJson(res, 200, { ok: true,
-    messages: msgs.map(({ storedAt, ...m }) => m) });
+    messages: msgs.map(
+      ({ storedAt, bytes, ...m }) => m) });
 }
 function handleBridgeMessage(req, res, msgId) {
   const found = bridgeRoom(req, false);
@@ -1657,7 +1843,7 @@ function handleBridgeMessage(req, res, msgId) {
     return sendJson(res, 404,
       { ok: false, error: "Message nahi mila." });
   }
-  const { storedAt, ...pub } = msg;
+  const { storedAt, bytes, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, state: "done", message: pub });
 }
@@ -1871,6 +2057,13 @@ function wsDecode(socket, onData, onClose) {
   // 2000 frame/s se kahin kam hai; paar = socket band.
   let frameWindowStart = Date.now();
   let frameCount = 0;
+  // §426: pong budget (token bucket): burst 10000
+  // (8 ghante idle backlog ~1920 aaram se), phir
+  // 100/s bharav — lambi sehatmand judai kabhi
+  // nahi marti, par 2-byte pong ki baadh decode
+  // loop ko CPU me nahi atka sakti.
+  let pongTokens = 10_000;
+  let pongAt = Date.now();
   // §409: byte-rate seema — frame-rate cap ke
   // baavjud max-size frame pump karke ek socket
   // ~512MB/s tak relay CPU/egress kha sakta tha
@@ -1920,15 +2113,27 @@ function wsDecode(socket, onData, onClose) {
       if (len > 262_144) return socket.destroy();
       const maskOff = off; if (masked) off += 4;
       if (total < off + len) return;
-      // §425: frame ginati poora frame milne par,
-      // aur pong (op 10) ginati se bahar. Idle
-      // socket ke jama pong pair hote hi ek saath
-      // aate the — 8 ghante idle = 2000+ pong,
-      // frame cap paar, sehatmand SSH socket band
-      // ho jata tha. Pong ka koi jawab nahi banta,
-      // isliye use ginna zaroori nahi; ping/data
-      // ab bhi ginte hain.
-      if (op !== 10) {
+      // §425/§426: frame ginati poora frame milne
+      // par. Pong (op 10) frame cap se bahar hai —
+      // idle socket ke jama pong pair hote hi ek
+      // saath aate hain (8 ghante = 2000+) aur cap
+      // sehatmand SSH socket band kar deta tha — par
+      // ab uska apna budget hai (upar), warna 2-byte
+      // pong ~20 lakh/s decode loop chala sakte the.
+      // Pong ka payload padhna hi nahi hai.
+      if (op === 10) {
+        const nowP = Date.now();
+        pongTokens = Math.min(10_000,
+          pongTokens + (nowP - pongAt) * 0.1);
+        pongAt = nowP;
+        if (--pongTokens < 0) {
+          socket.destroy();
+          return onClose && onClose();
+        }
+        consume(off + len);
+        continue;
+      }
+      {
         const nowMs = Date.now();
         if (nowMs - frameWindowStart >= 1000) {
           frameWindowStart = nowMs; frameCount = 0;

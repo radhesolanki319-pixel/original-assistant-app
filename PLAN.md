@@ -22167,3 +22167,59 @@ bajte hi wapas usi app/screen par pahunche jahan
 user tha, gaana peeche bajta rahe; (3) user Lark
 me hi ho toh wahi rahe. 'Ho gaya phone par'
 proof se pehle nahi.
+
+## §427 Relay audit jaal 8 (2026-12-19 raat, 23:33 run)
+
+Relay audit ke 8 pakke jaal band, sirf
+relay/server.js (design/boli/persona achhuta,
+MusicTools §426 main session ka tha):
+
+- **Pong CPU DoS:** pong frame cap se bahar the,
+  2-byte pong ~20 lakh/s decode loop ghuma sakta
+  tha. Ab per-socket pong token bucket (burst
+  10000, refill 100/s), paar par socket band.
+  Pong payload ab nikala hi nahi jata.
+- **Bridge memory:** kul seema/sweeper nahi tha —
+  256 kamre x 200 x 8000 akshar ruk sakta tha,
+  expire hue bhi pade rehte the. Ab kul 64MB
+  ginati, paar par sabse purana sandesh bahar;
+  60s sweeper TTL saaf + khaali kamra band
+  (seq/readUpTo arth bacha kar).
+- **Kamra bharna:** ek IP 256 nakli bridge kamre
+  protected karke naye asal kamre ko 429 de sakta
+  tha; door kamre bhi pin karke 2048 bhare ja
+  sakte the. Bridge me creator-IP par 8 se zyada
+  protected wale ke sabse purane evictable; door
+  me naya kamra 30/min/IP + 600/min kul (pin wala
+  kamra evict nahi — dohra execution ka risk).
+  Asal chalta kamra kabhi nahi rukta/hat-ta.
+- **Pairing oracle:** /pair/register par rate
+  limit nahi thi, 409 se zinda code pata chal
+  jata tha. Register+cancel 30/min/IP +
+  3000/min kul.
+- **Commands lookup:** har lookup 4MB tak
+  byteLength scan + 800KB jawab, bina rate ke.
+  bodyBytes store par cached; lookup 120/min/IP.
+- **no-store:** seedha Jenna jawab Cache-Control
+  bina jata tha, ab no-store.
+- **Poll ginati:** har poll saare kamre scan
+  karta tha; ab totalPollers counter +
+  pollersByIp map, O(1).
+
+Jaanch: node --check saaf; local smoke 14/14 +
+11/11 (pairing, bridge, door, pong-burst par
+socket band + aam ping theek, rate seemayein,
+bridge bhara hone par asal kamra bacha).
+git diff --check saaf.
+Local commit sirf relay + PLAN, push/APK nahi —
+§381–§427 agle ek-saath build me jayenge.
+Bache jaal: Android audit is run me atka raha
+(agle run), update checker versionCode (workflow
+web UI), Drive resumable upload (phone test
+pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla. 'Sab chalta hai' proof se pehle nahi.
