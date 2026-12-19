@@ -121,6 +121,15 @@ class JennaActivity : Activity() {
         val dialog = driveDialog
         driveDialog = null
         try { dialog?.dismiss() } catch (ignored: Throwable) {}
+        // Haan/mana wala confirm dabba bhi yahi
+        // band hoga (pause/destroy/tala — saare
+        // raaste yahi aate hain): peeche wala
+        // thread latch par 5 minute atka rehta
+        // tha, ab mana ke saath turant khulega.
+        try {
+            com.radhe.assistant.memory.DriveSyncManager
+                .dismissPendingConfirm()
+        } catch (ignored: Throwable) {}
     }
 
     private fun showDriveSyncDialog() {

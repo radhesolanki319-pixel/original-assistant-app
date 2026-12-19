@@ -1169,10 +1169,17 @@ object CronScheduler {
                         job.claimAt - claimNowMs >
                         12L * 60_000L)
                 ) {
+                    // Bell sirf tab jab saaf isi call
+                    // ne kiya ho: pehle claimAt==0 dekh
+                    // kar bell bajti thi, jabki beech
+                    // me koi aur daawa pura/saaf kar
+                    // chuka ho sakta tha (jhoothi bell).
+                    var actuallyCleared = false
                     val cleared = store.updateIfPresent(
                         job.id, preserveNextGrid = true
                     ) { current ->
                         if (current.claimAt == job.claimAt) {
+                            actuallyCleared = true
                             current.copy(
                                 claimedFor = 0L,
                                 claimAt = 0L,
@@ -1192,7 +1199,8 @@ object CronScheduler {
                             current
                         }
                     }
-                    if (cleared != null &&
+                    if (actuallyCleared &&
+                        cleared != null &&
                         cleared.claimAt == 0L
                     ) {
                         try {
@@ -1677,6 +1685,18 @@ class CronWorker(
                     .errorLine(error.message)
         }
 
+        // Kataar-timeout par budget wapas: turn
+        // shuru hi nahi hua, par ginati daawe par
+        // kat chuki thi — har retry phir kaat ti
+        // thi, ek asal baari kai baar gin ti thi
+        // aur bina chale bhi din ki seema khatam
+        // ho jati thi. Skip ka faisla waisa hi
+        // daawe par rahega; sirf kataar-timeout
+        // wali katauti wapas hogi.
+        if (queueTimeout && job.intervalMinutes > 0L) {
+            cronBudgetRefund(applicationContext, claimNow)
+        }
+
         // Kataar-timeout: daawa wapas rakho aur
         // stagger ke saath dobara lagao — pehle
         // kai kaam ek saath daawa karke kataar me
@@ -2145,6 +2165,37 @@ class CronWorker(
                 }
             } catch (ignored: Throwable) {
                 BudgetResult.OK
+            }
+        }
+
+        // Kataar-timeout wali katauti wapas — sirf
+        // usi din ki ginati par jis din katauti
+        // hui thi (aadhi raat paar ho jaye toh
+        // naye din ki ginati nahi kategi), aur
+        // ginati kabhi negative nahi hogi.
+        // notified jhanda waisa hi: din me ek
+        // khabar wala niyam nahi badlega.
+        fun cronBudgetRefund(context: Context, now: Long) {
+            try {
+                synchronized(BUDGET_LOCK) {
+                    val prefs = context.applicationContext
+                        .getSharedPreferences(
+                            "cron_budget",
+                            Context.MODE_PRIVATE
+                        )
+                    val day = java.text.SimpleDateFormat(
+                        "yyyy-MM-dd", java.util.Locale.US
+                    ).format(java.util.Date(now))
+                    if (prefs.getString("day", "") == day) {
+                        val runs = prefs.getInt("runs", 0)
+                        if (runs > 0) {
+                            prefs.edit()
+                                .putInt("runs", runs - 1)
+                                .commit()
+                        }
+                    }
+                }
+            } catch (ignored: Throwable) {
             }
         }
     }

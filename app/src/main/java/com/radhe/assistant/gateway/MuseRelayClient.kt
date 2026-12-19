@@ -787,7 +787,26 @@ object MuseRelayClient {
             // restart) — kaam shuru karna cancel ke
             // baad side-effect tha. 404 (purana relay)
             // / network galti par purana bartav.
+            // Epoch ack se pehle pakdo: ack ke beech
+            // darwaza band/chaabi badle toh dispatch
+            // mana karega — pehle woh taaza epoch
+            // pakad kar band ke baad bhi side-effect
+            // kar deta tha.
+            val epochAtStart = MuseDoorServer.currentEpoch()
             if (ack(base, token, id) == 410) {
+                synchronized(seen) {
+                    seen.remove(id)
+                    persistedSeen.remove(id)
+                }
+                persistSeen(context)
+                completed = true
+                return
+            }
+            // Ack ke beech relay band/chalu ho gaya
+            // ho toh kaam shuru hi mat karo; nishan
+            // hatao taaki nayi peedhi me asal retry
+            // chal sake (410 wala hi bartav).
+            if (gen != generation) {
                 synchronized(seen) {
                     seen.remove(id)
                     persistedSeen.remove(id)
@@ -836,7 +855,8 @@ object MuseRelayClient {
                             at != null &&
                                 System.currentTimeMillis() - at <=
                                 600_000L
-                        }
+                        },
+                        expectedEpoch = epochAtStart
                     )
                     // Darwaze ki pre-work mana (chaabi/
                     // epoch/busy/deadline): kaam shuru

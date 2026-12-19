@@ -159,6 +159,20 @@ class WebTools {
             webContentSeen = true
         }
 
+        // Khoj bhejte hi nishan pakka: khaali natija
+        // ya galti par bhi dusri khoj nahi khulegi —
+        // pehle sirf safal natije par nishan lagta
+        // tha, isliye khaali/error wali khoj ke baad
+        // baar-baar nayi query bahar ja sakti thi.
+        // CAS jaisa daawa: do khoj saath daudein toh
+        // ek hi aage jayegi, dusri yahi rukegi.
+        @Synchronized
+        fun claimWebSearch(): Boolean {
+            if (webContentSeen) return false
+            webContentSeen = true
+            return true
+        }
+
         @Synchronized
         fun fetchAllowed(url: String): Boolean {
             val norm = normalizeUrl(url) ?: return false
@@ -406,6 +420,21 @@ class WebTools {
                     return@withContext "User ne anumati " +
                         "nahi di, isliye web khoj nahi hui."
                 }
+            }
+            // Peeche wali khoj ka ek-matra daawa yahi,
+            // bhejne se theek pehle: natija khaali ho,
+            // HTTP galti ho ya network phate — nishan
+            // lag chuka hoga, dusri khoj band rahegi.
+            // (Isi koshish ke andar DuckDuckGo ke baad
+            // Bing wala dusra darwaza chalta rahega.)
+            if (scope != null && scope.background &&
+                !scope.claimWebSearch()
+            ) {
+                return@withContext "Peeche wale kaam me ek " +
+                    "baar web dekhne ke baad dusri khoj " +
+                    "band hai (page ki ghusi hidayat query " +
+                    "me data bhar sakti hai). Jo natije " +
+                    "mile hain unhi se jawab do."
             }
             try {
                 val encoded = URLEncoder.encode(query, "UTF-8")

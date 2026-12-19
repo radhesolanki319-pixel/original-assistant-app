@@ -98,6 +98,13 @@ object MuseDoorServer {
     @Volatile
     private var doorEpoch = 0L
 
+    /** Relay/socket maang ack/body se pehle yahi
+     *  epoch pakdegi; beech me band/chaabi-badlav
+     *  ho toh dispatch use mana karega. Socket
+     *  bind fail ho tab bhi relay chale, isliye
+     *  running jhanda nahi, epoch hi jaanch hai. */
+    fun currentEpoch(): Long = doorEpoch
+
     /** Chalte darwaza-kaam turant roko (band/chaabi badlav). */
     fun revokeInFlight() {
         doorEpoch++
@@ -728,6 +735,10 @@ object MuseDoorServer {
                 }
             }
         }
+        // Epoch header/body se pehle: padhne ke
+        // beech band/chaabi-badlav ho toh dispatch
+        // mana karega (gen jaanch ke saath-saath).
+        val epochAtStart = doorEpoch
         try {
             val remote = client.inetAddress
             if (remote == null || !isPrivate(remote)) {
@@ -890,7 +901,8 @@ object MuseDoorServer {
                     idempotencyKey = idempotencyKey,
                     isCancelled = {
                         watch.disconnected.get()
-                    }
+                    },
+                    expectedEpoch = epochAtStart
                 )
             } finally {
                 watch.stop()
@@ -964,8 +976,28 @@ object MuseDoorServer {
         // Caller kat gaya (seedha socket EOF ya
         // relay cancel khabar): chalta kaam ruke,
         // shuru na hua ho toh shuru hi na ho.
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        // Ack/body padhne se pehle pakda epoch.
+        // -1 = bulane wale ne nahi pakda (purana
+        // raasta); warna beech me band/chaabi-
+        // badlav par kaam shuru hi nahi hoga —
+        // pehle dispatch taaza epoch pakad leta
+        // tha aur band ke baad bhi side-effect
+        // ho jata tha.
+        expectedEpoch: Long = -1L
     ): DispatchResult {
+        if (expectedEpoch >= 0L &&
+            expectedEpoch != doorEpoch
+        ) {
+            return DispatchResult(
+                403,
+                errorJson(
+                    "Darwaza band ho gaya ya chaabi " +
+                        "badal gayi."
+                ),
+                notStarted = true
+            )
+        }
         // Chaabi har maang par — bina chaabi kuch nahi.
         // Seedha darwaza body se pehle bhi yahi jaanch
         // karta hai; safal jaanch do baar hona harmless
@@ -975,7 +1007,11 @@ object MuseDoorServer {
         // beech chaabi badal jaye toh purani chaabi wali
         // maang nayi epoch pakad kar dono jaanch paar
         // kar jati thi — radd hui chaabi par kaam pura.
-        val epoch = doorEpoch
+        val epoch = if (expectedEpoch >= 0L) {
+            expectedEpoch
+        } else {
+            doorEpoch
+        }
         val authFail = authGate(context, authorization, remoteKey)
         if (authFail != null) {
             return DispatchResult(

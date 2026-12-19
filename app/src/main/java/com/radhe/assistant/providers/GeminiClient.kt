@@ -1318,6 +1318,14 @@ class GeminiClient(
      * suchi (["string","null"]), ank wala enum, aur
      * required me woh naam jo properties me hai hi nahi.
      * Ek ajnabi field = poori chat 400, isliye sab saaf.
+     * Mana-suchi (denylist) kaafi nahi thi: jo naam
+     * suchi me nahi tha woh seedha nikal jata tha
+     * (multipleOf, uniqueItems, x- extension aadi).
+     * Ab sirf Gemini Schema ke pakke khane rahenge,
+     * baaki har star par chhut jayega. default/example/
+     * anyOf Gemini ke naye kagaz me hain, par is
+     * raaste (login backend samet) par woh pehle se
+     * 400 dete aaye hain — woh band hi rahenge.
      */
     private fun sanitizeSchema(element: JsonElement): JsonElement {
         if (element is JsonArray) {
@@ -1326,24 +1334,34 @@ class GeminiClient(
             }
         }
         if (element !is JsonObject) return element
-        val banned = setOf(
-            "additionalProperties", "\$schema", "\$ref",
-            "\$defs", "definitions", "default", "examples",
-            "example", "oneOf", "anyOf", "allOf", "not",
-            "const", "exclusiveMinimum", "exclusiveMaximum",
-            "dependencies", "dependentRequired",
-            "dependentSchemas", "propertyNames", "contains",
-            "if", "then", "else", "unevaluatedProperties",
-            "unevaluatedItems", "contentEncoding",
-            "contentMediaType", "contentSchema", "readOnly",
-            "writeOnly", "deprecated", "\$id", "\$anchor",
-            "\$comment", "patternProperties", "prefixItems"
+        // Gemini Schema ke pakke khane hi. Iske bahar
+        // ka har naam — additionalProperties, $ref,
+        // oneOf, multipleOf, extension, kuch bhi —
+        // chhut jayega, chahe woh kitna hi sahi
+        // JSON Schema kyun na ho.
+        val allowed = setOf(
+            "type", "format", "title", "description",
+            "nullable", "enum", "items", "minItems",
+            "maxItems", "properties", "required",
+            "minProperties", "maxProperties", "minimum",
+            "maximum", "minLength", "maxLength",
+            "pattern", "propertyOrdering"
         )
         val propertyNames = (element["properties"] as? JsonObject)
             ?.keys ?: emptySet()
+        // type me "null" ho toh nullable pakka true —
+        // baad me aaya nullable:false use ulta na kare
+        // (kram par nirbhar nahi rahenge).
+        val nullType =
+            (element["type"] as? JsonPrimitive)
+                ?.contentOrNull == "null" ||
+                (element["type"] as? JsonArray)?.any {
+                    (it as? JsonPrimitive)?.contentOrNull ==
+                        "null"
+                } == true
         return buildJsonObject {
             for ((key, value) in element) {
-                if (key in banned) continue
+                if (key !in allowed) continue
                 when (key) {
                     // type suchi me aaye toh pehla asal
                     // prakar; "null" saath ho toh nullable.
@@ -1402,9 +1420,13 @@ class GeminiClient(
                     // Gemini enum sirf shabd leta hai.
                     "enum" -> {
                         if (value is JsonArray) {
+                            // Khaali shabd wala enum bhi
+                            // Gemini 400 deta hai.
                             val words = value.filter {
                                 it is JsonPrimitive &&
-                                    it.isString
+                                    it.isString &&
+                                    it.contentOrNull
+                                        ?.isNotEmpty() == true
                             }
                             if (words.isNotEmpty()) {
                                 put(
@@ -1463,7 +1485,109 @@ class GeminiClient(
                             }
                         }
                     }
-                    else -> put(key, sanitizeSchema(value))
+                    // Shabd wale khane: object/ank aaye
+                    // toh woh aakar Gemini ko 400 dega —
+                    // khana hi chhod do.
+                    "title", "description" -> {
+                        val word = (value as? JsonPrimitive)
+                            ?.takeIf { it.isString }
+                            ?.contentOrNull
+                        if (word != null) put(key, word)
+                    }
+                    "nullable" -> {
+                        val flag = (value as? JsonPrimitive)
+                            ?.takeIf { !it.isString }
+                            ?.booleanOrNull
+                        if (nullType) {
+                            put(key, true)
+                        } else if (flag != null) {
+                            put(key, flag)
+                        }
+                    }
+                    // Ank wale khane: shabd/bool/object
+                    // aaye toh chhod do.
+                    "minimum", "maximum" -> {
+                        val prim = value as? JsonPrimitive
+                        val amount = prim
+                            ?.takeIf { !it.isString }
+                            ?.contentOrNull
+                            ?.toDoubleOrNull()
+                        if (prim != null && amount != null &&
+                            amount.isFinite()
+                        ) {
+                            put(key, prim)
+                        }
+                    }
+                    // Ginati wale khane Gemini kagaz me
+                    // int64 (shabd) hain, JSON Schema me
+                    // ank aate hain — dono chalenge, par
+                    // ghata/kata ank nahi.
+                    "minItems", "maxItems",
+                    "minProperties", "maxProperties",
+                    "minLength", "maxLength" -> {
+                        val prim = value as? JsonPrimitive
+                        val count = if (prim?.isString ==
+                            true
+                        ) {
+                            prim.contentOrNull
+                                ?.toLongOrNull()
+                                ?.takeIf { it >= 0 }
+                                ?.toDouble()
+                        } else {
+                            prim?.contentOrNull
+                                ?.toDoubleOrNull()
+                                ?.takeIf {
+                                    it >= 0 && it.isFinite() &&
+                                        it % 1.0 == 0.0
+                                }
+                        }
+                        if (prim != null && count != null) {
+                            put(key, prim)
+                        }
+                    }
+                    // Toota pattern poori maang girata
+                    // hai; bandish chhodna surakshit hai.
+                    "pattern" -> {
+                        val word = (value as? JsonPrimitive)
+                            ?.takeIf { it.isString }
+                            ?.contentOrNull
+                        if (word != null && try {
+                                Regex(word); true
+                            } catch (ignored: Throwable) {
+                                false
+                            }
+                        ) {
+                            put(key, word)
+                        }
+                    }
+                    // Kram sirf asal properties ka;
+                    // ajnabi/dohra naam 400 deta hai.
+                    "propertyOrdering" -> {
+                        if (value is JsonArray) {
+                            val kept = value.mapNotNull {
+                                (it as? JsonPrimitive)
+                                    ?.takeIf { prim ->
+                                        prim.isString
+                                    }
+                                    ?.contentOrNull
+                            }.filter { it in propertyNames }
+                                .distinct()
+                            if (kept.isNotEmpty()) {
+                                put(
+                                    key,
+                                    JsonArray(
+                                        kept.map {
+                                            JsonPrimitive(it)
+                                        }
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    // Allowlist ke bahar kuch yahan tak
+                    // aana hi nahi chahiye; aaye toh bhi
+                    // aage nahi jayega.
+                    else -> Unit
                 }
             }
             // "type":"array" bina items ke bhi 400 hai.

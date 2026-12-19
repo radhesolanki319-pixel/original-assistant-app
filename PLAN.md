@@ -22223,3 +22223,61 @@ same-URL DOM pin), widget phone jaanch.
 **WAITING_USER:** teen dimag, Drive, sticker
 proof, Jenna brain key/Google login, LAN door
 faisla. 'Sab chalta hai' proof se pehle nahi.
+
+## §428 Android audit jaal 10 (2026-12-20 raat, 00:03 run)
+
+§427 me atka Android audit pura — do-agent audit ke
+10 pakke jaal band, design/boli/persona achhuta:
+
+- **Door stop ke baad kaam:** relay ack ke beech
+  service band ho jaye toh bhi side-effect chal
+  sakta tha (dispatch naya epoch pakadta tha). Ab
+  epoch ack/body se pehle bandha, badle toh
+  notStarted mana — retry mumkin.
+- **Cron jhoothi ghanti:** dusra scheduleAll safal
+  kaam ke baad bhi "beech me ruk gaya" bol sakta
+  tha. Ghanti sirf jab yahi call claim saaf kare.
+- **Cron budget:** queue-timeout retry har baar
+  budget khata tha (asal kaam 0, ginati 7 tak).
+  Na-chale turn ka budget wapas.
+- **Skill restore:** restore ke baad builtin skill
+  app restart tak gayab reh sakti thi. Marker na
+  ho toh dobara seed, dohra thread nahi.
+- **Drive confirm:** dialog band na ho toh 5 minute
+  sync atka rehta tha. Ab pause/destroy/lock par
+  dialog band + latch turant khulta hai (na).
+- **Background web khoj:** khaali/fail natije par
+  nishan nahi lagta tha — baar-baar khoj se data
+  bahar ja sakta tha. Maang jate hi nishan pakka.
+- **JS sandbox:** guard teardown se pehle chhoot
+  jata tha, purana terminate naye run ko maar
+  sakta tha. Guard teardown pura hone par hi.
+- **Gemini schema:** ajnabi field ki rok-suchi
+  adhoori thi, ek ajnabi field = har turn 400.
+  Ab sirf Gemini ke maane field jate hain.
+- **Video pending:** ek hi jagah thi, dusra video
+  pehle paid job ka resume record mita deta tha.
+  Ab job-id se alag record (20 tak), likhai fail
+  ho toh jawab me saaf chetaavni.
+- **Checkpoint naam:** 120 akshar Hindi/emoji path
+  me 255-byte seema paar — patch hamesha rukta
+  tha. Ab byte-seema (180) codepoint-surakshit.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 0 error. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§428 agle ek-saath build me jayenge.
+Bache jaal: runner-up (pairing thread wedged,
+ImageActivity generation, terminal pipe leak,
+Anthropic sangrah seema, boolean-false schema),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

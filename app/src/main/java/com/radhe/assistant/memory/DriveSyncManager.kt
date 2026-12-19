@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.lang.ref.WeakReference
 import com.radhe.assistant.core.AppLock
 import com.radhe.assistant.tools.ShellBackupGate
 import org.json.JSONObject
@@ -113,6 +114,123 @@ object DriveSyncManager {
     @Volatile
     private var sActiveConnection: HttpURLConnection? =
         null
+
+    // Haan/mana wale dabbe (adhura backup /
+    // restore detail) peeche wale thread ko
+    // latch par 5 minute rok te hain. Pehle
+    // dabba kahin track nahi hota tha: screen
+    // peeche/band ho ya tala lag jaye toh dabba
+    // zinda rehta aur thread 5 minute atka
+    // rehta (sync busy bhi). Ab har pending
+    // confirm yaha darj hai; activity ke
+    // pause/destroy/tala raaste
+    // dismissPendingConfirm bulate hain —
+    // dabba band, latch mana (false) ke saath
+    // turant khulta hai.
+    private class PendingConfirm {
+        val latch = CountDownLatch(1)
+        val approved = AtomicBoolean(false)
+
+        @Volatile
+        var dialogRef: WeakReference<AlertDialog>? = null
+
+        @Volatile
+        var cancelled = false
+
+        fun finish(ok: Boolean) {
+            if (ok && !cancelled) approved.set(true)
+            latch.countDown()
+        }
+    }
+
+    private val pendingConfirms =
+        java.util.Collections.synchronizedSet(
+            mutableSetOf<PendingConfirm>()
+        )
+
+    /** Khula/pending haan-dabba band karo, mana
+     *  maan kar latch kholo. Haan pehle hi dab
+     *  chuki ho (latch khul chuka) toh natija
+     *  nahi badlega. */
+    fun dismissPendingConfirm() {
+        val pending = synchronized(pendingConfirms) {
+            val copy = pendingConfirms.toList()
+            pendingConfirms.clear()
+            copy
+        }
+        for (confirm in pending) {
+            if (confirm.latch.count > 0L) {
+                confirm.cancelled = true
+                confirm.approved.set(false)
+                confirm.latch.countDown()
+            }
+            try {
+                confirm.dialogRef?.get()?.dismiss()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    /** Dabba UI thread par dikhao, peeche wala
+     *  thread latch par ruke. Darj show se
+     *  PEHLE hota hai, taaki UI runnable chalne
+     *  se pehle pause/destroy aaye toh bhi
+     *  dabba khulega hi nahi aur latch mana
+     *  ke saath khul jayega. */
+    private fun awaitConfirm(
+        activity: Activity,
+        build: (PendingConfirm) -> AlertDialog
+    ): Boolean {
+        val confirm = PendingConfirm()
+        pendingConfirms.add(confirm)
+        try {
+            try {
+                activity.runOnUiThread {
+                    try {
+                        if (confirm.cancelled ||
+                            activity.isFinishing ||
+                            activity.isDestroyed ||
+                            driveLocked(activity)
+                        ) {
+                            confirm.finish(false)
+                            return@runOnUiThread
+                        }
+                        val dialog = build(confirm)
+                        confirm.dialogRef =
+                            WeakReference(dialog)
+                        dialog.setOnDismissListener {
+                            // Dabba kisi bhi raaste
+                            // band ho, latch atka na
+                            // rahe; haan pehle set ho
+                            // chuki ho toh wahi rahegi.
+                            confirm.latch.countDown()
+                        }
+                        if (confirm.cancelled) {
+                            confirm.approved.set(false)
+                            confirm.latch.countDown()
+                            try {
+                                dialog.dismiss()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    } catch (ignored: Throwable) {
+                        confirm.finish(false)
+                    }
+                }
+            } catch (ignored: Throwable) {
+                return false
+            }
+            return try {
+                confirm.latch.await(5, TimeUnit.MINUTES) &&
+                    confirm.approved.get() &&
+                    !confirm.cancelled
+            } catch (ignored: Throwable) {
+                false
+            }
+        } finally {
+            pendingConfirms.remove(confirm)
+        }
+    }
 
     private class DeadlineExceededException :
         Exception(
@@ -1447,120 +1565,62 @@ object DriveSyncManager {
     private fun confirmIncompleteBackup(
         activity: Activity,
         warning: String
-    ): Boolean {
-        val latch = CountDownLatch(1)
-        val approved = AtomicBoolean(false)
-        try {
-            activity.runOnUiThread {
-                try {
-                    if (activity.isFinishing ||
-                        activity.isDestroyed ||
-                        driveLocked(activity)
-                    ) {
-                        latch.countDown()
-                        return@runOnUiThread
-                    }
-                    AlertDialog.Builder(activity)
-                        .setTitle("Backup adhura hai")
-                        .setMessage(
-                            warning +
-                                "\n\nAdhura backup Drive " +
-                                "par chadhane se purani " +
-                                "poori cloud copy badal " +
-                                "jayegi. Phir bhi chadhau?"
-                        )
-                        .setPositiveButton(
-                            "Haan, chadhao"
-                        ) { _, _ ->
-                            if (!driveLocked(activity)) {
-                                approved.set(true)
-                            }
-                            latch.countDown()
-                        }
-                        .setNegativeButton("Raho") { _, _ ->
-                            latch.countDown()
-                        }
-                        .setOnCancelListener {
-                            latch.countDown()
-                        }
-                        .show()
-                } catch (ignored: Throwable) {
-                    latch.countDown()
-                }
+    ): Boolean = awaitConfirm(activity) { confirm ->
+        AlertDialog.Builder(activity)
+            .setTitle("Backup adhura hai")
+            .setMessage(
+                warning +
+                    "\n\nAdhura backup Drive " +
+                    "par chadhane se purani " +
+                    "poori cloud copy badal " +
+                    "jayegi. Phir bhi chadhau?"
+            )
+            .setPositiveButton(
+                "Haan, chadhao"
+            ) { _, _ ->
+                confirm.finish(!driveLocked(activity))
             }
-        } catch (ignored: Throwable) {
-            return false
-        }
-        return try {
-            latch.await(5, TimeUnit.MINUTES) &&
-                approved.get()
-        } catch (ignored: Throwable) {
-            false
-        }
+            .setNegativeButton("Raho") { _, _ ->
+                confirm.finish(false)
+            }
+            .setOnCancelListener {
+                confirm.finish(false)
+            }
+            .show()
     }
 
     private fun confirmRestoreDetail(
         activity: Activity,
         detail: String
-    ): Boolean {
-        val latch = CountDownLatch(1)
-        val approved = AtomicBoolean(false)
-        try {
-            activity.runOnUiThread {
-                try {
-                    if (activity.isFinishing ||
-                        activity.isDestroyed ||
-                        // §409: tala band ho toh detail
-                        // dabba lock ke upar nahi khulega.
-                        driveLocked(activity)
-                    ) {
-                        latch.countDown()
-                        return@runOnUiThread
-                    }
-                    val density =
-                        activity.resources.displayMetrics
-                            .density
-                    val text = TextView(activity).apply {
-                        this.text = detail +
-                            "\n\nAPI keys/tokens change " +
-                            "nahi hongi. Restore karun?"
-                        textSize = 14f
-                        val pad = (16 * density).toInt()
-                        setPadding(pad, pad, pad, pad)
-                    }
-                    val scroll = ScrollView(activity)
-                    scroll.addView(text)
-                    AlertDialog.Builder(activity)
-                        .setTitle("Drive backup ke andar yeh hai")
-                        .setView(scroll)
-                        .setPositiveButton(
-                            "Haan, Restore Karo"
-                        ) { _, _ ->
-                            if (!driveLocked(activity)) {
-                                approved.set(true)
-                            }
-                            latch.countDown()
-                        }
-                        .setNegativeButton("Nahi") { _, _ ->
-                            latch.countDown()
-                        }
-                        .setOnCancelListener {
-                            latch.countDown()
-                        }
-                        .show()
-                } catch (ignored: Throwable) {
-                    latch.countDown()
-                }
+    ): Boolean = awaitConfirm(activity) { confirm ->
+        val density =
+            activity.resources.displayMetrics
+                .density
+        val text = TextView(activity).apply {
+            this.text = detail +
+                "\n\nAPI keys/tokens change " +
+                "nahi hongi. Restore karun?"
+            textSize = 14f
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        val scroll = ScrollView(activity)
+        scroll.addView(text)
+        AlertDialog.Builder(activity)
+            .setTitle("Drive backup ke andar yeh hai")
+            .setView(scroll)
+            .setPositiveButton(
+                "Haan, Restore Karo"
+            ) { _, _ ->
+                confirm.finish(!driveLocked(activity))
             }
-        } catch (ignored: Throwable) {
-            return false
-        }
-        return try {
-            latch.await(5, TimeUnit.MINUTES) &&
-                approved.get()
-        } catch (ignored: Throwable) {
-            false
-        }
+            .setNegativeButton("Nahi") { _, _ ->
+                confirm.finish(false)
+            }
+            .setOnCancelListener {
+                confirm.finish(false)
+            }
+            .show()
     }
 
     private fun confirmAndRestore(activity: Activity) {

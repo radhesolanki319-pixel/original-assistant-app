@@ -553,10 +553,21 @@ object Checkpoints {
             null
         } else {
             val stamp = System.currentTimeMillis()
-            // Lamba raasta naam ki seema (255) tod kar snapshot
-            // chup-chaap fail kar deta tha — peeche ka hissa rakho.
-            val safe = workspace.relative(file)
-                .replace('/', '_').replace('\\', '_').takeLast(120)
+            // Lamba raasta naam ki seema (255 byte) tod
+            // kar snapshot chup-chaap fail kar deta tha
+            // — peeche ka hissa rakho. Sirf akshar ginna
+            // kaafi nahi: 120 multibyte akshar 480 byte
+            // tak ja sakte the (ENAMETOOLONG), aur copy
+            // na bane toh patch bhi ruk jata tha. Isliye
+            // peeche ka hissa UTF-8 byte seema (~180)
+            // me bhi bandho; aage ka stamp wala hissa
+            // milakar bhi kul naam 255 byte se neeche.
+            val safe = takeLastUtf8Bytes(
+                workspace.relative(file)
+                    .replace('/', '_').replace('\\', '_')
+                    .takeLast(120),
+                180
+            )
             // Khaali naam pakka karo: takraav par purani copy
             // par upar kabhi nahi likhenge.
             var copy: File? = null
@@ -608,6 +619,32 @@ object Checkpoints {
             try { partial?.delete() } catch (ignored2: Throwable) { }
             null
         }
+    }
+
+    /**
+     * Peeche ka hissa UTF-8 byte seema me, codepoint
+     * tode bina: kataav hamesha poore akshar par
+     * rukega, aadha surrogate/byte kabhi nahi.
+     */
+    private fun takeLastUtf8Bytes(
+        text: String, maxBytes: Int
+    ): String {
+        var start = text.length
+        var bytes = 0
+        while (start > 0) {
+            val codePoint =
+                Character.codePointBefore(text, start)
+            val size = when {
+                codePoint < 0x80 -> 1
+                codePoint < 0x800 -> 2
+                codePoint < 0x10000 -> 3
+                else -> 4
+            }
+            if (bytes + size > maxBytes) break
+            bytes += size
+            start -= Character.charCount(codePoint)
+        }
+        return text.substring(start)
     }
 
     private fun prune(

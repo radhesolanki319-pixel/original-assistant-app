@@ -272,6 +272,22 @@ class VideoGenerateTool(
                     "nahi banega. Workspace ka videos folder " +
                     "jaancho."
             }
+            // Pending record save fail ho toh chup nahi
+            // rahenge: wajah natije ke saath jayegi, taaki
+            // id haath se sambhalne ki baat saaf ho. Kaam
+            // phir bhi aage badhega — bana video ek record
+            // ki galti par chhodna galat hoga.
+            var pendingWarning = ""
+            fun notePendingSave(saved: Boolean) {
+                pendingWarning = if (saved) {
+                    ""
+                } else {
+                    " Pending record phone me save nahi " +
+                        "hua — resume_id wala id sambhal " +
+                        "kar rakho; provider/key ki " +
+                        "jaankari us record se nahi milegi."
+                }
+            }
             try {
                 val keys = keyPoolOf(snap)
                 var jobKey = snap.apiKey
@@ -288,9 +304,8 @@ class VideoGenerateTool(
                     // kharcha nahi, kaam usi khaate ka hai
                     // jis key se bana tha).
                     id = resumeId
-                    val pending = readPending()
+                    val pending = readPending(id)
                     val pendingBase = pending
-                        ?.takeIf { it.optString("id") == id }
                         ?.optString("base").orEmpty()
                     if (pendingBase.isNotEmpty() &&
                         pendingBase != base
@@ -302,7 +317,6 @@ class VideoGenerateTool(
                             "mat banao."
                     }
                     val wantedHash = pending
-                        ?.takeIf { it.optString("id") == id }
                         ?.optString("keyHash").orEmpty()
                     jobKey = keys.firstOrNull {
                         keyHash(it) == wantedHash
@@ -390,7 +404,9 @@ class VideoGenerateTool(
                 // download fail ya turn cancel ho jaye toh
                 // bhi resume_id se wahi kaam milega, dohra
                 // kharcha nahi. Key khud kabhi nahi, hash.
-                savePending(id, base, jobKey)
+                notePendingSave(
+                    savePending(id, base, jobKey)
+                )
                 // Intezaar asal ghadi se: pehle sirf delay
                 // gina jata tha, har poll call callTimeout
                 // (300 second) tak atak sakti thi — 30
@@ -418,7 +434,8 @@ class VideoGenerateTool(
                                 "${PromptFence.strip(status.ifBlank { "?" })}). " +
                             "Server par ban raha ho sakta hai; thodi " +
                             "der baad resume_id me yahi id dekar " +
-                            "wahi video lao — naya video mat banao."
+                            "wahi video lao — naya video mat banao." +
+                            pendingWarning
                     }
                     // Delay aur poll call dono deadline ke
                     // andar: pehle delay ke baad call apni
@@ -447,7 +464,11 @@ class VideoGenerateTool(
                             if (nextKey != null) {
                                 triedKeys.add(nextKey)
                                 jobKey = nextKey
-                                savePending(id, base, jobKey)
+                                notePendingSave(
+                                    savePending(
+                                        id, base, jobKey
+                                    )
+                                )
                                 continue
                             }
                         }
@@ -463,7 +484,7 @@ class VideoGenerateTool(
                                 PromptFence.strip(polledOutcome.error) +
                             " Thodi der baad resume_id me yahi " +
                             "id dekar wahi video lao — naya " +
-                            "video mat banao."
+                            "video mat banao." + pendingWarning
                     }
                     pollFailures = 0
                     status = polled.optString("status").trim()
@@ -544,7 +565,8 @@ class VideoGenerateTool(
                         "la nahi payi (id: ${PromptFence.strip(id)}): " +
                         PromptFence.strip(downloadOutcome.error) +
                         " resume_id me yahi id dekar phir " +
-                        "lao — naya video mat banao."
+                        "lao — naya video mat banao." +
+                        pendingWarning
                 clearPending(id)
                 "Video ban gaya: videos/${file.name} " +
                     "(${file.length() / 1024} KB). play_video se dikha do."
@@ -553,7 +575,8 @@ class VideoGenerateTool(
             } catch (error: Throwable) {
                 "Video nahi bana: " +
                     PromptFence.strip(CrashRecorder.cleanMessage(error.message))
-                        .ifBlank { error.javaClass.simpleName }
+                        .ifBlank { error.javaClass.simpleName } +
+                    pendingWarning
             }
         }
 
@@ -877,31 +900,99 @@ class VideoGenerateTool(
             .digest(key.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    private fun savePending(id: String, base: String, key: String) {
+    // Har pending kaam apni id ke khane me: pehle ek
+    // hi khana tha, dusra video bante hi pehle paid
+    // kaam ka record kuchal jata tha aur uska
+    // provider/key-hash kho jata tha. Purani ek-khana
+    // file ({"id":...}) bhi padhi jati hai aur agle
+    // save par naye roop me ghul jati hai.
+    private fun readPendingJobsLocked(): JSONObject {
+        val jobs = JSONObject()
         try {
-            synchronized(PENDING_LOCK) {
-                AtomicWrite.text(
-                    pendingFile(),
-                    JSONObject()
-                        .put("id", id)
-                        .put("base", base)
-                        .put("keyHash", keyHash(key))
-                        .put("at", System.currentTimeMillis())
-                        .toString()
-                )
+            val file = pendingFile()
+            if (!file.isFile ||
+                file.length() !in 1..MAX_PENDING_BYTES
+            ) {
+                return jobs
+            }
+            val root = JSONObject(file.readText())
+            val stored = root.optJSONObject("jobs")
+            if (stored != null) {
+                val names = stored.names()
+                if (names != null) {
+                    for (i in 0 until names.length()) {
+                        val jobId = names.optString(i)
+                        val record =
+                            stored.optJSONObject(jobId)
+                        if (jobId.isNotEmpty() &&
+                            record != null
+                        ) {
+                            // Khane ki chaabi hi asal id.
+                            record.put("id", jobId)
+                            jobs.put(jobId, record)
+                        }
+                    }
+                }
+            } else {
+                // Purana ek-khana roop.
+                val jobId = root.optString("id")
+                if (jobId.isNotEmpty()) {
+                    jobs.put(jobId, root)
+                }
             }
         } catch (ignored: Throwable) {
         }
+        return jobs
     }
 
-    private fun readPending(): JSONObject? = try {
+    /** Save hua ya nahi — bulane wala nakami batayega. */
+    private fun savePending(
+        id: String, base: String, key: String
+    ): Boolean = try {
         synchronized(PENDING_LOCK) {
-            val file = pendingFile()
-            if (file.isFile && file.length() in 1..4096) {
-                JSONObject(file.readText())
-            } else {
-                null
+            val jobs = readPendingJobsLocked()
+            jobs.put(
+                id,
+                JSONObject()
+                    .put("id", id)
+                    .put("base", base)
+                    .put("keyHash", keyHash(key))
+                    .put("at", System.currentTimeMillis())
+            )
+            // Seema: sabse purane khane chhodo, taaki
+            // file bina ruke na badhe. Abhi wala kaam
+            // kabhi nahi chhutega.
+            while (jobs.length() > MAX_PENDING_JOBS) {
+                var oldestId: String? = null
+                var oldestAt = Long.MAX_VALUE
+                val names = jobs.names()
+                if (names != null) {
+                    for (i in 0 until names.length()) {
+                        val jobId = names.optString(i)
+                        if (jobId == id) continue
+                        val at = jobs.optJSONObject(jobId)
+                            ?.optLong("at", 0L) ?: 0L
+                        if (at < oldestAt) {
+                            oldestAt = at
+                            oldestId = jobId
+                        }
+                    }
+                }
+                val drop = oldestId ?: break
+                jobs.remove(drop)
             }
+            AtomicWrite.text(
+                pendingFile(),
+                JSONObject().put("jobs", jobs).toString()
+            )
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    private fun readPending(id: String): JSONObject? = try {
+        synchronized(PENDING_LOCK) {
+            readPendingJobsLocked().optJSONObject(id)
         }
     } catch (ignored: Throwable) {
         null
@@ -910,22 +1001,21 @@ class VideoGenerateTool(
     private fun clearPending(id: String) {
         try {
             synchronized(PENDING_LOCK) {
-                val file = pendingFile()
-                val current = if (file.isFile &&
-                    file.length() in 1..4096
-                ) {
-                    try {
-                        JSONObject(file.readText())
-                            .optString("id")
-                    } catch (ignored: Throwable) {
-                        ""
+                val jobs = readPendingJobsLocked()
+                // Sirf apna khana mitao — dusre pending
+                // kaam bache rahenge.
+                if (jobs.remove(id) != null) {
+                    if (jobs.length() == 0) {
+                        pendingFile().delete()
+                    } else {
+                        AtomicWrite.text(
+                            pendingFile(),
+                            JSONObject()
+                                .put("jobs", jobs)
+                                .toString()
+                        )
                     }
-                } else {
-                    ""
                 }
-                // Sirf apna record mitao — beech me dusra
-                // video pending ho gaya ho toh woh bache.
-                if (current == id) file.delete()
             }
         } catch (ignored: Throwable) {
         }
@@ -933,6 +1023,8 @@ class VideoGenerateTool(
 
     companion object {
         private val PENDING_LOCK = Any()
+        private const val MAX_PENDING_JOBS = 20
+        private const val MAX_PENDING_BYTES = 256 * 1024L
         private const val MAX_POLL_FAILURES = 3
         private val SIZES = setOf("720x1280", "1280x720")
         private const val MAX_PROMPT_CHARS = 4_000

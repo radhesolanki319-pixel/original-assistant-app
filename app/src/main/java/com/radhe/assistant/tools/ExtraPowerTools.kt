@@ -391,8 +391,18 @@ class JavascriptRunTool(private val context: Context) : Tool {
             return "Ek JavaScript pehle se chal raha " +
                 "hai — uske khatam hone ke baad chalao."
         }
+        // Taala yahan finally me nahi khulta: natija
+        // milte hi purana sandbox atke-renderer probe
+        // (3 second tak) me ho sakta hai, aur taala
+        // khulte hi agla run usi renderer par chadh
+        // jata tha — phir purana probe terminate karke
+        // naye run ko bhi gira deta tha. Taala sirf
+        // teardown pura hone par khulega (neeche wala
+        // callback); cancel par bhi wahi raasta hai.
         return try {
-            val result = runInWebView(wrapped, timeoutSec * 1000)
+            val result = runInWebView(
+                wrapped, timeoutSec * 1000
+            ) { RUNNING.set(false) }
             BoundedRead.takeSafe(result, 12_000)
         } catch (error: CancellationException) {
             throw error
@@ -400,22 +410,47 @@ class JavascriptRunTool(private val context: Context) : Tool {
             "JavaScript nahi chala: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
-        } finally {
-            RUNNING.set(false)
         }
     }
 
     private suspend fun runInWebView(
         script: String,
-        timeoutMs: Long
-    ): String = suspendCancellableCoroutine { cont ->
+        timeoutMs: Long,
+        onTeardownComplete: () -> Unit
+    ): String {
+        // Teardown shuru hua kya aur pura hua kya —
+        // dono alag nishan: setup hi phat jaye (teardown
+        // shuru hi na ho) toh taala yahi khulega, warna
+        // taala sirf teardown-pura callback kholega.
+        val teardownStarted = AtomicBoolean(false)
+        val teardownDone = AtomicBoolean(false)
+        fun completeTeardown() {
+            if (teardownDone.compareAndSet(false, true)) {
+                onTeardownComplete()
+            }
+        }
+        return try {
+            suspendCancellableCoroutine { cont ->
         val mainHandler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
         val evaluated = AtomicBoolean(false)
         var webView: WebView? = null
 
-        fun destroyView(killIfHung: Boolean = false) {
-            mainHandler.post {
+        // Har raaste par onComplete ek hi baar:
+        // view na ho, renderer na ho, probe jawab de,
+        // probe phate, ya grace ke baad terminate ho.
+        fun destroyView(
+            killIfHung: Boolean = false,
+            onComplete: () -> Unit = { completeTeardown() }
+        ) {
+            teardownStarted.set(true)
+            val completed = AtomicBoolean(false)
+            fun done() {
+                if (completed.compareAndSet(false, true)) {
+                    onComplete()
+                }
+            }
+            val posted = mainHandler.post {
                 // Pakad kar khaali pehle: dusri teardown
                 // koshish isi view ko dobara nahi chhuegi.
                 // Har run ka apna view/closure hai, isliye
@@ -424,7 +459,10 @@ class JavascriptRunTool(private val context: Context) : Tool {
                 // dusri parat hai).
                 val view = webView
                 webView = null
-                if (view == null) return@post
+                if (view == null) {
+                    done()
+                    return@post
+                }
                 // Har kadam alag catch me: stopLoading
                 // phate toh destroy phir bhi chale — pehle
                 // ek hi try tha, pehla kadam fail hote hi
@@ -482,6 +520,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
                     }
                 if (renderer == null) {
                     destroyNow()
+                    done()
                     return@post
                 }
                 val settled = AtomicBoolean(false)
@@ -494,6 +533,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
                     } catch (ignored: Throwable) {
                     }
                     destroyNow()
+                    done()
                 }
                 mainHandler.postDelayed(
                     killHung, HUNG_GRACE_MS
@@ -508,6 +548,7 @@ class JavascriptRunTool(private val context: Context) : Tool {
                                 killHung
                             )
                             destroyNow()
+                            done()
                         }
                     }
                 } catch (ignored: Throwable) {
@@ -517,17 +558,30 @@ class JavascriptRunTool(private val context: Context) : Tool {
                     if (settled.compareAndSet(false, true)) {
                         mainHandler.removeCallbacks(killHung)
                         destroyNow()
+                        done()
                     }
                 }
             }
+            // Post hi na lage (looper band) toh teardown
+            // pura maano — warna natija aur taala dono
+            // hamesha atke rahenge.
+            if (!posted) done()
         }
 
         var timeoutRef: Runnable? = null
         fun finish(text: String, killIfHung: Boolean = false) {
             if (!finished.compareAndSet(false, true)) return
             timeoutRef?.let { mainHandler.removeCallbacks(it) }
-            destroyView(killIfHung)
-            if (cont.isActive) cont.resume(text)
+            // Natija teardown ke baad hi: pehle natija
+            // turant laut jata tha aur agla run purane
+            // probe ke terminate se gir sakta tha. Beech
+            // me cancel ho jaye toh resume nahi hoga,
+            // par taala teardown-pura par phir bhi
+            // khulega (completeTeardown pehle).
+            destroyView(killIfHung) {
+                completeTeardown()
+                if (cont.isActive) cont.resume(text)
+            }
         }
 
         val timeout = Runnable {
@@ -762,6 +816,16 @@ class JavascriptRunTool(private val context: Context) : Tool {
                             .ifBlank { error.javaClass.simpleName }
                 )
             }
+        }
+            }
+        } catch (error: Throwable) {
+            // Cancel par teardown chal raha hota hai —
+            // taala usi ke pura hone par khulega, yahan
+            // nahi. Teardown shuru hi na hua ho (setup
+            // phata) toh taala yahi kholo, warna agla
+            // run hamesha ke liye atka rahega.
+            if (!teardownStarted.get()) completeTeardown()
+            throw error
         }
     }
     // evaluateJavascript ka jawab JSON-bandha

@@ -49,8 +49,20 @@ class SkillStore(context: Context) {
         // daudte aur user ki abhi likhi skill par seed ka purana
         // body upar likh sakta tha.
         synchronized(LOCK) {
-            if (seedingStarted) return
+            if (seedingInProgress) return
+            // Restore swap ke baad folder badal
+            // sakta hai: restored skills me marker
+            // na hon toh seedingStarted sach rehne
+            // par bhi dobara seed hoga — pehle
+            // buniyadi skills restart tak gayab
+            // rehti thi. Marker dono asal file hon
+            // tabhi ruko (user ki mitayi skill
+            // wapas nahi aayegi, seedSet wala hi
+            // niyam). Chalti seeding upar wale
+            // jhande se dohari nahi hogi.
+            if (seedingStarted && markersPresent()) return
             seedingStarted = true
+            seedingInProgress = true
         }
         try {
             Thread {
@@ -70,6 +82,10 @@ class SkillStore(context: Context) {
                     synchronized(LOCK) {
                         seedingStarted = false
                     }
+                } finally {
+                    synchronized(LOCK) {
+                        seedingInProgress = false
+                    }
                 }
             }.apply {
                 isDaemon = true
@@ -80,8 +96,21 @@ class SkillStore(context: Context) {
             // Thread hi na utha ho toh nishan wapas kholo, warna
             // is process me seeding kabhi dobara koshish hi nahi
             // karti thi aur buniyadi skills gayab rehti thi.
-            synchronized(LOCK) { seedingStarted = false }
+            synchronized(LOCK) {
+                seedingStarted = false
+                seedingInProgress = false
+            }
         }
+    }
+
+    /** Dono seed marker asal file hain kya?
+     *  Sirf LOCK ke andar bulana hai. */
+    private fun markersPresent(): Boolean {
+        if (isSymlink(dir)) return false
+        val first = File(dir, ".seeded-v1")
+        val second = File(dir, ".seeded-jenna")
+        return first.isFile && !isSymlink(first) &&
+            second.isFile && !isSymlink(second)
     }
 
     private fun seedOnce(): Boolean = synchronized(LOCK) {
@@ -526,6 +555,11 @@ class SkillStore(context: Context) {
 
         @Volatile
         private var seedingStarted = false
+
+        // Chalti seeding ka alag jhanda: marker
+        // jaanch ke baad bhi do seed thread ek
+        // saath nahi daudenge.
+        private var seedingInProgress = false
 
         private const val MAX_SKILL_CHARS = 12_000
         private const val MAX_LIST_SKILLS = 200
