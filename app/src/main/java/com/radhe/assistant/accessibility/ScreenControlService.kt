@@ -516,6 +516,12 @@ class ScreenControlService : AccessibilityService() {
             // aur model ank jod leta tha. Kataar
             // baad me ek saath mask hogi.
             val digitOnlyLine = mutableListOf<Int>()
+            // Alag dabbo wala akshar+ank code ("A1","B2"
+            // ya "AB","12","CD"): har line ka chhota
+            // (1-3) akshar-ank token, separator ke liye
+            // khaali-nishan, warna "". Kataar baad me
+            // ank-OTP wali hi tarah mask hogi.
+            val alnumLine = mutableListOf<String>()
             var seen = 0
             // Kuch kata hai kya — kata ho toh jawab ke
             // ant me nishan lagega, warna aadhi screen
@@ -613,6 +619,20 @@ class ScreenControlService : AccessibilityService() {
                             0
                         }
                     )
+                    alnumLine.add(
+                        when {
+                            label.length in 1..3 &&
+                                label.all {
+                                    it.isLetterOrDigit()
+                                } -> label
+                            label.length in 1..2 &&
+                                label.none { it.isDigit() } &&
+                                label.none {
+                                    it.isLetter()
+                                } -> "\u0000"
+                            else -> ""
+                        }
+                    )
                 }
                 for (i in 0 until node.childCount) {
                     // Seema puri ho toh bhai-behen ginna
@@ -684,6 +704,58 @@ class ScreenControlService : AccessibilityService() {
                 }
             }
             maskRun(lines.size)
+            // Baanta hua akshar+ank code: lage hue
+            // chhote token (kam se kam 2 dabbe, kul
+            // 4+ akshar-ank, kataar me akshar bhi aur
+            // ank bhi) ek hi code hai — poori kataar
+            // mask, tukde jod kar model code nahi
+            // banayega. Sirf-akshar ya sirf-ank kataar
+            // yaha nahi (ank wali upar mask hoti hai).
+            var aStart = -1
+            var aTokens = 0
+            var aTotal = 0
+            var aLetter = false
+            var aDigit = false
+            var aLastEnd = -1
+            fun maskAlnumRun() {
+                if (aStart >= 0 && aTokens >= 2 &&
+                    aTotal >= 4 && aLetter && aDigit
+                ) {
+                    for (i in aStart until aLastEnd) {
+                        lines[i] =
+                            "[rahasya dabba — text chhupa hai]"
+                    }
+                }
+                aStart = -1
+                aTokens = 0
+                aTotal = 0
+                aLetter = false
+                aDigit = false
+                aLastEnd = -1
+            }
+            for (i in lines.indices) {
+                val tok = alnumLine.getOrElse(i) { "" }
+                when {
+                    tok.isNotEmpty() && tok != "\u0000" -> {
+                        if (aStart < 0) aStart = i
+                        aTokens++
+                        aTotal += tok.length
+                        if (tok.any { it.isLetter() }) {
+                            aLetter = true
+                        }
+                        if (tok.any { it.isDigit() }) {
+                            aDigit = true
+                        }
+                        aLastEnd = i + 1
+                    }
+                    tok == "\u0000" && aStart >= 0 -> {
+                        // Separator kataar ke andar hai.
+                        continue
+                    }
+                    else -> maskAlnumRun()
+                }
+            }
+            maskAlnumRun()
             if (lines.isEmpty()) {
                 "Screen par padhne layak text nahi mila (app: $app)."
             } else {
@@ -1599,6 +1671,9 @@ class ScreenControlService : AccessibilityService() {
             "(?i)(password|passwd|passcode|passphrase|" +
                 "api[\\s_-]?key|private[\\s_-]?key|" +
                 "seed[\\s_-]?phrase|mnemonic|" +
+                "recovery[\\s_-]?phrase|" +
+                "expiry|exp\\.?[\\s_-]?date|mm/yy|" +
+                "iban|credential|access[\\s_-]?key|" +
                 "one[\\s_-]?time|otp|cvv|cvc|" +
                 "credit[\\s_-]?card|cardnumber|cardno|verification|security|" +
                 "secret|token|mpin|pincode|upipin|" +

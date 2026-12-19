@@ -20708,3 +20708,62 @@ asal awaaz/gaane ka naam proof, pairing code, teen dimag,
 Drive, sticker/screen proof, Jenna brain key/Google
 login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §404 Foreground taint + gateway/screen audit jaal (2026-12-19 dopahar, 12:33 run)
+
+Do-agent audit ke 16 pakke jaal band (design/boli/persona
+achhuta):
+
+- **Foreground taint:** web/file/browser/screen/bridge/cloud/
+  terminal/js/transcribe/clipboard/delegate/ask_models ya
+  mcp__/plugin__ natije ke baad pakki likhai
+  (memory/learning/goal/kanban/todo/skill) anumati dabbe se
+  hi hogi, background review us turn par band. Personal
+  padhai ke baad web_search/web_fetch foreground me bhi
+  poora query/URL dikha kar anumati maangega (peeche band
+  waisa hi); subagent ki personal padhai main turn ko bhi
+  nishan lagati hai. bridge_check personal-read suchi me.
+- **Provider/agent:** MoA safety/deterministic galti
+  khaali-jawab niyam se dusre dimag par nahi jayegi (sirf
+  khaali safal jawab). Error-preview asal deadline par
+  call cancel — slow-drip 300s nahi atkayega. Anthropic
+  pause_turn raw content me base+delta dohraav band.
+- **Session:** import rollback sirf tab mitaega jab title/
+  updatedAt/message-count abhi bhi import wale hon (user ka
+  naya message nahi mitega). Agent history substr 9000,
+  search substr 2000 — 200k content RAM me nahi aayega.
+- **Gateway:** Discord/Slack cursor turn se pehle commit —
+  jawab+outbox dono fail hon toh wahi message har 6s pura
+  turn dobara nahi chalega (woh ek jawab kho sakta hai,
+  tool asar dohre nahi). Slack sirf 1:1 DM private,
+  Discord group DM + member-overwrite VIEW public gina
+  jayega (pairing code sabko nahi dikhega). WhatsApp
+  webhook phone_number_id configured id se milna lazmi.
+- **Screen/UI:** recovery phrase/expiry/mm-yy/iban/
+  credential/access key rahasya dabbe; baante hue
+  alphanumeric code dabbe mask. Library Ask Jenna file
+  naam WEB-DATA bandhi me. Destructive dialog (secret
+  hatana, token naya, chat saaf, message mitana) par
+  tapjacking jaal. Drive consent-retry me nayi-cloud
+  kuchalne ki haan yaad rahegi.
+
+Jaanch: saari 106 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1411 class, sirf purani warnings.
+index.html script node --check pass. git diff --check
+saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§404 agle ek-saath build me jayenge, v188 phone
+proof pehle. Relay deploy push ke saath.
+Bache jaal: diagnostic cron-read kataar (user faisla),
+Muse door LAN HTTP chaabi (user faisla), FLAG_SECURE
+(user faisla), signing keystore repo me tracked +
+password build file me (user faisla), cf-connecting-ip
+live jaanch (push ke baad), JS sandbox WebView seema,
+Jenna bridge concurrent audio/feed seema, Anthropic
+live-bubble proxy-dohraav seema.
+**WAITING_USER:** v188 phone par lagana + band haalat se
+asal awaaz/gaane ka naam proof, pairing code, teen dimag,
+Drive, sticker/screen proof, Jenna brain key/Google
+login, nayi chaabi, LAN door faisla. 'Sab chalta hai'
+proof se pehle nahi.

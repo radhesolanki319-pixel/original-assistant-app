@@ -2317,7 +2317,7 @@ class ChatActivity : Activity() {
                     }
                 }
                 .setNegativeButton("Close", null)
-                .show()
+                .showTapGuarded()
         } catch (ignored: Throwable) {
         }
     }
@@ -2777,7 +2777,7 @@ class ChatActivity : Activity() {
                     }
                 }
                 .setNegativeButton("Close", null)
-                .show()
+                .showTapGuarded()
         } catch (ignored: Throwable) {
         }
     }

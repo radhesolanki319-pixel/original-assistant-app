@@ -411,6 +411,22 @@ class SessionStore(context: Context) {
         return rows.reversed()
     }
 
+    /** Agent history: taaza message kata content
+     *  ke saath (SessionDb dekho), purane-se-naye
+     *  kram me. UI ke liye recentMessages hai. */
+    suspend fun recentMessagesForAgent(
+        sessionId: Long?,
+        limit: Int
+    ): List<MessageEntity> {
+        if (sessionId == null) return emptyList()
+        val rows = quietly {
+            dao.recentMessagesForAgent(
+                sessionId, limit.coerceIn(0, 2_000)
+            )
+        } ?: return emptyList()
+        return rows.reversed()
+    }
+
     /** [beforeId] se purane message, purane-se-naye kram me. */
     suspend fun olderMessages(
         sessionId: Long?,
@@ -1073,7 +1089,14 @@ class SessionStore(context: Context) {
         // par pehle wale session dohre ban jayenge.
         var sessionCount = 0
         var messageCount = 0
-        val importedIds = mutableListOf<Long>()
+        // Rollback ke liye har bane session ki
+        // asal pehchan: naam, updatedAt aur
+        // message ginati. Beech me user ne woh
+        // chat khol kar kuch likha/naam badla ho
+        // toh woh ab sirf import ki copy nahi
+        // rahi — rollback use nahi mitayega.
+        val imported =
+            mutableListOf<Triple<Long, SessionEntity, Int>>()
         try {
             for (session in prepared) {
                 // Ek session ka insert usi taale me jo
@@ -1094,7 +1117,12 @@ class SessionStore(context: Context) {
                     val newId = dao.insertSessionWithMessages(
                         session.entity, session.messages
                     )
-                    importedIds.add(newId)
+                    imported.add(
+                        Triple(
+                            newId, session.entity,
+                            session.messages.size
+                        )
+                    )
                 }
                 sessionCount++
                 messageCount += session.messages.size
@@ -1103,9 +1131,29 @@ class SessionStore(context: Context) {
             try {
                 withContext(NonCancellable) {
                     WRITE_LOCK.withLock {
-                        for (id in importedIds) {
+                        for ((id, entity, count) in imported) {
                             try {
-                                dao.deleteSessionWithMessages(id)
+                                // Taale ke andar hi jaanch:
+                                // ginati, updatedAt aur naam
+                                // teeno import wale hi hon
+                                // tabhi mitao. Kuch bhi badla
+                                // ho (naya message, naam,
+                                // touch) toh session user ka
+                                // ho chuka hai, chhod do.
+                                val current =
+                                    dao.sessionById(id)
+                                if (current != null &&
+                                    current.title ==
+                                        entity.title &&
+                                    current.updatedAt ==
+                                        entity.updatedAt &&
+                                    dao.messageCount(id) ==
+                                        count
+                                ) {
+                                    dao.deleteSessionWithMessages(
+                                        id
+                                    )
+                                }
                             } catch (ignored: Throwable) {
                             }
                         }
@@ -1128,7 +1176,8 @@ class SessionStore(context: Context) {
         val rows = mutableListOf<MessageEntity>()
         val readable = db.openHelper.readableDatabase
         readable.query(
-            "SELECT m.id, m.sessionId, m.role, m.content, m.createdAt " +
+            "SELECT m.id, m.sessionId, m.role, " +
+                "substr(m.content,1,2000), m.createdAt " +
                 "FROM messages_fts f JOIN messages m ON m.id = f.rowid " +
                 "JOIN sessions s ON s.id = m.sessionId " +
                 "WHERE messages_fts MATCH ? " +

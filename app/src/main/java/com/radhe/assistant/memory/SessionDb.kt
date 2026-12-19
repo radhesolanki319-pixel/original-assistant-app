@@ -194,6 +194,24 @@ interface SessionDao {
     )
     suspend fun recentMessages(sessionId: Long, limit: Int): List<MessageEntity>
 
+    // Agent history ke liye kata content: ek
+    // message 200k akshar tak rakha ja sakta hai
+    // aur 120 message poore RAM/context me aana
+    // bekaar hai — model tak waise bhi seema me
+    // jata hai. UI wala poora raasta
+    // (recentMessages) waisa hi hai.
+    @Query(
+        "SELECT id, sessionId, role, " +
+            "substr(content,1,9000) AS content, " +
+            "createdAt FROM messages " +
+            "WHERE sessionId = :sessionId " +
+            "ORDER BY id DESC LIMIT :limit"
+    )
+    suspend fun recentMessagesForAgent(
+        sessionId: Long,
+        limit: Int
+    ): List<MessageEntity>
+
     /** Ek pehchan ke baad wale naye message — khuli chat taaza karne ke liye. */
     @Query(
         "SELECT * FROM messages WHERE sessionId = :sessionId " +
@@ -218,11 +236,18 @@ interface SessionDao {
 
     // JOIN sessions: miti hui chat ke anath message khoj me
     // kabhi wapas nahi aayenge.
+    // Khoj natija model tak jata hai aur waha
+    // 300 akshar hi dikhte hain — poora content
+    // (200k/message tak) RAM me laana bekaar
+    // hai. Milan poore content par hi hoga,
+    // kata sirf laaya gaya hissa hai.
     @Query(
-        "SELECT messages.* FROM messages " +
-            "JOIN sessions ON sessions.id = messages.sessionId " +
-            "WHERE messages.content LIKE '%' || :term || '%' ESCAPE '\\' " +
-            "ORDER BY messages.id DESC LIMIT :limit"
+        "SELECT m.id, m.sessionId, m.role, " +
+            "substr(m.content,1,2000) AS content, " +
+            "m.createdAt FROM messages m " +
+            "JOIN sessions s ON s.id = m.sessionId " +
+            "WHERE m.content LIKE '%' || :term || '%' ESCAPE '\\' " +
+            "ORDER BY m.id DESC LIMIT :limit"
     )
     suspend fun searchLike(term: String, limit: Int): List<MessageEntity>
 
@@ -231,12 +256,14 @@ interface SessionDao {
     // khidki purane din ke milanon se bhar kar aaj ka
     // saboot bahar dhakel deti thi.
     @Query(
-        "SELECT messages.* FROM messages " +
-            "JOIN sessions ON sessions.id = messages.sessionId " +
-            "WHERE messages.content LIKE '%' || :term || '%' ESCAPE '\\' " +
-            "AND messages.createdAt >= :sinceMs " +
-            "AND (:role IS NULL OR messages.role = :role) " +
-            "ORDER BY messages.id DESC LIMIT :limit"
+        "SELECT m.id, m.sessionId, m.role, " +
+            "substr(m.content,1,2000) AS content, " +
+            "m.createdAt FROM messages m " +
+            "JOIN sessions s ON s.id = m.sessionId " +
+            "WHERE m.content LIKE '%' || :term || '%' ESCAPE '\\' " +
+            "AND m.createdAt >= :sinceMs " +
+            "AND (:role IS NULL OR m.role = :role) " +
+            "ORDER BY m.id DESC LIMIT :limit"
     )
     suspend fun searchLikeSince(
         term: String, sinceMs: Long, limit: Int,

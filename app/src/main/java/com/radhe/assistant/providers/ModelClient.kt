@@ -2145,33 +2145,86 @@ private fun secretEchoForms(secret: String): List<String> {
  * preview ko bina seema phansa sakta tha (stall
  * guard sirf 2xx stream par hai, callTimeout
  * generation ko maar dega isliye nahi lagta).
- * Har padhai ke beech ghadi jaancho; seema paar
- * ho toh jo aaya wahi preview hai. Ek akeli
- * padhai readTimeout se bandhi rehti hai.
+ * Sirf padhaiyon ke beech ghadi jaanchna kaafi
+ * nahi tha: ek akeli padhai readTimeout (300s)
+ * tak atak sakti thi. Ab asal deadline hai —
+ * Okio source par deadline, aur [call] diya ho
+ * toh samay par call cancel bhi. Seema paar ho
+ * toh jo aaya wahi preview hai.
  */
 internal fun boundedErrorPreview(
     body: okhttp3.ResponseBody?,
     maxBytes: Int,
-    budgetMs: Long = 30_000L
+    budgetMs: Long = 30_000L,
+    call: okhttp3.Call? = null
 ): String {
     if (body == null || maxBytes <= 0) return ""
+    val budget = budgetMs.coerceAtLeast(1L)
     val deadline = System.nanoTime() +
-        budgetMs.coerceAtLeast(1L) * 1_000_000L
-    val out = ByteArrayOutputStream(
-        minOf(maxBytes, 8192)
-    )
-    val buffer = ByteArray(8192)
-    val input = body.byteStream()
-    while (out.size() < maxBytes) {
-        if (System.nanoTime() >= deadline) break
-        val want = minOf(
-            buffer.size, maxBytes - out.size()
-        )
-        val read = input.read(buffer, 0, want)
-        if (read <= 0) break
-        out.write(buffer, 0, read)
+        budget * 1_000_000L
+    try {
+        body.source().timeout()
+            .deadlineNanoTime(deadline)
+    } catch (ignored: Throwable) {
     }
-    return String(out.toByteArray(), StandardCharsets.UTF_8)
+    val done = AtomicBoolean(false)
+    val deadlineHit = AtomicBoolean(false)
+    // Deadline par call cancel: atki hui blocking
+    // padhai isi se kategi. Daemon thread hai,
+    // kaam khatam hote hi interrupt ho jata hai.
+    val watcher = if (call == null) {
+        null
+    } else {
+        Thread {
+            try {
+                Thread.sleep(budget)
+                if (!done.get()) {
+                    deadlineHit.set(true)
+                    try {
+                        call.cancel()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } catch (ignored: InterruptedException) {
+            }
+        }.apply {
+            isDaemon = true
+            name = "error-preview-deadline"
+            start()
+        }
+    }
+    try {
+        val out = ByteArrayOutputStream(
+            minOf(maxBytes, 8192)
+        )
+        val buffer = ByteArray(8192)
+        val input = body.byteStream()
+        while (out.size() < maxBytes) {
+            if (System.nanoTime() >= deadline) break
+            val want = minOf(
+                buffer.size, maxBytes - out.size()
+            )
+            val read = try {
+                input.read(buffer, 0, want)
+            } catch (error: IOException) {
+                // Deadline par cancel/timeout se kati
+                // padhai: jo aaya wahi preview hai.
+                // Dusri IO galti bulane wale ki hai.
+                if (deadlineHit.get() ||
+                    System.nanoTime() >= deadline
+                ) {
+                    break
+                }
+                throw error
+            }
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
+    } finally {
+        done.set(true)
+        watcher?.interrupt()
+    }
 }
 
 /**

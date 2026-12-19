@@ -621,6 +621,28 @@ object DiscordGateway {
                             ) {
                                 continue
                             }
+                            // Cursor turn se PEHLE pakka
+                            // (started/consumed nishan):
+                            // jawab bhejna aur outbox me
+                            // rakhna dono fail ho jayein toh
+                            // wahi message har 6 second me
+                            // poora agent turn dobara chalata
+                            // tha — tool wale asar bhi dohre.
+                            // Ab har message zyada se zyada
+                            // ek baar chalega; bhejna fail
+                            // ho toh batch rukega, par wahi
+                            // message phir nahi uthega.
+                            val startedId =
+                                message.optString("id", "")
+                            if (startedId.isNotBlank() &&
+                                settings.discordBotToken ==
+                                    token &&
+                                settings.discordChannelId ==
+                                    channel
+                            ) {
+                                settings.discordLastMessageId =
+                                    startedId
+                            }
                             var consumed = true
                             try {
                                 consumed = handle(
@@ -632,12 +654,6 @@ object DiscordGateway {
                                     context, "DiscordGateway.handle", error
                                 )
                             }
-                            // Cursor handle ke baad (Telegram
-                            // wala niyam): beech me app mare
-                            // toh message dobara aayega,
-                            // khoyega nahi. Jawab bhejna aur
-                            // outbox me rakhna dono fail ho toh
-                            // cursor rukta hai, batch bhi.
                             if (consumed) {
                                 // Khaali id cursor ko khaali
                                 // karke poora batch dohra
@@ -952,9 +968,12 @@ object DiscordGateway {
     }
 
     /** Channel public/private jaanch (ghante me ek baar).
-     *  DM/group-DM private; guild channel tab private jab
-     *  @everyone ko VIEW_CHANNEL (1024) deny ho. Jaanch
-     *  fail = maloom nahi, darwaza band nahi hota. */
+     *  Sirf 1-1 DM (type 1) private; group DM (type 3)
+     *  me aur log hote hain — private nahi. Guild
+     *  channel tab private jab @everyone ko
+     *  VIEW_CHANNEL (1024) deny ho aur kisi role ya
+     *  sadasya (member overwrite) ko VIEW na mila ho.
+     *  Jaanch fail = maloom nahi, darwaza band nahi hota. */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
         channel: String, gen: Long
@@ -978,7 +997,8 @@ object DiscordGateway {
         channelPublic = try {
             val type = info.optInt("type", -1)
             when {
-                type == 1 || type == 3 -> false
+                type == 1 -> false
+                type == 3 -> true
                 type < 0 -> null
                 else -> {
                     val guildId = info.optString("guild_id", "")
@@ -995,11 +1015,19 @@ object DiscordGateway {
                                     .toLongOrNull() ?: 0L
                                 everyoneDenied =
                                     deny and 1024L != 0L
-                            } else if (ow.optInt("type", -1) == 0) {
-                                // §399: bade role ko VIEW mila
-                                // ho toh code saare role-
-                                // sadasyo ko dikhta hai —
-                                // private nahi ginenga.
+                            } else if (ow.optInt("type", -1) == 0 ||
+                                (ow.optInt("type", -1) == 1 &&
+                                    ow.optString("id", "") !=
+                                        botUserId)
+                            ) {
+                                // §399: role ko VIEW mila ho
+                                // toh code saare role-sadasyo
+                                // ko dikhta hai; kisi sadasya
+                                // ko member-overwrite se VIEW
+                                // mila ho toh use bhi dikhta
+                                // hai — private nahi ginenga.
+                                // Bot ka apna overwrite leak
+                                // nahi hai, woh chhoota hai.
                                 val allow = ow.optString(
                                     "allow", "0"
                                 ).toLongOrNull() ?: 0L
@@ -1338,6 +1366,20 @@ object SlackGateway {
                         ) {
                             continue
                         }
+                        // Discord wala hi niyam: cursor
+                        // turn se PEHLE pakka, warna jawab
+                        // bhejna + outbox dono fail hone
+                        // par wahi message har 6 second me
+                        // poora agent turn dobara chalata
+                        // tha. Ab har message ek hi baar.
+                        val startedTs =
+                            message.optString("ts", "")
+                        if (startedTs.isNotBlank() &&
+                            settings.slackBotToken == token &&
+                            settings.slackChannelId == channel
+                        ) {
+                            settings.slackLastTs = startedTs
+                        }
                         var consumed = true
                         try {
                             consumed = handle(
@@ -1349,10 +1391,6 @@ object SlackGateway {
                                 context, "SlackGateway.handle", error
                             )
                         }
-                        // Cursor handle ke baad (Telegram
-                        // wala niyam). Jawab bhejna aur outbox
-                        // me rakhna dono fail ho toh cursor
-                        // rukta hai, batch bhi.
                         if (consumed) {
                             val mts = message.optString("ts", "")
                             if (mts.isNotBlank() &&
@@ -1615,9 +1653,11 @@ object SlackGateway {
     }
 
     /** Channel public/private jaanch (ghante me ek baar).
-     *  conversations.info: is_private/is_im/is_mpim me se
-     *  koi bhi true = private. Scope na ho toh jaanch
-     *  fail = maloom nahi, darwaza band nahi hota. */
+     *  Sirf is_im (1-1 DM) private hai: is_private
+     *  channel aur is_mpim group DM me aur sadasya
+     *  hote hain, code/jawab unhe bhi dikhta hai.
+     *  Scope na ho toh jaanch fail = maloom nahi,
+     *  darwaza band nahi hota. */
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
         channel: String, gen: Long
@@ -1638,11 +1678,8 @@ object SlackGateway {
             channelCheckedAt = now - 3_300_000L
             return
         }
-        channelPublic = !(
-            ch.optBoolean("is_private", false) ||
-                ch.optBoolean("is_im", false) ||
-                ch.optBoolean("is_mpim", false)
-            )
+        channelPublic =
+            !ch.optBoolean("is_im", false)
     }
 
     /** Slack Web API — token sirf header me, URL me kabhi nahi. */

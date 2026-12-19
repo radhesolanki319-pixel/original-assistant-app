@@ -251,7 +251,8 @@ class OpenAiClient : ModelClient {
                             ""
                         } else {
                             boundedErrorPreview(
-                                responseBody, 8_192
+                                responseBody, 8_192,
+                                call = call
                             )
                         }
                     } catch (ignored: Throwable) {

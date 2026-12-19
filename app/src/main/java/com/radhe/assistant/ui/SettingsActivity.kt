@@ -308,7 +308,7 @@ class SettingsActivity : Activity() {
                             }
                         }
                         .setNegativeButton("Cancel", null)
-                        .show()
+                        .showTapGuarded()
                 } catch (ignored: Throwable) {
                 }
             }
@@ -1569,7 +1569,7 @@ class SettingsActivity : Activity() {
                             }
                         }
                         .setNegativeButton("Cancel", null)
-                        .show()
+                        .showTapGuarded()
                 } catch (ignored: Throwable) {
                 }
             }

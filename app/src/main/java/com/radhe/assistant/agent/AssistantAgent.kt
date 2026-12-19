@@ -1185,7 +1185,7 @@ class AssistantAgent(
         val history = if (isolated) {
             emptyList()
         } else try {
-            sessions.recentMessages(sessionId, HISTORY_LIMIT)
+            sessions.recentMessagesForAgent(sessionId, HISTORY_LIMIT)
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
@@ -1902,10 +1902,12 @@ class AssistantAgent(
                 // subagent ka zeher bhara natija ho
                 // sakta hai, review use pakki yaad
                 // bana deta tha bina dabbe ke.
+                val reviewScope = currentCoroutineContext()[
+                    WebTools.TurnScope
+                ]
                 if (!background &&
-                    currentCoroutineContext()[
-                        WebTools.TurnScope
-                    ]?.subagentTaintSeen != true
+                    reviewScope?.subagentTaintSeen != true &&
+                    reviewScope?.untrustedContentSeen != true
                 ) {
                     reviewInBackground(
                         SecretGuard.scrub(userText),
@@ -3402,35 +3404,19 @@ class AssistantAgent(
                     "chalta — saamne chat me bolo toh kar " +
                     "dungi."
             }
-            // §382 taint: peeche wale turn me personal
-            // padhai hote hi is turn ki web khoj/fetch
-            // band — padha data query/pate me bhar kar
-            // bahar na jaye. Sirf cron nahi, har
-            // background turn (gateway/Muse/API):
-            // goal/kanban/device_info wahan bhi chalte
-            // hain aur unka data bhi personal hai.
-            // Nishan chalane se pehle: aadha fail hua
-            // padhna bhi data dikha sakta hai.
-            if (turnScope != null && turnScope.background &&
+            // §382 taint: personal padhai hote hi is
+            // turn ki web khoj/fetch par jaal —
+            // peeche wale turn me band (WebTools),
+            // saamne wale turn me poori query/pata
+            // dikha kar anumati dabba (WebTools).
+            // Padha data query/pate me bhar kar bahar
+            // na jaye. Nishan chalane se pehle:
+            // aadha fail hua padhna bhi data dikha
+            // sakta hai. Naam saaf rakhe hain: kal
+            // cronRead nishan hate toh taint na hate.
+            if (turnScope != null &&
                 (tool.cronReadAllowed ||
-                    name == "goal_list" ||
-                    name == "kanban_list" ||
-                    // list_files/usage_report cronRead se
-                    // dhake hain, phir bhi naam saaf rakho:
-                    // kal woh nishan hate toh taint na hate.
-                    // backup/checkpoint/self_test aadi
-                    // peeche band hain, yeh dusri parat hai.
-                    name == "list_files" ||
-                    name == "device_info" ||
-                    name == "backup_list" ||
-                    name == "checkpoint_list" ||
-                    name == "usage_report" ||
-                    name == "skill_list" ||
-                    name == "self_test" ||
-                    name == "list_models" ||
-                    name == "clipboard" ||
-                    name == "mcp_list" ||
-                    name == "plugin_list")
+                    name in PERSONAL_READS)
             ) {
                 turnScope.markPersonalRead()
             }
@@ -3444,18 +3430,19 @@ class AssistantAgent(
             // khulta hi nahi, isliye waha yeh likhai
             // band hi rahegi. Haan yaad nahi rakhi
             // jati (toolKey null).
-            if (turnScope?.subagentTaintSeen == true &&
+            if ((turnScope?.subagentTaintSeen == true ||
+                    turnScope?.untrustedContentSeen == true) &&
                 name in PERSISTENT_WRITES &&
                 !tool.needsApproval
             ) {
                 if (!ApprovalGate.canRequest()) {
-                    return "Subagent ke natije ke baad " +
+                    return "Bahari content ke baad " +
                         "yeh pakki likhai bina tumhari " +
                         "anumati ke nahi hogi, isliye " +
                         "yeh kaam nahi hua."
                 }
                 onStatus("tumhari haan ka intezaar hai…")
-                val detail = "Subagent ke natije ke " +
+                val detail = "Bahari content ke " +
                     "baad pakki likhai:\n" + name +
                     "\n" + BoundedRead.takeSafe(
                         PromptFence.strip(
@@ -3523,6 +3510,20 @@ class AssistantAgent(
                         SecretGuard.scrub(prep.denialDetail), 2_000
                     )
                 }
+            }
+            // Ajnabi content wala auzaar asal me
+            // chalne wala hai (anumati mil chuki):
+            // iske baad is turn me pakki likhai
+            // anumati dabbe se hi hogi aur peeche
+            // wala review nahi chalega. Mana/abort
+            // par nishan nahi lagta — content aaya
+            // hi nahi.
+            if (name in UNTRUSTED_CONTENT_TOOLS ||
+                name.startsWith("browser_") ||
+                name.startsWith("mcp__") ||
+                name.startsWith("plugin__")
+            ) {
+                turnScope?.markUntrustedContent()
             }
             onStatus(statusLine(name))
             onStarted()
@@ -3700,6 +3701,37 @@ class AssistantAgent(
             "goal_complete", "kanban_add",
             "kanban_move", "todo_add", "todo_done",
             "skill_save"
+        )
+        /** Personal padhai: inke baad is turn ki
+         *  web khoj/fetch peeche band, saamne
+         *  anumati dabbe se (runToolQuietly /
+         *  WebTools dekho). cronReadAllowed wale
+         *  iske upar bhi ginne jate hain. */
+        private val PERSONAL_READS = setOf(
+            "goal_list", "kanban_list",
+            "learning_search", "learning_list",
+            "list_files", "device_info",
+            "backup_list", "checkpoint_list",
+            "usage_report", "skill_list",
+            "self_test", "list_models",
+            "clipboard", "mcp_list",
+            "plugin_list", "bridge_check"
+        )
+        /** Ajnabi content laane wale auzaar: inke
+         *  natije ke baad pakki likhai anumati
+         *  dabbe se hi hogi. browser_/mcp__/
+         *  plugin__ upnaam se alag ginne jate
+         *  hain (runToolQuietly dekho). */
+        private val UNTRUSTED_CONTENT_TOOLS = setOf(
+            "web_search", "web_fetch",
+            "read_file", "search_files",
+            "screen_read", "screen_tap",
+            "screen_type", "screen_scroll",
+            "screen_global", "bridge_check",
+            "cloud_run", "terminal_run",
+            "process_output", "javascript_run",
+            "transcribe_file", "clipboard",
+            "delegate_task", "ask_models"
         )
         private const val MAX_META_TOOL_PER_TURN = 2
         /** Poore turn ki kul samay-seema (reply dekho). */

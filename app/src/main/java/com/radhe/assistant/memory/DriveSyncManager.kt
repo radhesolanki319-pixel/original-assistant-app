@@ -223,6 +223,16 @@ object DriveSyncManager {
     @Volatile
     private var sPendingConsentAction: String? = null
 
+    // Consent ke baad wale backup ke saath user ki
+    // "cloud backup kuchal do" wali pakki haan
+    // (forceOverwriteNewer) bhi bachi rahe — pehle
+    // consent retry use bhool jata tha aur backup
+    // phir "nayi cloud copy" par ruk jata tha,
+    // haan ke bawjud. Sirf pending "backup" ke
+    // saath jeeta hai; kaam uthte hi saaf.
+    @Volatile
+    private var sPendingConsentForceOverwrite = false
+
     // Ek user-tap par consent dabba sirf ek baar.
     // Consent OK ke baad bhi auth fail ho (anumati
     // turant wapas li gayi / file permission na
@@ -585,6 +595,7 @@ object DriveSyncManager {
                         ?: return
                     sAccountGeneration.incrementAndGet()
                     sPendingConsentAction = null
+                    sPendingConsentForceOverwrite = false
                     sConsentAttempts.set(0)
                     // Naya account = purane account ki
                     // file id aur sync samay bekaar hai.
@@ -611,7 +622,10 @@ object DriveSyncManager {
                 REQ_CONSENT -> {
                     val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
                     val pending = sPendingConsentAction
+                    val pendingForce =
+                        sPendingConsentForceOverwrite
                     sPendingConsentAction = null
+                    sPendingConsentForceOverwrite = false
                     if (resultCode == Activity.RESULT_OK &&
                         email.isNotBlank()
                     ) {
@@ -621,7 +635,9 @@ object DriveSyncManager {
                         when (pending) {
                             "backup" -> manualBackupNow(
                                 activity,
-                                userInitiated = false
+                                userInitiated = false,
+                                forceOverwriteNewer =
+                                    pendingForce
                             )
                             "restore" -> startRestore(
                                 activity, email,
@@ -691,11 +707,17 @@ object DriveSyncManager {
                         // check use na roke.
                         val pending = sPendingConsentAction
                         if (pending != null) {
+                            val pendingForce =
+                                sPendingConsentForceOverwrite
                             sPendingConsentAction = null
+                            sPendingConsentForceOverwrite =
+                                false
                             when (pending) {
                                 "backup" -> manualBackupNow(
                                     activity,
-                                    userInitiated = false
+                                    userInitiated = false,
+                                    forceOverwriteNewer =
+                                        pendingForce
                                 )
                                 "restore" -> startRestore(
                                     activity, email,
@@ -886,7 +908,12 @@ object DriveSyncManager {
         activity: Activity,
         email: String,
         consentIntent: Intent?,
-        pendingAction: String?
+        pendingAction: String?,
+        // null = pehle se rakhi haan waise hi rahe
+        // (authorize wala raasta pending kaam ko
+        // dobara yahi laata hai); asal backup se
+        // aayi haan yahi bandhti hai.
+        forceOverwriteNewer: Boolean? = null
     ) {
         if (sConsentAttempts.get() >= 1) {
             // Ek baar dabba dikh chuka, phir bhi auth
@@ -894,6 +921,7 @@ object DriveSyncManager {
             // User khud Backup Now/Restore dabaye toh
             // ginati nayi hogi.
             sPendingConsentAction = null
+            sPendingConsentForceOverwrite = false
             setStatus(
                 activity,
                 "Drive permission ek baar maang li, " +
@@ -904,6 +932,12 @@ object DriveSyncManager {
             return
         }
         sPendingConsentAction = pendingAction
+        if (pendingAction != "backup") {
+            sPendingConsentForceOverwrite = false
+        } else if (forceOverwriteNewer != null) {
+            sPendingConsentForceOverwrite =
+                forceOverwriteNewer
+        }
         setStatus(
             activity, "Drive permission phir chahiye..."
         )
@@ -982,6 +1016,7 @@ object DriveSyncManager {
         }
         sAccountGeneration.incrementAndGet()
         sPendingConsentAction = null
+        sPendingConsentForceOverwrite = false
         sConsentAttempts.set(0)
         try {
             prefs(activity).edit()
@@ -1131,12 +1166,16 @@ object DriveSyncManager {
             } catch (consent: ConsentNeededException) {
                 launchConsent(
                     activity, email,
-                    consent.consentIntent, "backup"
+                    consent.consentIntent, "backup",
+                    forceOverwriteNewer
                 )
             } catch (auth: HttpAuthException) {
                 // Taaza token par bhi anumati nahi —
                 // consent dabba hi raasta hai.
-                launchConsent(activity, email, null, "backup")
+                launchConsent(
+                    activity, email, null, "backup",
+                    forceOverwriteNewer
+                )
             } catch (error: Throwable) {
                 setStatus(
                     activity, "Upload fail: " + errText(error)

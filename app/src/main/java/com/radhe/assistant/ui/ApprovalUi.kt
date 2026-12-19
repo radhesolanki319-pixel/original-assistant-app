@@ -10,6 +10,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * Mitane/badlane wala dabba dikhao, tap-through jaal
+ * ke saath: upar koi aur window (overlay) ho toh
+ * dabbe par tap nahi lagega — overlay ke peeche se
+ * "Remove/Delete/Clear" dabwana (tapjacking) band.
+ * ApprovalUi wale dabbo me yahi jaal pehle se hai;
+ * yeh unhi ka saanjha roop hai.
+ */
+internal fun AlertDialog.Builder.showTapGuarded(): AlertDialog {
+    val dialog = show()
+    try {
+        dialog.window?.decorView
+            ?.filterTouchesWhenObscured = true
+        dialog.getButton(
+            android.content.DialogInterface.BUTTON_POSITIVE
+        )?.filterTouchesWhenObscured = true
+    } catch (ignored: Throwable) {
+    }
+    return dialog
+}
+
+/**
  * Anumati dabba, sirf saamne wali (resumed) screen se.
  *
  * Pehle handler ChatActivity ke bante hi lag jata tha aur band

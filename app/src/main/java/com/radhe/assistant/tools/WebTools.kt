@@ -112,6 +112,21 @@ class WebTools {
             subagentTaintSeen = true
         }
 
+        // Saamne wale turn me bhi ajnabi content
+        // (web/file/browser/screen/bridge aadi ka
+        // natija) aa chuka hai kya. Uske baad pakki
+        // likhai bina anumati dabbe ke nahi hogi
+        // aur peeche wala review bhi nahi chalega
+        // — subagent-taint wala hi jaal, seedhe
+        // auzaar natije par bhi (AssistantAgent).
+        @Volatile
+        var untrustedContentSeen: Boolean = false
+            private set
+
+        fun markUntrustedContent() {
+            untrustedContentSeen = true
+        }
+
         @Synchronized
         fun allowSearchResults(urls: List<String>) {
             for (u in urls) {
@@ -349,6 +364,28 @@ class WebTools {
                 return@withContext "query hadd se lambi hai " +
                     "($MAX_QUERY_CHARS akshar seema) — chhoti karke khojo."
             }
+            // Saamne wale turn me personal padhai ke
+            // baad khoj anumati dabbe se hi hogi,
+            // poori query dikha kar: padha data
+            // query me bhar kar bahar na jaye bina
+            // user ke dekhe. Haan yaad nahi rakhi
+            // jati — har query alag hai. Dabba na
+            // khul sake toh khoj band.
+            if (scope != null && !scope.background &&
+                scope.personalReadSeen
+            ) {
+                if (!ApprovalGate.canRequest() ||
+                    !ApprovalGate.request(
+                        "Permission needed",
+                        "Personal jaankari padhne ke " +
+                            "baad web khoj:\n" + query,
+                        toolKey = null
+                    )
+                ) {
+                    return@withContext "User ne anumati " +
+                        "nahi di, isliye web khoj nahi hui."
+                }
+            }
             try {
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 var results = try {
@@ -444,6 +481,27 @@ class WebTools {
                     "kaam me diya gaya ho ya khoj natijon " +
                     "me aaya ho — yeh link nahi khulega: " +
                     shownUrl
+            }
+            // Saamne wale turn me personal padhai ke
+            // baad page anumati dabbe se hi khulega,
+            // poora pata dikha kar (kata/redacted
+            // roop nahi — query/path hi exfil ka
+            // raasta hai). Haan yaad nahi rakhi
+            // jati. Dabba na khul sake toh band.
+            if (scope != null && !scope.background &&
+                scope.personalReadSeen
+            ) {
+                if (!ApprovalGate.canRequest() ||
+                    !ApprovalGate.request(
+                        "Permission needed",
+                        "Personal jaankari padhne ke " +
+                            "baad web page:\n" + url,
+                        toolKey = null
+                    )
+                ) {
+                    return@withContext "User ne anumati " +
+                        "nahi di, isliye web page nahi khula."
+                }
             }
             try {
                 val (code, html, contentType) = get(url)

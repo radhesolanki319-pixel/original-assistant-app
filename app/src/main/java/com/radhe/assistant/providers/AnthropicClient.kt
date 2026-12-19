@@ -348,7 +348,8 @@ class AnthropicClient : ModelClient {
                             ""
                         } else {
                             boundedErrorPreview(
-                                responseBody, 8_192
+                                responseBody, 8_192,
+                                call = call
                             )
                         }
                     } catch (ignored: Throwable) {
@@ -1557,9 +1558,20 @@ class AnthropicClient : ModelClient {
             fields["type"] = JsonPrimitive(type)
             when (type) {
                 "text" -> {
-                    val full = (base?.get("text")
-                        .primitiveContent() ?: "") +
-                        raw.deltaText.toString()
+                    val baseText = base?.get("text")
+                        .primitiveContent() ?: ""
+                    val delta = raw.deltaText.toString()
+                    // Kuch proxy delta me poora text
+                    // phir se bhej dete hain (base se
+                    // shuru) — base+delta jodne par
+                    // wahi hissa dohra ho jata tha.
+                    val full = if (baseText.isNotEmpty() &&
+                        delta.startsWith(baseText)
+                    ) {
+                        delta
+                    } else {
+                        baseText + delta
+                    }
                     // Khaali text block wapas bhejne par
                     // server 400 deta hai; chhod do.
                     if (full.isEmpty()) continue
@@ -1573,9 +1585,19 @@ class AnthropicClient : ModelClient {
                     }
                 }
                 "thinking" -> {
-                    val full = (base?.get("thinking")
-                        .primitiveContent() ?: "") +
-                        raw.deltaText.toString()
+                    val baseText = base?.get("thinking")
+                        .primitiveContent() ?: ""
+                    val delta = raw.deltaText.toString()
+                    // Text wala hi jaal: delta poora
+                    // thinking phir se laaye (base se
+                    // shuru) toh dohra nahi jodega.
+                    val full = if (baseText.isNotEmpty() &&
+                        delta.startsWith(baseText)
+                    ) {
+                        delta
+                    } else {
+                        baseText + delta
+                    }
                     val signature = raw.signature
                         ?: base?.get("signature")
                             .primitiveContent()

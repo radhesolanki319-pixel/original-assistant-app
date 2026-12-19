@@ -1368,7 +1368,10 @@ class SettingsStore(context: Context) {
     var discordLastMessageId: String
         get() = prefs.getString(KEY_DISCORD_LAST, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_DISCORD_LAST, value.trim().take(128)).apply()
+            // commit, apply nahi: cursor turn se pehle
+            // started-nishan hai; process mare toh bhi
+            // wahi message dohra turn nahi chalega.
+            prefs.edit().putString(KEY_DISCORD_LAST, value.trim().take(128)).commit()
         }
 
     /**
@@ -1554,7 +1557,8 @@ class SettingsStore(context: Context) {
     var slackLastTs: String
         get() = prefs.getString(KEY_SLACK_LAST, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_SLACK_LAST, value.trim().take(128)).apply()
+            // Discord wala hi niyam: commit, apply nahi.
+            prefs.edit().putString(KEY_SLACK_LAST, value.trim().take(128)).commit()
         }
 
     /** Discord wala hi nishan — khaali channel ka pehla

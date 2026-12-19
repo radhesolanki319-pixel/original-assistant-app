@@ -173,7 +173,9 @@ object WhatsAppGateway {
             // jaanch ke baad bheed sirf malik ki apni ho
             // sakti hai); kul scan ki seema ajnabi bheed
             // par ab bhi hai.
-            val (mine, truncated) = parseIncoming(body, owner)
+            val (mine, truncated) = parseIncoming(
+                body, owner, settings.whatsappPhoneNumberId
+            )
             if (mine.isEmpty()) {
                 // Ajnabi/status: chup ignore. Scan seema
                 // paar hui ho toh peeche malik ka message
@@ -412,7 +414,8 @@ object WhatsAppGateway {
      */
     private fun parseIncoming(
         body: String,
-        owner: String
+        owner: String,
+        phoneNumberId: String
     ): Pair<List<Incoming>, Boolean> {
         val out = mutableListOf<Incoming>()
         val root = JSONObject(body)
@@ -425,6 +428,22 @@ object WhatsAppGateway {
             for (j in 0 until changes.length()) {
                 val value = changes.optJSONObject(j)
                     ?.optJSONObject("value") ?: continue
+                // Sirf apne number par aaya message:
+                // ek hi app secret/webhook dusre number
+                // ki khabar bhi la sakta hai — woh change
+                // poora ignore, warna jawab apne number
+                // se jata aur turn ajnabi number ki baat
+                // par chalta. Phone id khaali ho toh
+                // agent aage waise bhi nahi chalta
+                // (503 wala jaal), isliye waha parse
+                // sirf "text hai kya" jaanch ke liye hai.
+                if (phoneNumberId.isNotBlank() &&
+                    value.optJSONObject("metadata")
+                        ?.optString("phone_number_id", "") !=
+                        phoneNumberId
+                ) {
+                    continue
+                }
                 val messages = value.optJSONArray("messages") ?: continue
                 for (k in 0 until messages.length()) {
                     if (++scanned > MAX_SCAN) return out to true

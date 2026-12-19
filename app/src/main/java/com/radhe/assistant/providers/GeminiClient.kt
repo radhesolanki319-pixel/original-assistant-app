@@ -373,7 +373,8 @@ class GeminiClient(
                             ""
                         } else {
                             boundedErrorPreview(
-                                response.body, 8_192
+                                response.body, 8_192,
+                                call = call
                             )
                         }
                     } catch (ignored: Throwable) {

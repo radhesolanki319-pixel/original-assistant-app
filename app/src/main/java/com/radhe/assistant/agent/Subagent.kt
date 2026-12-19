@@ -93,7 +93,7 @@ private val SUBAGENT_PERSONAL_READS = setOf(
     "list_files", "device_info", "backup_list",
     "checkpoint_list", "usage_report",
     "self_test", "list_models", "clipboard",
-    "mcp_list", "plugin_list"
+    "mcp_list", "plugin_list", "bridge_check"
 )
 
 /** Subagent ke andar ka taint nishan (turn-scope se
@@ -577,6 +577,17 @@ class DelegateTaskTool(
             }
             if (name in SUBAGENT_PERSONAL_READS) {
                 subScope.markPersonalRead()
+                // Natija asal turn ko jayega: waha
+                // bhi personal padhai ka nishan
+                // lagega, warna asal model padha
+                // data web query/pate me bhar kar
+                // bahar bhej sakta tha.
+                try {
+                    currentCoroutineContext()[
+                        WebTools.TurnScope
+                    ]?.markPersonalRead()
+                } catch (ignored: Throwable) {
+                }
             }
             if (tool.needsApproval) {
                 if (!ApprovalGate.canRequest()) {

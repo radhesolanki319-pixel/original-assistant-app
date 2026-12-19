@@ -233,7 +233,13 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         val model: String,
         val text: String,
         val routeProblem: Boolean,
-        val primaryDead: Boolean
+        val primaryDead: Boolean,
+        // Safal call par khaali jawab aaya kya.
+        // Galti par bana khaali text isse alag
+        // hai — safety-block/deterministic
+        // galti khaali-jawab wale niyam se dusre
+        // dimag par nahi jayegi.
+        val blankSuccess: Boolean
     )
 
     private class CollectResult(
@@ -272,6 +278,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             async {
                 var routeProblem = false
                 var primaryDead = false
+                var failed = false
                 val text = try {
                     askOne(
                         client, primary, model, question,
@@ -282,6 +289,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
+                    failed = true
                     // §345 wala niyam yaha bhi: retry
                     // ke baad 5xx/network atke toh dusra
                     // dimag aazmayega — pehle MoA wahi
@@ -303,13 +311,22 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                     primaryDead = isRouteProblem(lower)
                     ""
                 }
-                // Khaali jawab (timeout/khaali stream)
-                // bhi dusre dimag layak hai —
-                // §345 me chat/aux par yahi niyam hai.
+                // Sirf safal call ka khaali jawab
+                // dusre dimag layak hai — §345 me
+                // chat/aux par yahi niyam hai. Galti
+                // par text khaali banta hai, par
+                // safety-block/deterministic galti
+                // usi khaali niyam se dusre dimag
+                // par nahi jayegi; raasta/asthaayi
+                // galti upar wali pehchan se hi
+                // jayegi.
                 CollectOne(
                     model, text,
-                    routeProblem || text.isBlank(),
-                    primaryDead
+                    routeProblem ||
+                        (!failed && text.isBlank()),
+                    primaryDead,
+                    blankSuccess = !failed &&
+                        text.isBlank()
                 )
             }
         }.map { it.await() }
@@ -320,7 +337,9 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             // poora primary dimag mara nahi mana
             // jayega — synthesis wahi se chalegi (§397).
             results.isNotEmpty() &&
-                results.all { it.primaryDead || it.text.isBlank() } &&
+                results.all {
+                    it.primaryDead || it.blankSuccess
+                } &&
                 results.any { it.primaryDead }
         )
     }
