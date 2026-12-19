@@ -1152,7 +1152,27 @@ async function handlePairClaim(req, res) {
       error: "Code nahi mila ya samay khatam. Jenna me naya code banao.",
     });
   }
-  pairings.delete(hash); // ek baar hi
+  // Jawab raaste me kat jaye toh code mar chuka hota
+  // tha aur chaabi kho jati thi (asal me hua:
+  // IncompleteRead, code consumed). Isliye pehle
+  // claim ke baad 2 minute grace: wahi IP wahi code
+  // dobara claim karke wahi chaabi le sakta hai.
+  // Dusra IP grace me bhi nahi le payega; grace
+  // khatam hote hi entry sweeper se mit jati hai.
+  if (entry.claimedAt) {
+    if (entry.claimedIp === ip &&
+        now - entry.claimedAt < 120_000) {
+      return sendJson(res, 200,
+        { ok: true, chaabi: entry.chaabi });
+    }
+    return sendJson(res, 404, {
+      ok: false,
+      error: "Code nahi mila ya samay khatam. Jenna me naya code banao.",
+    });
+  }
+  entry.claimedAt = now;
+  entry.claimedIp = ip;
+  entry.expiresAt = Math.min(entry.expiresAt, now + 120_000);
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 
