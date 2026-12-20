@@ -141,6 +141,17 @@ let replyReservedReaders = 0;
 // mil hi nahi sakta) band kar deti thi. Bache 8
 // slot unhi chhoti body ke liye.
 let commonDoorBridgeReaders = 0;
+// §476: taaza-poll (par 30-min sthapit nahi)
+// kamre ke door reader reserved pool me saste
+// tier par — restart ke pehle 30 minute me
+// 2 IP x 8 trickle aam pool ka door sub-cap
+// (16) bhar kar Muse ki asal maang band kar
+// deti thi, Jenna poll kar rahi ho tab bhi.
+// Sasta tier kul 8 / per-IP 2 bandha hai, taaki
+// nakli-poll farm ack/reply ke aakhri slot
+// na chhoo sake.
+let cheapDoorReaders = 0;
+const cheapDoorByIp = new Map();
 // §474: reply reader byte-stock — ginati cap thi,
 // byte cap nahi: 26-32 trickle reply x 3MB =
 // ~96MB buffer + concat/parse spike, 512MB box
@@ -1310,7 +1321,9 @@ const commandLookupTimes = []; // {t, ip}
 // (prune/sweeper/cap) ghat-ti hai; sweeper har
 // minute asal ginati se mila bhi deta hai.
 let commandDoneBytes = 0;
-const COMMAND_DONE_MAX_BYTES = 64_000_000;
+// §476: 64MB -> 32MB (neeche bridge wala
+// hi hisaab — kul stock box se bada tha).
+const COMMAND_DONE_MAX_BYTES = 32_000_000;
 function deleteCommand(room, id) {
   const c = room.commands && room.commands.get(id);
   if (c && c.state === "done") {
@@ -1637,7 +1650,15 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // burst 12MB asal bade jawab sambhalta hai,
   // sustained 1MB/s/IP aur kul 24MB/s (sthapit
   // reserve -7MB tak) baadh bandhta hai.
-  if (httpIngressBucket(ip).tokens < 0 ||
+  // §476: per-IP gate par sthapit chhoot —
+  // sajha CGNAT IP par dusra 8 nakli reply
+  // reader bucket ko -12MB farsh par bandh
+  // kar sthapit Jenna ki ack/reply poora
+  // chakkar 429 deta tha (§465 wala hi jaal,
+  // ingress per-IP par bacha tha). Kul gate
+  // sthapit par waisa hi hai.
+  if ((!established &&
+        httpIngressBucket(ip).tokens < 0) ||
       httpGlobalIngressBucket() <
         (established ? -7_000_000 : 0)) {
     return Promise.reject(readerCapError());
@@ -1678,12 +1699,19 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // Pair claim ki pehchan body ke code me hai —
   // woh aam pool me hi rahega, uski suraksha
   // neeche wala sub-cap hai.
+  // §476: reserved per-IP cap par sthapit
+  // headroom (+2) — sajha CGNAT IP par dusra
+  // 3 trickle reserved reader bhar de toh
+  // sthapit Jenna reserve me ghus hi nahi
+  // pati thi, aam pool bhara ho toh 429.
   const useReserved = reserved &&
     (kind !== "reply" || established ||
       replyReservedReaders < 10) &&
     (established || reservedReaders < 28) &&
     (reservedReadersByIp.get(ip) || 0) <
-      MAX_RESERVED_READERS_PER_IP;
+      (established
+        ? MAX_RESERVED_READERS_PER_IP + 2
+        : MAX_RESERVED_READERS_PER_IP);
   // §468: cap kind par nahi, sthapit pehchan
   // par hai. Pehle bina-sthapit ack bhi poora
   // 32 cap pata tha: aam pool 24 bhara ho toh
@@ -1713,6 +1741,8 @@ function readBody(req, limit, reserved, deadlineMs, kind,
     !established && kind !== undefined &&
     kind !== "pair-register" &&
     kind !== "pair-claim";
+  const cheapDoor = useReserved &&
+    kind === "door-cheap";
   const pairRegister = !useReserved &&
     !established && kind === "pair-register";
   const pairClaim = !useReserved &&
@@ -1736,6 +1766,8 @@ function readBody(req, limit, reserved, deadlineMs, kind,
         (pairRegisterByIp.get(ip) || 0) >= 1)) ||
       (pairClaim && (pairClaimReaders >= 4 ||
         (pairClaimByIp.get(ip) || 0) >= 1)) ||
+      (cheapDoor && (cheapDoorReaders >= 8 ||
+        (cheapDoorByIp.get(ip) || 0) >= 2)) ||
       (replyReserve > 0 &&
         replyReaderBytes + replyReserve >
           (established ? 32_000_000 : 24_000_000))) {
@@ -1745,6 +1777,11 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
   if (commonDoorBridge) commonDoorBridgeReaders++;
+  if (cheapDoor) {
+    cheapDoorReaders++;
+    cheapDoorByIp.set(ip,
+      (cheapDoorByIp.get(ip) || 0) + 1);
+  }
   if (pairRegister) {
     pairRegisterReaders++;
     pairRegisterByIp.set(ip,
@@ -1772,6 +1809,13 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
       if (commonDoorBridge) commonDoorBridgeReaders--;
+      if (cheapDoor) {
+        cheapDoorReaders--;
+        const cn =
+          (cheapDoorByIp.get(ip) || 1) - 1;
+        if (cn <= 0) cheapDoorByIp.delete(ip);
+        else cheapDoorByIp.set(ip, cn);
+      }
       if (pairRegister) {
         pairRegisterReaders--;
         const pn =
@@ -2745,8 +2789,16 @@ async function handleDoor(req, res, url) {
     // pehle maloom hai — 30-minute poll-itihaas
     // wala sthapit kamra reserved pool se padhega
     // (reply wala bartav), baaki aam pool + sub-cap.
+    // §476: taaza poll wala kamra (restart ke
+    // pehle 30 minute samet) saste reserved
+    // tier par padhega — upar cheapDoor wala
+    // jaal. Sthapit pehchan (byte gate chhoot
+    // aadi) sirf 30-min wale ko hi milegi.
+    const doorCheap = !doorEstablished &&
+      roomPolled(room);
     body = await readBody(req, MAX_BODY,
-      doorEstablished, BODY_MS, "door",
+      doorEstablished || doorCheap, BODY_MS,
+      doorCheap ? "door-cheap" : "door",
       doorEstablished);
   } catch (e) {
     room.pending--;
@@ -3168,8 +3220,15 @@ async function handlePairRegister(req, res) {
   // nahi — har kharab body par 400 ki jagah
   // ReferenceError se 500 milta tha.
   try {
+    // §476: deadline 2s -> 750ms — register
+    // rate 30/min/IP x 2s hold = ek slot
+    // lagatar per IP, sirf 4 IP pehli pairing
+    // (restart ke baad wali samet) hamesha
+    // band kar dete the. Body ~20 byte hai,
+    // header ke saath hi aati hai; 750ms par
+    // 11 IP chahiye honge.
     data = JSON.parse(await readBody(
-      req, 4096, registerExempt, 2000,
+      req, 4096, registerExempt, 750,
       "pair-register", registerExempt));
   } catch (e) {
     if (isReaderCap(e)) {
@@ -3382,7 +3441,7 @@ async function handlePairClaim(req, res) {
   const claimEstablished = pairClaimIpEstablished(ip);
   try {
     data = JSON.parse(await readBody(
-      req, 4096, claimEstablished, 2000,
+      req, 4096, claimEstablished, 750,
       "pair-claim", claimEstablished));
   }
   catch (e) {
@@ -3531,7 +3590,12 @@ const BRIDGE_RECENT_MS = 60 * 60_000;
 // saaf karta hai. Mita message dedupe se bhi gaya
 // (ring/TTL eviction jaisa hi bartav), readUpTo
 // peeche nahi jata.
-const BRIDGE_MAX_BYTES = 64_000_000;
+// §476: 64MB -> 32MB — har subsystem ki
+// seema alag bandhi thi, jod 512MB box se
+// paar ja sakta tha (done 64 + bridge 64 +
+// writable 40+40 + reply stock 32...). Asal
+// istemal ek kamra, kuch MB hi hai.
+const BRIDGE_MAX_BYTES = 32_000_000;
 let bridgeBytes = 0;
 // Ek IP ke itne hi surakshit kamre: usse zyada hon
 // toh us IP ke sabse purane surakshit kamre
@@ -5116,9 +5180,11 @@ server.on("upgrade", (req, socket, head) => {
     // upgrade churn asal SSH upgrade ko 429
     // deta tha. Per-IP seema waisi hi.
     const liveRoom = termuxRooms.get(tombHash);
+    const termuxKnown =
+      !!((tombT && tombT.expiresAt > Date.now()) ||
+        (liveRoom && termuxEstablished(liveRoom)));
     if (!rateAllow(upgradeTimes, ip, 120, 6000,
-        !!((tombT && tombT.expiresAt > Date.now()) ||
-          (liveRoom && termuxEstablished(liveRoom))))) {
+        termuxKnown)) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }
@@ -5129,8 +5195,14 @@ server.on("upgrade", (req, socket, head) => {
     // rukta, isliye cap sirf latke socket gin-ta hai.
     const kind = url.pathname === "/termux/connect"
       ? "idle" : "waiting";
-    if (termuxIpCount(ip, kind) >= 8 ||
-        termuxPairedIpCount(ip) >= 8 ||
+    // §476: per-IP socket cap par sthapit/
+    // tombstone headroom (+4) — sajha CGNAT
+    // IP par dusra 8 nakli idle socket latka
+    // de toh asal phone ka reconnect upgrade
+    // par hi 429 khata tha, tunnel band.
+    const termuxIpCap = termuxKnown ? 12 : 8;
+    if (termuxIpCount(ip, kind) >= termuxIpCap ||
+        termuxPairedIpCount(ip) >= termuxIpCap ||
         termuxPaired.size >= 128) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
@@ -5396,9 +5468,14 @@ server.on("upgrade", (req, socket, head) => {
           room.paired >= 2 ||
           termuxPairedIpCount(a._termuxIp) >= 8 ||
           termuxPairedIpCount(b._termuxIp) >= 8 ||
+          // §476: reserve-band per-IP sub-cap
+          // par sthapit headroom (4 -> 8) —
+          // CGNAT sajha IP wala jaal, upar wala.
           (termuxPaired.size >= 118 &&
-            (termuxPairedIpCount(a._termuxIp) >= 4 ||
-             termuxPairedIpCount(b._termuxIp) >= 4))) {
+            (termuxPairedIpCount(a._termuxIp) >=
+               (termuxEstablished(room) ? 8 : 4) ||
+             termuxPairedIpCount(b._termuxIp) >=
+               (termuxEstablished(room) ? 8 : 4)))) {
         const idleCapNow = termuxEstablished(room)
           ? 64 : 56;
         if (!a.destroyed && room.idle.length < 8 &&
@@ -5609,7 +5686,8 @@ server.on("upgrade", (req, socket, head) => {
         // hai) — ek IP poora reserve nahi lega.
         if (totalIdle >= idleCap ||
             (totalIdle >= 56 &&
-             termuxIpCount(ip, "idle") >= 4)) {
+             termuxIpCount(ip, "idle") >=
+               (termuxEstablished(room) ? 8 : 4))) {
           return socket.destroy();
         }
       }
@@ -5673,7 +5751,8 @@ server.on("upgrade", (req, socket, head) => {
       else if (room.waiting.length >= 4 ||
         termuxTotalCount("waiting") >= waitingCap ||
         (termuxTotalCount("waiting") >= 56 &&
-         termuxIpCount(ip, "waiting") >= 2)) {
+         termuxIpCount(ip, "waiting") >=
+           (termuxEstablished(room) ? 4 : 2))) {
         // Waiting socket bina seema latkaye ja sakte
         // the — FD/memory bharne par poora relay
         // (pairing+door+tunnel ek hi) gir sakta tha.

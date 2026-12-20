@@ -1280,6 +1280,18 @@ object DiscordGateway {
                                 }
                             }
                         } catch (ignored: Throwable) {
+                            // §476: roles fetch throw
+                            // kare (network/parse) toh
+                            // bhi fail-closed — pehle
+                            // catch khaali tha, galat
+                            // "private" faisla 5 minute
+                            // cache reh kar jawab/pair
+                            // code public channel me
+                            // leak kar sakta tha.
+                            if (viewRoleIds.isNotEmpty()) {
+                                roleCanView = true
+                            }
+                            adminRole = true
                         }
                         lastError = savedError
                         lastFailKind = savedKind

@@ -792,7 +792,15 @@ object MuseRelayClient {
         // kamre me kabhi nahi jayega.
         if (gen != generation) return
         val id = request.optString("id")
-        if (id.isBlank()) return
+        // §476: id par lambai seema — bada id
+        // persistedSeen me ghus kar relay-seen
+        // file loader ki seema (256KB/200 akshar)
+        // se paar kar deta tha; restart par poora
+        // dedup gayab, side-effect dohra chal
+        // sakta tha. Aisi maang chalegi hi nahi,
+        // ack bhi nahi (relay asal id hi bhejta
+        // hai, woh chhoti hoti hai).
+        if (id.isBlank() || id.length > 200) return
         // Galti par cache hone wala jawab pehle se
         // taiyaar: entry ghusne ke baad kuch bhi gire
         // toh entry null (chal raha) hamesha ke liye

@@ -2863,9 +2863,23 @@ object MuseDoorServer {
                 val body = conn.inputStream.use { input ->
                     val buf = java.io.ByteArrayOutputStream()
                     val chunk = ByteArray(16_384)
+                    // §476: kul deadline bhi — sirf
+                    // per-read timeout par slow-drip
+                    // jawab thread + "downloading"
+                    // haalat hamesha atka sakta tha.
+                    val apiDeadline =
+                        System.currentTimeMillis() +
+                            60_000L
                     while (true) {
                         val n = input.read(chunk)
                         if (n < 0) break
+                        if (System.currentTimeMillis() >
+                            apiDeadline
+                        ) {
+                            throw java.io.IOException(
+                                "api-too-slow"
+                            )
+                        }
                         buf.write(chunk, 0, n)
                         if (buf.size() > 1_000_000) {
                             throw java.io.IOException(
@@ -2920,8 +2934,21 @@ object MuseDoorServer {
                 // asset size (+slack) ya 1.2GB chhat,
                 // 30 minute kul seema, jagah pehle
                 // jaanchi hui.
+                // §476: 1.2GB chhat har haal me —
+                // pehle size report hone par asset
+                // apni chhat khud tay kar deta tha
+                // (bada/compromised asset Download
+                // me saari khaali jagah bhar sakta
+                // tha).
+                if (apkSize > 1_200_000_000L) {
+                    updateState = "failed:too-big"
+                    return@Thread
+                }
                 val byteCap = if (apkSize > 0L) {
-                    apkSize + 1_000_000L
+                    minOf(
+                        apkSize + 1_000_000L,
+                        1_200_000_000L
+                    )
                 } else {
                     1_200_000_000L
                 }
@@ -3031,14 +3058,31 @@ object MuseDoorServer {
             } catch (ignored: Throwable) {
                 updateState = "failed:network"
             }
-        }.apply { isDaemon = true }.start()
-        return JSONObject().put("ok", true)
-            .put("state", "downloading")
+        }.apply {
+            isDaemon = true
+            // §476: thread start fail ho toh
+            // "downloading" restart tak atka
+            // rehta tha, agla update kabhi
+            // shuru hi nahi hota tha.
+            try {
+                start()
+            } catch (ignored: Throwable) {
+                updateState = "failed:thread"
+            }
+        }
+        return JSONObject()
+            .put("ok", updateState == "downloading")
+            .put("state", updateState)
             .put(
                 "note",
-                "Naya APK peeche utar raha hai — " +
-                    "update_status se dekho, taiyaar " +
-                    "ho toh install bolo."
+                if (updateState == "downloading") {
+                    "Naya APK peeche utar raha hai — " +
+                        "update_status se dekho, " +
+                        "taiyaar ho toh install bolo."
+                } else {
+                    "Update shuru nahi ho paya — " +
+                        "dobara koshish karo."
+                }
             )
     }
 

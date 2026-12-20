@@ -25644,3 +25644,91 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §476 Do-agent audit jaal 10 (2026-12-21 raat, 01:03 run)
+
+Android 4 + relay 6 jaal band, design/boli/persona achhuta:
+- **Discord private fail-open:** roles fetch
+  throw kare (network/parse) toh catch khaali
+  tha — galat "private" faisla 5 minute cache
+  reh kar jawab/pair code public channel me
+  leak kar sakta tha. Ab throw par bhi
+  fail-closed public (§467 wala niyam).
+- **Door update chhat:** asset size report ho
+  toh 1.2GB chhat lagu hi nahi thi — bada/
+  compromised asset apni chhat khud tay karke
+  Download me khaali jagah bhar sakta tha.
+  Ab chhat har haal me, usse bada asset mana.
+  API body read par kul 60s deadline bhi
+  (slow-drip "downloading" atka deta tha).
+- **Relay id lambai:** bada request id
+  persisted dedup file ko loader-seema se
+  paar kar deta tha — restart par poora dedup
+  gayab, side-effect dohra chal sakta tha.
+  200 akshar se bada id ab chalega hi nahi.
+- **Update thread fail:** thread start throw
+  kare toh "downloading" restart tak atka
+  rehta tha. Ab fail par haalat saaf, dobara
+  koshish ho sakti hai.
+- **Relay pair deadline:** register rate
+  30/min x 2s hold = ek slot lagatar per IP;
+  sirf 4 IP pehli pairing (restart ke baad
+  wali samet) hamesha band kar dete the.
+  Deadline 750ms — ab 11 IP chahiye.
+- **Relay CGNAT headroom:** per-IP ingress
+  gate aur reserved per-IP cap par sthapit
+  chhoot/headroom nahi tha — sajha IP par
+  dusra nakli reader bhar kar sthapit Jenna
+  ki ack/reply 429 deta tha. Dono band.
+- **Relay door sasta tier:** restart ke pehle
+  30 minute door reader aam pool me tha;
+  2 IP x 8 trickle Muse ki asal maang band
+  kar deti thi, Jenna poll kar rahi ho tab
+  bhi. Taaza-poll kamra ab reserved pool ke
+  saste tier (kul 8/per-IP 2) par padhega.
+- **Relay termux headroom:** per-IP socket
+  cap aur reserve sub-cap par sthapit/
+  tombstone headroom nahi tha — sajha CGNAT
+  IP par nakli idle socket asal phone ka
+  reconnect band kar dete the. Sab par
+  headroom, kul cap waisi hi.
+- **Relay store aakar:** done-jawab aur bridge
+  store 64MB+64MB — subsystem seemaon ka jod
+  512MB box se paar ja sakta tha. Dono 32MB
+  (asal istemal ek kamra, kuch MB).
+
+Jaanch: saari 108 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1513 class, sirf purani
+warning. Relay node --check saaf; smoke
+healthz 200, bina-chaabi bridge 401, kharab
+pair-register 400. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§476 agle ek-saath
+build me jayenge. Android gehra audit is
+baar bhi adhura raha (providers/tools hisse
+band karne pade) — agle run me wahi pehle.
+Bache jaal: kul ingress/egress bucket
+farsh-pin (sthapit gate -7MB, karz farsh
+-8MB — aggregate bucket wala jaal), plain
+keep-alive socket stock (CF ke peeche),
+sasta-chhoot aggregate bucket, bridge
+readUpTo client-saboot (protocol), bridge
+pehli-baar kamra band (fairness), plugin/
+MCP enqueue DNS raasta (phone test), pong
+data-kataar peeche, Jobs HATAO confirm
+(UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.
