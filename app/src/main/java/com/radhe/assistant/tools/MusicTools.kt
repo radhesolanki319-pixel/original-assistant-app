@@ -301,7 +301,18 @@ class MusicControlTool(
             when (val action = actionOf(argsJson)) {
                 "now_playing" -> {
                     resetRunState()
-                    nowPlaying()
+                    // §478: padhna bhi revoke/ghadi
+                    // jaanch se guzre — pehle kataar
+                    // (instanceGate) me intezaar ke
+                    // beech darwaza band/chaabi badal
+                    // jaye toh bhi gaane ka naam band
+                    // darwaze wale ko chala jata tha.
+                    // Baaki action wala hi niyam.
+                    if (fireAllowed(500L)) {
+                        nowPlaying()
+                    } else {
+                        deadlineMessage()
+                    }
                 }
                 "play", "pause", "toggle", "next",
                 "previous", "open_lark",

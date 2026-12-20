@@ -109,6 +109,15 @@ private const val MAX_VISITED = 20_000
 // seema — laakhon chhoti entry wala zip bhi CPU nahi khayega.
 private const val MAX_SEEN_ENTRIES = 10_000
 
+// §478: ek entry ke naam ki seema. Local header me
+// naam 64K akshar tak ho sakta hai aur allowed naam
+// seenPaths me jama rehte hain — 5,000 entry x lambe
+// naam memory phula kar OOM kar sakte the (zip file
+// ki 116 MB seema ke andar bhi). Asal backup raaste
+// isse kahin chhote hain; seema paar = peek dabba
+// band, restore poora roka — dono ek hi jaanch.
+private const val MAX_ENTRY_NAME_CHARS = 2_048
+
 // Anumati dabbe ke liye cron/MCP file padhne ki seema:
 // restore-legal sabse badi cron suchi (200 kaam x 4000
 // akshar prompt) isse andar hai. Isse badi file dabbe
@@ -2415,10 +2424,15 @@ class BackupRestoreTool(private val context: Context) : Tool {
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (++seen > MAX_SEEN_ENTRIES) {
+                if (++seen > MAX_SEEN_ENTRIES ||
+                    entry.name.length >
+                    MAX_ENTRY_NAME_CHARS
+                ) {
                     // Restore yaha poora rukta hai —
                     // dabbe me aadhi suchi dikha kar
-                    // haan nahi hogi.
+                    // haan nahi hogi. Naam-seema
+                    // (§478) bhi wahi: restore bhi
+                    // wahi rokta hai.
                     overflow = true
                     break
                 }
@@ -2841,6 +2855,18 @@ class BackupRestoreTool(private val context: Context) : Tool {
                             throw IllegalStateException(
                                 "backup me hadd se zyada file hain " +
                                     "— restore roka gaya"
+                            )
+                        }
+                        // §478: naam-seema peek wali hi —
+                        // lambe naam seenPaths me jama
+                        // hokar memory phula sakte the.
+                        if (entry.name.length >
+                            MAX_ENTRY_NAME_CHARS
+                        ) {
+                            throw IllegalStateException(
+                                "backup me hadd se lamba " +
+                                    "file naam hai — restore " +
+                                    "roka gaya"
                             )
                         }
                         // Peek wala hi aakar — dabbe me jo

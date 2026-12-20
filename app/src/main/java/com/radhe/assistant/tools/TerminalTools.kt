@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.SecretGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -1294,7 +1295,20 @@ object ProcessRegistry {
             } else {
                 "pura, exit code ${entry.exitCodeOrNull() ?: "?"}"
             }
-            "#${entry.id} [$state] ${PromptFence.strip(entry.command.take(80))}"
+            // §478: scrub poori command par, kataav
+            // se PEHLE — pehle take(80) ke baad agent
+            // loop ka scrub seema par kata token
+            // pakad hi nahi pata tha, aur command ki
+            // newline suchi me nakli entry bana deti
+            // thi. Ab rahasya kata, kataar ek, fir
+            // kataav. (describe() dabbe ke liye asal
+            // command waisa hi dikhata hai — woh user
+            // ke saamne hai, model ko nahi jata.)
+            val shown = PromptFence.strip(
+                SecretGuard.scrub(entry.command)
+                    .replace(Regex("\\s+"), " ")
+            ).take(80)
+            "#${entry.id} [$state] $shown"
         }
     }
 

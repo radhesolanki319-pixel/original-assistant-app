@@ -25797,3 +25797,55 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §478 Do-agent audit jaal 7 (2026-12-21 raat, 02:03 run)
+
+Android 4 + relay 3 jaal band, design/boli/persona achhuta:
+- **process_list scrub:** command pehle take(80) hoti thi,
+  seema par kata rahasya scrub se nikal jata tha aur newline
+  nakli entry banati thi. Ab poori command scrub + whitespace
+  ek kataar, fir take(80).
+- **ZIP entry-naam OOM:** restore/peek me lambe entry-naam
+  seenPaths me jama hokar memory phula sakte the. Naam seema
+  2048, paar = peek band / restore roka, ek hi jaanch.
+- **SSE depth-dropped cap:** teh-seema paar phenke tukde kul
+  stream seema me gin-te hi nahi the — bina seema bandwidth/
+  CPU. Kul phenka 2M akshar paar = IOException.
+- **now_playing revoke:** kataar intezaar ke beech darwaza
+  band/chaabi badal jaye toh bhi gaane ka naam chala jata
+  tha. Ab baaki action wala fireAllowed niyam.
+- **Relay kul bucket farsh-pin:** farsh -8MB aur sthapit gate
+  -7MB ke beech pin par asal Jenna bhi 429 khati thi. Farsh
+  gate par (-7MB); bina-sthapit pehle katega waisa hi.
+- **Relay keep-alive socket stock:** jawab ke baad khaali
+  socket kisi cap me nahi gin-te the, maxConnections bhar
+  sakta tha. Khaali socket cap 128, sabse purana band; busy
+  poll/waiter kabhi nahi chhoota.
+- **Relay pong kataar:** backlog 64KB paar har pong phenka
+  jata tha, sehatmand pair timeout par kat jata tha. 64KB
+  phenkna hata, 1MB cap waisa hi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1513 class, sirf purani warning. Relay
+node --check saaf. git diff --check saaf. Local commit sirf
+is kaam ki fileon ka, push/APK nahi — §381–§478 agle
+ek-saath build me jayenge.
+Bache jaal: approval summary per-site newline (kendriya
+strip nahi — asal command dikhna imaandari hai), restore
+snapshot byte-seema (rollback raasta tolna hoga), login
+JSON depth guard, SmartMemoryBackup ZIP entry-naam,
+sasta-chhoot aggregate bucket (sthapit band hone ka khatra,
+chhoda), bridge readUpTo client-saboot (protocol), bridge
+pehli-baar kamra band (fairness), plugin/MCP enqueue DNS
+raasta (phone test), Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch, download parent-pin HTTP ke baad.
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426 background-
+music + §470 file darwaza phone proof. 'Sab chalta hai'
+proof se pehle nahi.

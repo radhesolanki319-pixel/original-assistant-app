@@ -1453,6 +1453,16 @@ class SseReassemblingInputStream(
     // hai (kharab tukde wala purana bartav).
     private var scanDropped = false
 
+    // §478: phenke gaye (teh-seema paar) tukdo ki
+    // kul ginati. Woh client tak jate hi nahi, isliye
+    // client ki kul stream seema (MAX_STREAM_TOTAL)
+    // unhe gin hi nahi pati thi — server baar-baar
+    // gehre tukde bhej kar bina seema bandwidth/CPU
+    // kha sakta tha, turn sirf ghadi par rukta tha.
+    // Kul phenka data pending-seema se bada ho toh
+    // wahi IOException jo bade pending par aata hai.
+    private var droppedCharsTotal = 0L
+
     private fun resetScan() {
         scanDepth = 0
         scanInString = false
@@ -1549,10 +1559,23 @@ class SseReassemblingInputStream(
     private fun flushPending() {
         // Teh-seema paar wala tukda phenko, bhejo
         // mat (scanDropped dekho).
-        if (!scanDropped) {
-            pendingData?.let {
-                emit("data: " + it.toString())
+        if (scanDropped) {
+            droppedCharsTotal +=
+                pendingData?.length ?: 0
+            pendingData = null
+            resetScan()
+            if (droppedCharsTotal >
+                MAX_PENDING_DATA_CHARS
+            ) {
+                throw IOException(
+                    "SSE data seema se bada hai " +
+                        "($MAX_PENDING_DATA_CHARS akshar)"
+                )
             }
+            return
+        }
+        pendingData?.let {
+            emit("data: " + it.toString())
         }
         pendingData = null
         resetScan()

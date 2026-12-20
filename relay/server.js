@@ -293,16 +293,29 @@ function chargeHttpBytes(ip, n, ingress) {
   // 40MB neeche dhakel deta tha aur sthapit
   // poll/lookup/replay bhi 429 khate the. Reserve
   // tabhi bachta hai jab karz usse neeche na jaye.
+  // §478: farsh -8MB, sthapit gate -7MB — beech
+  // ka 1MB hi farsh-pin tha: kul bucket -8MB par
+  // bandha rahe (lagatar charge > bharav) toh
+  // asal sthapit Jenna bhi har gate par 429
+  // khati thi, reserve usi ke liye hote hue bhi.
+  // Sthapit farm aur asal Jenna kul bucket par
+  // alag pehchane hi nahi ja sakte, isliye farsh
+  // gate par hi (-7MB): pin ho bhi jaye toh
+  // sthapit raasta band nahi hoga, bina-sthapit
+  // 0 wale gate par pehle katega waisa hi.
+  // Sthapit farm per-IP bucket/rate/reader cap
+  // se bandha hai; kul bucket ka kaam bina-
+  // sthapit ko rokna + karz seema hai.
   if (ingress) {
     // §469: ingress egress-reserve ko nahi khayega.
     const ib = httpIngressBucket(ip);
     ib.tokens = Math.max(-12_000_000, ib.tokens - n);
     httpGlobalIngressBucket();
-    httpGlobalIngressTokens = Math.max(-8_000_000,
+    httpGlobalIngressTokens = Math.max(-7_000_000,
       httpGlobalIngressTokens - n);
     return;
   }
-  httpGlobalTokens = Math.max(-8_000_000,
+  httpGlobalTokens = Math.max(-7_000_000,
     httpGlobalTokens - n);
 }
 // §454: kul HTTP egress bucket (burst 48MB,
@@ -1209,6 +1222,33 @@ function trackBigResponse(res, bodyLen) {
     try {
       if (other.socket) other.socket.destroy();
     } catch (e) {}
+  }
+}
+// §478: plain keep-alive socket stock — jawab
+// ke baad khaali baithe socket kisi subsystem
+// cap me gin-te hi nahi the (poller/waiting/
+// reader/termux sab busy socket bandhte hain).
+// CF ke peeche per-IP raw cap band hai (§409),
+// isliye kai IP ek sasta jawab le kar socket
+// keep-alive par latka dein (5s ke andar taaza
+// maang se ghadi bhi taaza) toh 1024
+// maxConnections bhar kar asal Jenna ka naya
+// TCP hi drop hota tha. Khaali socket kul 128
+// par bandhe: paar ho toh sabse purana khaali
+// band — busy (poll/waiter/reader) socket
+// kabhi nahi chhoota, asal client khaali
+// socket band hone par khud reconnect kar
+// lega, sthapit raasta band nahi hoga.
+const idleHttpSockets = new Set();
+function noteIdleHttpSocket(sock) {
+  if (!sock || sock.destroyed) return;
+  idleHttpSockets.delete(sock);
+  idleHttpSockets.add(sock);
+  while (idleHttpSockets.size > 128) {
+    const oldest =
+      idleHttpSockets.values().next().value;
+    idleHttpSockets.delete(oldest);
+    try { oldest.destroy(); } catch (e) {}
   }
 }
 // §475: HTTP pipelining stock — §473 ne bade
@@ -4368,6 +4408,25 @@ const server = http.createServer(async (req, res) => {
       try { sock.destroy(); } catch (e) {}
       return;
     }
+    // §478: khaali-stock ginati (upar) — maang
+    // chalte samay socket busy hai, jawab khatam
+    // par hi khaali ginega. Pipelined agli maang
+    // pehle ghus jaye toh busy ginati use khaali
+    // suchi me jaane hi nahi degi.
+    idleHttpSockets.delete(sock);
+    sock._busyReqs = (sock._busyReqs || 0) + 1;
+    let busyDone = false;
+    const busyRelease = () => {
+      if (busyDone) return;
+      busyDone = true;
+      sock._busyReqs = Math.max(
+        0, (sock._busyReqs || 1) - 1);
+      if (sock._busyReqs === 0) {
+        noteIdleHttpSocket(sock);
+      }
+    };
+    res.once("finish", busyRelease);
+    res.once("close", busyRelease);
     // §468: kharab URL parse par 500 milta tha,
     // woh bhi bina rate ginati ke — ajnabi
     // raaste wala hi bucket (misc) gin kar 400
@@ -4977,9 +5036,15 @@ function wsDecode(socket, onData, onClose, room) {
     // ~7.5MB tak ghus sakte hain, reserve
     // isiliye 8MB rakha hai (svikaar kinara).
     globalByteTokens =
-      Math.max(-8_000_000, globalByteTokens);
+      Math.max(-7_000_000, globalByteTokens);
     // §467: HTTP wala hi jaal — farsh -8MB,
     // gate -8MB kabhi trip hi nahi hota tha.
+    // §478: HTTP wala hi farsh-pin yaha bhi tha
+    // (farsh -8MB, sthapit pause-gate -7MB) —
+    // farsh gate par, warna pin par asal SSH
+    // pause me atka rehta tha. Bina-sthapit
+    // +8MB par pehle rukega waisa hi; farm
+    // per-socket/per-IP bucket se bandha hai.
     const byteFloor = room &&
         termuxEstablished(room)
       ? -7_000_000 : 8_000_000;
@@ -5109,12 +5174,21 @@ function wsDecode(socket, onData, onClose, room) {
         // (socket band nahi — data backlog wala
         // sehatmand pair na mare; backlog ghate
         // hi agla pong jayega).
+        // §478: woh chhodna hi jaal tha — data
+        // kataar 64KB paar latki rahe (slow reader,
+        // trickle drain) toh har ping ka pong
+        // phenka jata tha aur dusri taraf zinda-
+        // jaanch timeout par sehatmand pair kat
+        // jata tha, jabki pong adhiktam 127 byte
+        // hai aur ping budget (burst 100, bharav
+        // 10/s) use bandhe hue hai — stock me
+        // uska hissa na ke barabar hai, asal stock
+        // data ka hai jo forward cap bandhta hai.
+        // Pong kataar me lagega, backlog ghate hi
+        // jayega; 1MB cap waisa hi sakht hai.
         if (socket.writableLength > 1_048_576) {
           socket.destroy();
           return onClose && onClose();
-        }
-        if (socket.writableLength > 65_536) {
-          continue;
         }
         socket.write(wsFrame(payload, 10)); continue;
       }
@@ -5134,6 +5208,9 @@ function wsFrame(payload, op) {
 }
 server.on("upgrade", (req, socket, head) => {
   try {
+    // §478: upgrade socket termux cap me ginega,
+    // khaali keep-alive stock me nahi.
+    idleHttpSockets.delete(socket);
     const ip = clientIp(req);
     // §468: kharab URL / galat token-key-raasta
     // rate ginati se pehle hi kat jata tha —
@@ -5354,12 +5431,11 @@ server.on("upgrade", (req, socket, head) => {
                   1_048_576) {
                 sock.destroy(); return;
               }
-              // §473: idle pong bhi wahi stock jaal
-              // (upar paired wala) — 64KB paar latka
-              // ho toh pong chhodo, socket zinda.
-              if (sock.writableLength > 65_536) {
-                continue;
-              }
+              // §478: idle pong bhi paired wala hi
+              // niyam — 64KB par phenkne se zinda-
+              // jaanch marti thi, pong budget se
+              // bandha chhota frame hai (upar).
+              // 1MB cap waisa hi hai.
               let payload = frame.subarray(
                 off, off + len);
               if (masked) {
@@ -5815,6 +5891,12 @@ server.maxConnections = 1024;
 // waha CF apni seema lagata hai.
 const rawConnByIp = new Map();
 server.on("connection", (socket) => {
+  // §478: band socket khaali-stock suchi se
+  // hate (CF wala raasta bhi — suchi wahi
+  // sabse zyada kaam ki hai).
+  socket.once("close", () => {
+    idleHttpSockets.delete(socket);
+  });
   if (process.env.TRUST_CF_IP === "1") return;
   const ip = normalizeIp(socket.remoteAddress || "?");
   const n = (rawConnByIp.get(ip) || 0) + 1;
