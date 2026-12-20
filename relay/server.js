@@ -6032,6 +6032,19 @@ server.on("upgrade", (req, socket, head) => {
       }
       send101();
       if (w) {
+        // §482: waiting ke samay jama data pair ko
+        // wapas — handler hata kar unshift, warna
+        // SSH banner/frame kho jata tha.
+        if (w.socket._waitingData) {
+          w.socket.removeListener(
+            "data", w.socket._waitingData);
+          w.socket._waitingData = null;
+          const buf = w.socket._waitingBuf;
+          w.socket._waitingBuf = null;
+          if (buf && buf.length) {
+            w.socket.unshift(buf);
+          }
+        }
         w.send101(); pair(socket, w.socket, false);
       }
       else {
@@ -6100,6 +6113,22 @@ server.on("upgrade", (req, socket, head) => {
         };
         socket.on("close", dropWaiting);
         socket.on("error", dropWaiting);
+        // §482: waiting socket par data handler hi
+        // nahi tha — pair tak data kernel/Node
+        // buffer me bina ginati jama hota tha
+        // (64 socket x MBs). Idle wala 64KB cap
+        // yaha bhi; asal SSH banner kuch byte ka
+        // hota hai. Jama data pair par unshift.
+        socket._waitingBuf = Buffer.alloc(0);
+        socket._waitingData = (chunk) => {
+          if (socket._waitingBuf.length +
+              chunk.length > 65536) {
+            socket.destroy(); return;
+          }
+          socket._waitingBuf = Buffer.concat(
+            [socket._waitingBuf, chunk]);
+        };
+        socket.on("data", socket._waitingData);
         // Half-open mari entry 25s timer tak cap
         // me na gine (§384, idle wala hi jaal).
         socket.on("end", socket._termuxEndDrop);

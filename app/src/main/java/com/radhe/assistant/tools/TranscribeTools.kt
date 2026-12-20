@@ -373,6 +373,21 @@ class TranscribeFileTool(
                                 "bahar hai, mana hai."
                             source = null; ext = ""
                         }
+                        // §482: rahasya-jaisi file
+                        // (credentials.mp3/api-token.wav)
+                        // provider ko upload nahi hogi —
+                        // read_file wala hi hard-block.
+                        secretLikePath(
+                            Workspace(context)
+                                .relative(resolved)
+                        ) || secretLikePath(
+                            path.trim().trimStart('/')
+                        ) -> {
+                            fileError = "Yeh rahasya-jaisi " +
+                                "file hai, suraksha ke " +
+                                "liye awaaz-likhai mana hai."
+                            source = null; ext = ""
+                        }
                         !resolved.isFile -> {
                             fileError = "File nahi mili: " +
                                 PromptFence.strip(path)
@@ -566,6 +581,16 @@ class TranscribeFileTool(
             } else {
                 val file = Workspace(context).resolve(path)
                     ?: return@withContext "File workspace ke bahar hai, mana hai."
+                if (secretLikePath(
+                        Workspace(context).relative(file)
+                    ) || secretLikePath(
+                        path.trim().trimStart('/')
+                    )
+                ) {
+                    return@withContext "Yeh rahasya-jaisi " +
+                        "file hai, suraksha ke liye " +
+                        "awaaz-likhai mana hai."
+                }
                 if (!file.isFile) {
                     return@withContext "File nahi mili: ${PromptFence.strip(path)}"
                 }

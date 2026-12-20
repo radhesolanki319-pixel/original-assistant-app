@@ -1247,17 +1247,26 @@ object DiscordGateway {
                                         continue
                                     }
                                     seenRoleIds.add(roleId)
-                                    // §467: bot ka managed
-                                    // role sirf bot ke paas
-                                    // hota hai — uska VIEW
-                                    // overwrite leak nahi.
-                                    // Baaki role VIEW =
-                                    // saare sadasya dekh
-                                    // sakte hain, public.
+                                    // §467/§482: sirf apne
+                                    // bot ka managed role
+                                    // (tags.bot_id == apni
+                                    // id) leak nahi. Booster/
+                                    // Twitch/YouTube aur dusre
+                                    // bot ke managed role
+                                    // saikdo sadasyo ke paas
+                                    // hote hain — unka VIEW
+                                    // public hi hai, warna
+                                    // pairing code/jawab
+                                    // sabko dikhta tha.
+                                    val ownBotRole =
+                                        botUserId.isNotBlank() &&
+                                            role.optJSONObject(
+                                                "tags"
+                                            )?.optString(
+                                                "bot_id", ""
+                                            ) == botUserId
                                     if (roleId in viewRoleIds &&
-                                        !role.optBoolean(
-                                            "managed", false
-                                        )
+                                        !ownBotRole
                                     ) {
                                         roleCanView = true
                                     }

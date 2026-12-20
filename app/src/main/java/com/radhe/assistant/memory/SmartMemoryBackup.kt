@@ -5986,7 +5986,29 @@ object SmartMemoryBackup {
     ): Int {
         val lower = name.lowercase()
         val magic = archiveMagic(bytes)
-        val zipLike = magic == "zip" || listOf(
+        // §482: aage stub/junk wala renamed zip
+        // (data.bin) shuru-magic se nikal jata tha —
+        // andar dabaa .env/key backup+Drive par chala
+        // jata tha. File me kahin bhi ZIP nishan
+        // (PK\x03\x04 / PK\x05\x06) mile toh dabba
+        // maano; scan na ho sake toh UNSCANNABLE
+        // (skip), kabhi CLEAN nahi.
+        fun hasZipMark(): Boolean {
+            var i = 0
+            while (i + 3 < bytes.size) {
+                if (bytes[i] == 0x50.toByte() &&
+                    bytes[i + 1] == 0x4B.toByte() &&
+                    ((bytes[i + 2] == 0x03.toByte() &&
+                        bytes[i + 3] == 0x04.toByte()) ||
+                        (bytes[i + 2] == 0x05.toByte() &&
+                            bytes[i + 3] == 0x06.toByte()))
+                ) return true
+                i++
+            }
+            return false
+        }
+        val zipLike = magic == "zip" || hasZipMark() ||
+            listOf(
             ".zip", ".jar", ".apk", ".aar", ".epub",
             ".docx", ".xlsx", ".pptx", ".odt", ".ods",
             ".odp"

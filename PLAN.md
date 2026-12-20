@@ -26047,3 +26047,54 @@ termux waiting-socket data cap (low).
 brain key/Google login, LAN door faisla, §426 background-
 music + §470 file darwaza phone proof. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §482 Do-agent audit jaal 4 (2026-12-21 raat, 04:03 run)
+
+Android 3 + relay 1 jaal band, design/boli/persona achhuta:
+- **Renamed prepended zip:** aage stub/junk wala zip
+  data.bin naam se shuru-magic se nikal jata tha —
+  andar dabaa .env/key backup+Drive par ja sakta tha.
+  File me kahin bhi ZIP nishan mile toh dabba maano;
+  scan na ho sake toh UNSCANNABLE (skip), CLEAN kabhi nahi.
+- **Discord managed role:** booster/Twitch/YouTube aur
+  dusre bot ke managed role bhi "sirf bot" maan liye
+  jate the — aisa channel private samajh kar pairing
+  code/jawab saikdo sadasyo ko dikh sakta tha. Ab sirf
+  tags.bot_id == apni bot id wala role chhootta hai.
+- **Secret guard transcribe/patch/rollback:**
+  credentials.mp3 provider ko upload ho sakta tha;
+  patch old_text jawab secret par oracle the aur
+  checkpoint copy masoom naam par rollback hokar
+  read_file se padhi ja sakti thi. Teeno par
+  read_file wala hard-block.
+- **Relay termux waiting data cap:** waiting socket
+  par data handler hi nahi tha — pair tak data bina
+  ginati buffer me jama hota tha. Idle wala 64KB cap
+  yaha bhi; jama data pair par unshift (banner bacha).
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 1513 class, sirf purani warning.
+Relay node --check saaf. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§482 agle ek-saath build me jayenge.
+Bache jaal (audit top se): enrich scan poori-chat
+String OOM, Drive backup orphan tmp, sasta-chhoot
+aggregate bucket, bridge readUpTo client-saboot
+(protocol), bridge pehli-baar kamra band, chhote
+jawab writable-stock, ScreenControl childCount seema,
+MCP http token chetaavni, MuseDoor secret-naam
+(passphrase/seed-phrase/jks.bak), subagent cancel
+ensureActive, JSON teh bache site, SessionStore
+poora-content load, Anthropic cache-write premium,
+Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST, share-
+draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof,
+Jenna brain key/Google login, LAN door faisla, §426
+background-music + §470 file darwaza phone proof.
+'Sab chalta hai' proof se pehle nahi.

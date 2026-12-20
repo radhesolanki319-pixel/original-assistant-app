@@ -998,6 +998,21 @@ class CheckpointRollbackTool(
                 if (copy.length() > 2_000_000L) {
                     return@locked "Checkpoint hadd se bada hai, wapas nahi rakha."
                 }
+                // §482: rahasya-jaisi asal file ki
+                // checkpoint (naam me asal raasta hai)
+                // masoom naam par wapas rakhna mana —
+                // phir read_file use padh leta tha.
+                if (secretLikePath(copy.name) &&
+                    !secretLikePath(
+                        workspace.relative(target)
+                    ) && !secretLikePath(
+                        path.trim().trimStart('/')
+                    )
+                ) {
+                    return@locked "Yeh rahasya-jaisi " +
+                        "file ki copy hai, masoom naam " +
+                        "par wapas rakhna mana hai."
+                }
                 // Pin jaanch bachaav copy se pehle, taaki
                 // badli copy par koi side-effect na ho.
                 if (expectedHash != null &&
@@ -1224,6 +1239,18 @@ class PatchFileTool(
         }
         val file = workspace.resolve(path)
             ?: return@withContext "Raasta workspace ke bahar hai, mana hai: ${PromptFence.strip(path)}"
+        // §482: rahasya-jaisi file par patch mana —
+        // old_text ke teen alag jawab secret par
+        // oracle bante the, aur checkpoint copy
+        // masoom naam par rollback hokar padhi ja
+        // sakti thi. read_file wala hi hard-block.
+        if (secretLikePath(workspace.relative(file)) ||
+            secretLikePath(path.trim().trimStart('/'))
+        ) {
+            return@withContext "Yeh rahasya-jaisi file " +
+                "hai, suraksha ke liye patch mana hai: " +
+                PromptFence.strip(path)
+        }
         if (!file.isFile) return@withContext "File nahi mili: ${PromptFence.strip(path)}"
         if (file.length() > 2_000_000L) return@withContext "File bahut badi hai patch ke liye: ${PromptFence.strip(path)}"
         // Padh-badal-likh ek taale me: dusra tool beech me
