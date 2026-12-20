@@ -2385,11 +2385,23 @@ object SmartMemoryBackup {
             ) {
                 return false
             }
+            // Har key ki seema uske setter wali hi —
+            // pehle theme/mood/skin/model aadi restore
+            // se 32768 tak aakar purana chunav mita
+            // dete the, jabki setter seema paar par
+            // purana rakhta hai (§439-442 niyam).
             val cap = when (key) {
                 "provider_url" -> 2048
-                "bridge_repo" -> 256
+                "bridge_repo", "model", "aux_model",
+                "image_model", "transcription_model",
+                "video_model" -> 256
                 "persona_instruction" -> 2000
-                "wake_phrase" -> 64
+                "moa_models" -> 1024
+                "feed_topics" -> 160
+                "skin_id", "wake_phrase" -> 64
+                "provider_kind", "jenna_theme",
+                "jenna_mood", "avatar_look",
+                "voice_style" -> 32
                 else -> 32768
             }
             if (value.length > cap) return false

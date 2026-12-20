@@ -2444,6 +2444,13 @@ async function handlePairClaim(req, res) {
 // taaki jawab katne par retry dohra message na bane.
 // Text/token kabhi log nahi hota.
 const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch, readUpTo}
+// §443: sthapit bridge kamre ki pehchan ka
+// tombstone (poll/termux wala hi bartav) —
+// kamra evict ho toh firstMsg/coverage mit
+// jata tha aur lauta asal kamra phir shuru se
+// pehchan kamata tha. Sirf sthapit kamra,
+// umar aakhri message se 24 ghante.
+const bridgeTombstones = new Map();
 const bridgeSendTimes = []; // {t, ip}
 const bridgeReadTimes = []; // {t, ip}
 const BRIDGE_TTL_MS = 24 * 60 * 60_000;
@@ -2469,6 +2476,14 @@ let bridgeBytes = 0;
 // band nahi hoga, aur seema ke andar wala (asal)
 // kamra is raaste se kabhi nahi hatega.
 const BRIDGE_MAX_PROTECTED_PER_IP = 8;
+// §443: ek creator-IP ke itne hi kamre sthapit
+// chhoot/tier payenge. Pehle hadd hi nahi thi:
+// ek IP 256 nakli kamre bana kar (send rate
+// sirf kuch minute rokta tha) saare sthapit
+// kar sakta tha. Asal bridge kamra ek hai,
+// 8 kaafi margin hai; usse zyada wale aam
+// kataar me rahenge, band nahi honge.
+const BRIDGE_MAX_ESTABLISHED_PER_IP = 8;
 function bridgeRemoveFront(room) {
   const m = room.msgs.shift();
   if (!m) return null;
@@ -2479,17 +2494,114 @@ function bridgeRemoveFront(room) {
   return m;
 }
 function bridgeDeleteRoom(hash, room) {
+  // §443: mitne se pehle sthapit pehchan
+  // tombstone me bache (kamra abhi map me hai,
+  // per-IP rank ginati sahi rahegi).
+  noteBridgeTombstone(hash, room);
   bridgeBytes = Math.max(0,
     bridgeBytes - (room.bytes || 0));
   room.bytes = 0;
   bridgeRooms.delete(hash);
 }
 function bridgeRoomEstablishedRoom(room, now) {
+  // §443: pehle sirf firstMsg ki umar thi — ek
+  // message, 31 minute intezaar, dusra message,
+  // aur nakli kamra sthapit (kul rate chhoot +
+  // eviction tier). Ab coverage bhi: 10 minute
+  // me adhiktam ek gina message, kul 4, pehle
+  // message se 30 minute paar, aakhri message
+  // 24 ghante ke andar. Asal Anti-Kiwi baat-
+  // cheet aadhe ghante me phaili hoti hai;
+  // burst-bhar wala kamra aam kataar me rahega.
   return !!(room && room.everMsg &&
     room.firstMsgAt &&
+    (room.countedMsgs || 0) >= 4 &&
     now - room.firstMsgAt > 1_800_000 &&
     room.lastMsgAt &&
     now - room.lastMsgAt < 86_400_000);
+}
+// §443: sthapit chhoot per creator-IP bandhi —
+// us IP ke sabse purane (firstMsg kram) 8 kamre
+// hi sthapit manenge. Rank ek scan me, sort
+// nahi: yeh jaanch har bridge maang par rate
+// jaanch se pehle chalti hai, flood me bhi
+// sasti rehni chahiye.
+function bridgeRoomEstablishedCapped(room, now) {
+  if (!bridgeRoomEstablishedRoom(room, now)) {
+    return false;
+  }
+  const ip = room.creatorIp || "?";
+  let rank = 0;
+  let seenSelf = false;
+  for (const other of bridgeRooms.values()) {
+    if (other === room) { seenSelf = true; continue; }
+    if ((other.creatorIp || "?") !== ip) continue;
+    if (!bridgeRoomEstablishedRoom(other, now)) {
+      continue;
+    }
+    if (other.firstMsgAt < room.firstMsgAt ||
+        (other.firstMsgAt === room.firstMsgAt &&
+          (other.lastMsgAt < room.lastMsgAt ||
+            (other.lastMsgAt === room.lastMsgAt &&
+              !seenSelf)))) {
+      rank++;
+      if (rank >= BRIDGE_MAX_ESTABLISHED_PER_IP) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+// Enforce-cap ke liye wahi kram ek saath:
+// tier jaanch sort-comparator me baar-baar
+// chalti hai, wahan per-kamra scan mehenga
+// padega. Stable sort barabar samay par map
+// kram rakhta hai — rank wale kram jaisa hi.
+function bridgeEstablishedSet(now) {
+  const byIp = new Map();
+  for (const room of bridgeRooms.values()) {
+    if (!bridgeRoomEstablishedRoom(room, now)) {
+      continue;
+    }
+    const ip = room.creatorIp || "?";
+    if (!byIp.has(ip)) byIp.set(ip, []);
+    byIp.get(ip).push(room);
+  }
+  const set = new Set();
+  for (const list of byIp.values()) {
+    list.sort((a, b) =>
+      a.firstMsgAt - b.firstMsgAt ||
+      a.lastMsgAt - b.lastMsgAt);
+    for (const room of
+        list.slice(0, BRIDGE_MAX_ESTABLISHED_PER_IP)) {
+      set.add(room);
+    }
+  }
+  return set;
+}
+function noteBridgeTombstone(hash, room) {
+  const now = Date.now();
+  // Sirf asal me chhoot pa raha kamra: per-IP
+  // hadd se bahar wala nakli kamra tombstone
+  // se baad me chhoot nahi ghusayega.
+  if (!bridgeRoomEstablishedCapped(room, now)) {
+    return;
+  }
+  const expiresAt = room.lastMsgAt + 86_400_000;
+  if (expiresAt <= now) return;
+  const ip = room.creatorIp || "?";
+  bridgeTombstones.delete(hash);
+  // Asal bridge kamra ek hai — per-IP 4 aur
+  // kul 256 par fair kram (tombstoneMakeRoom),
+  // bheed asal pehchan nahi udayegi.
+  tombstoneMakeRoom(bridgeTombstones, ip, 256, 4);
+  bridgeTombstones.set(hash, {
+    firstMsgAt: room.firstMsgAt,
+    lastMsgAt: room.lastMsgAt,
+    countedMsgs: room.countedMsgs || 0,
+    lastCountedMsgAt: room.lastCountedMsgAt || 0,
+    creatorIp: ip, ip, expiresAt,
+  });
 }
 function bridgeEnforceCap() {
   if (bridgeBytes <= BRIDGE_MAX_BYTES) return;
@@ -2517,11 +2629,14 @@ function bridgeEnforceCap() {
       byIp.set(ip, (byIp.get(ip) || 0) +
         (room.bytes || 0));
     }
+    // §443: tier me bhi per-IP bandhi sthapit
+    // pehchan — ek IP ke 256 sthapit kamre
+    // asal bina-padha message nahi dabayenge.
+    const establishedSet = bridgeEstablishedSet(now);
     const tier = (room) => {
       const m = room.msgs[0];
       if (m.seq <= (room.readUpTo[m.to] || 0)) return 0;
-      return bridgeRoomEstablishedRoom(room, now)
-        ? 2 : 1;
+      return establishedSet.has(room) ? 2 : 1;
     };
     const cands = [...bridgeRooms.values()]
       .filter((room) => room.msgs.length > 0);
@@ -2590,12 +2705,13 @@ function bridgeRoomProtected(room, now) {
 // §441: ek message bhejhte hi hamesha ki chhoot
 // mil jati thi, aur inbox chhu-chhu kar kamra
 // bina message ke bhi zinda rakha ja sakta tha.
-// Ab pehla message 30 minute purana ho aur
-// aakhri message 24 ghante ke andar (message
-// TTL bhi 24h hai) tabhi sthapit. Lambe sannate
-// ke baad pehla message aam kataar me jayega —
-// woh store hote hi pehchan wapas (svikaar
-// kinara, poll wale jaisa).
+// §443: sirf umar bhi kaafi nahi thi — ab
+// coverage (4 gine message, 10-minute antar)
+// + per creator-IP hadd bhi hai, aur 24 ghante
+// se lambe sannate ke baad pehchan taaza shuru
+// hoti hai (ek message se purani pehchan wapas
+// nahi aati; inbox chhu kar kamra zinda rakhna
+// bhi ab pehchan nahi bachata).
 function bridgeRoomEstablished(req) {
   const m = /^Bearer\s+(.+)$/i.exec(
     req.headers.authorization || "");
@@ -2604,7 +2720,18 @@ function bridgeRoomEstablished(req) {
   const hash = crypto.createHash("sha256")
     .update(m[1].trim()).digest("hex");
   const room = bridgeRooms.get(hash);
-  return bridgeRoomEstablishedRoom(room, Date.now());
+  if (room) {
+    return bridgeRoomEstablishedCapped(room, Date.now());
+  }
+  // §443: evict hue sthapit kamre ka pehla send
+  // kamra banne se pehle rate jaanch khata hai —
+  // tombstone na dekha toh kul flood me woh
+  // send 429 kha kar kamra kabhi wapas banta hi
+  // nahi (poll §442 wala hi kinara). Tombstone
+  // sirf chhoot pa chuke kamre ko milta hai aur
+  // per-IP bandha hai, nayi kamzori nahi.
+  const tomb = bridgeTombstones.get(hash);
+  return !!(tomb && tomb.expiresAt > Date.now());
 }
 function bridgeRoom(req, create) {
   const m = /^Bearer\s+(.+)$/i.exec(
@@ -2640,6 +2767,16 @@ function bridgeRoom(req, create) {
         // hain — asal kamra taaza chhua hota hai).
         const byIp = new Map();
         for (const [h, r] of bridgeRooms) {
+          // §443: chalta send (inFlight) wala kamra
+          // is daur me bhi victim nahi banega —
+          // pehle woh protected ginati me aakar
+          // 8 ke paar wala sabse purana hone par
+          // evict ho sakta tha, message orphan
+          // kamre me 200 ke saath kho jata (§432
+          // ka niyam yahi tootta tha). Ginati me
+          // bhi nahi: woh asthayi hai, reader cap
+          // use pehle se bandhta hai.
+          if (r.inFlight) continue;
           if (!bridgeRoomProtected(r, now)) continue;
           const k = r.creatorIp || "?";
           if (!byIp.has(k)) byIp.set(k, []);
@@ -2673,9 +2810,31 @@ function bridgeRoom(req, create) {
     room = { msgs: [], byId: new Map(),
       seq: Date.now(), everMsg: false,
       firstMsgAt: 0, lastMsgAt: 0, inFlight: 0,
+      countedMsgs: 0, lastCountedMsgAt: 0,
       lastTouch: Date.now(), bytes: 0,
       creatorIp: clientIp(req),
       readUpTo: { anti: 0, kiwi: 0 } };
+    // §443: tombstone se sthapit pehchan wapas —
+    // chaabi wala hi yeh kamra bana sakta hai,
+    // pehchan usi ki hai. Tombstone ek baar
+    // kharch hota hai; kamra phir mare toh
+    // noteBridgeTombstone use phir likhega (umar
+    // aakhri message se bandhi hai, chhune se
+    // nahi badhegi). Creator-IP bhi wahi purana:
+    // per-IP hadd/byte-hissa naye pate se ghuma
+    // kar taaza nahi hoga.
+    const tomb = bridgeTombstones.get(hash);
+    if (tomb) {
+      bridgeTombstones.delete(hash);
+      if (tomb.expiresAt > Date.now()) {
+        room.everMsg = true;
+        room.firstMsgAt = tomb.firstMsgAt;
+        room.lastMsgAt = tomb.lastMsgAt;
+        room.countedMsgs = tomb.countedMsgs;
+        room.lastCountedMsgAt = tomb.lastCountedMsgAt;
+        room.creatorIp = tomb.creatorIp;
+      }
+    }
     bridgeRooms.set(hash, room);
   }
   if (room) {
@@ -2797,7 +2956,27 @@ async function handleBridgeSendInner(req, res, room) {
     msg.msg_id.length;
   room.msgs.push(msg);
   room.everMsg = true;
+  // §443: 24 ghante se lamba sannata = pehchan
+  // khatam. Pehle firstMsgAt hamesha rehta tha:
+  // inbox chhu-chhu kar khaali kamra zinda rakho,
+  // mahino baad ek message, aur sthapit chhoot
+  // turant wapas. Ab ghadi/coverage taaza shuru.
+  if (room.lastMsgAt &&
+      msg.storedAt - room.lastMsgAt >= 86_400_000) {
+    room.firstMsgAt = 0;
+    room.countedMsgs = 0;
+    room.lastCountedMsgAt = 0;
+  }
   if (!room.firstMsgAt) room.firstMsgAt = msg.storedAt;
+  // Coverage credit: 10 minute me ek gina
+  // message. Deduped retry yahan aata hi nahi
+  // (upar laut jata hai), isliye wahi message
+  // ghuma kar credit nahi banta.
+  if (!room.lastCountedMsgAt ||
+      msg.storedAt - room.lastCountedMsgAt >= 600_000) {
+    room.countedMsgs = (room.countedMsgs || 0) + 1;
+    room.lastCountedMsgAt = msg.storedAt;
+  }
   room.lastMsgAt = msg.storedAt;
   room.byId.set(key, msg);
   room.bytes = (room.bytes || 0) + msg.bytes;

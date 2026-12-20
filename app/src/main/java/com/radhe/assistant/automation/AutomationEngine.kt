@@ -357,18 +357,24 @@ object AutomationEngine {
         context: Context,
         tag: String
     ): Boolean {
-        val clean =
-            com.radhe.assistant.core.BoundedRead
-                .takeSafe(tag, 64)
-        if (clean.isBlank()) return false
+        // Kata tag milan nahi: do lambe tag jin ka
+        // pehla 64 akshar ek ho, dusri build ki
+        // khabar hamesha ke liye dab jati thi.
+        // Seema paar tag kabhi "khabar gayi" nahi.
+        val clean = tag.trim()
+        if (clean.isBlank() || clean.length > 64) {
+            return false
+        }
         return clean == memNotifiedBuild ||
             clean == prefsNotifiedBuild(context)
     }
 
     fun markBuildNotified(context: Context, tag: String) {
-        val clean =
-            com.radhe.assistant.core.BoundedRead
-                .takeSafe(tag, 64)
+        // Kata nishan save nahi — seema paar par
+        // purana nishan (prefs + yaad dono) waisa
+        // hi (§439 niyam).
+        val clean = tag.trim()
+        if (clean.isBlank() || clean.length > 64) return
         memNotifiedBuild = clean
         try {
             val committed = context.applicationContext
@@ -1190,9 +1196,11 @@ class UpdateCheckWorker(
             // nahi — par "khabar mil gayi" tabhi likho jab
             // bell me asal me jud gayi ho; warna agle din
             // phir koshish hogi, khabar khoyegi nahi.
-            // Nishan 64 akshar tak kat kar rakha jata hai,
-            // milan bhi utna hi — pehle lamba tag kabhi
-            // milta hi nahi tha, khabar roz dohra jati thi.
+            // Nishan kata nahi rakha jata: 64 se lamba
+            // tag seema paar hai, uska nishan lagta hi
+            // nahi (kata nishan dusri build ki khabar
+            // daba deta tha) — aise tag par khabar
+            // dohra sakti hai, yeh svikaar kinara hai.
             // Milan prefs YA yaad wale nishan se:
             // commit fail par prefs purana build
             // dikhata rehta tha aur khabar dohra

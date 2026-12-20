@@ -2148,11 +2148,21 @@ class SettingsStore(context: Context) {
      * haath nahi lagta.
      */
     var jennaTheme: String
-        get() = prefs.getString(KEY_JENNA_THEME, "") ?: ""
+        // Seema paar stored mulya (purana kata save /
+        // restore) kata theme bankar page tak nahi
+        // jayega — khaali matlab asal theme.
+        get() = (prefs.getString(KEY_JENNA_THEME, "") ?: "")
+            .takeIf { it.length <= 32 } ?: ""
         set(value) {
-            prefs.edit()
-                .putString(KEY_JENNA_THEME, value.trim().take(32))
-                .apply()
+            // Kata theme ajnabi mulya bankar purana
+            // chunav mita deta tha — seema paar par
+            // purana theme waisa hi (§439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 32) {
+                prefs.edit()
+                    .putString(KEY_JENNA_THEME, clean)
+                    .apply()
+            }
         }
 
     /** Battery saver (app ki chamak kam); stored chunav bacha rehta hai. */
@@ -2586,9 +2596,21 @@ class SettingsStore(context: Context) {
 
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String
-        get() = prefs.getString(KEY_JENNA_MOOD, "normal") ?: "normal"
+        // Seema paar stored mulya kata mood bankar
+        // page/prompt tak nahi jayega — normal.
+        get() = (prefs.getString(KEY_JENNA_MOOD, "normal")
+            ?: "normal").takeIf { it.length <= 32 }
+            ?: "normal"
         set(value) {
-            prefs.edit().putString(KEY_JENNA_MOOD, value.trim().take(32)).apply()
+            // Kata mood ajnabi mulya bankar purana
+            // mood mita deta tha — seema paar par
+            // purana mood waisa hi (§439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 32) {
+                prefs.edit()
+                    .putString(KEY_JENNA_MOOD, clean)
+                    .apply()
+            }
         }
 
     /** Bridge mailbox repo (owner/repo); khaali = asal jenna-bridge. */
@@ -2640,8 +2662,20 @@ class SettingsStore(context: Context) {
 
     /** Skin ka naam (Phase 9); khaali = asal dark. */
     var skinId: String
-        get() = prefs.getString(KEY_SKIN, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_SKIN, value.trim().take(64)).apply() }
+        // Seema paar stored mulya kata skin bankar
+        // screen tak nahi jayega — khaali = asal dark.
+        get() = (prefs.getString(KEY_SKIN, "") ?: "")
+            .takeIf { it.length <= 64 } ?: ""
+        set(value) {
+            // Kata skin ajnabi mulya bankar purana
+            // chunav mita deta tha — seema paar par
+            // purani skin waisi hi (§439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 64) {
+                prefs.edit()
+                    .putString(KEY_SKIN, clean).apply()
+            }
+        }
 
     // ---- Rahasya mitana / badalna (sirf user ke dabane par) ----
     // Khaali save purana rakhta hai (pakka niyam) — isliye

@@ -23411,3 +23411,55 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §443 Do-agent audit jaal (2026-12-20)
+User ki saaf haan ('Haan, Jenna ka code
+aage badhao', 2026-12-20 08:27 IST) ke baad
+ruka hua kaam pura hua. Design/boli achhuta.
+
+Relay (bridge sthapit pehchan):
+- Sthapit pehchan ke liye coverage bhi:
+  10 minute antar par 4 gine message, pehla
+  message 30 minute purana, aakhri 24 ghante
+  ke andar — ek message + intezaar se nakli
+  kamra sthapit nahi hoga.
+- Sthapit chhoot per creator-IP bandhi
+  (sabse purane 8 kamre), enforce-cap tier
+  me bhi wahi bandhi pehchan.
+- Sthapit kamre ka tombstone: evict hone par
+  pehchan 24 ghante (aakhri message se)
+  bachi rehti hai, per-IP 4 / kul 256 fair
+  kram; lauta kamra pehchan wapas pata hai,
+  creator-IP purana hi rehta hai.
+- 24 ghante se lamba sannata = pehchan
+  khatam, ghadi/coverage taaza shuru.
+- Chalta send (inFlight) wala kamra room-cap
+  eviction me victim nahi, message orphan
+  kamre me nahi khoyega.
+
+Android:
+- Update-khabar nishan: kata tag milan/save
+  band — 64 se lamba tag seema paar, dusri
+  build ki khabar nahi dabegi.
+- jennaTheme/jennaMood/skinId setter kataav
+  band: seema paar par purana chunav waisa
+  hi; reader seema paar stored mulya ko
+  asal/default par rakhta hai.
+- Backup restore har key ki seema setter
+  wali hi (model 256, moa 1024, feed 160,
+  skin/wake 64, theme/mood/avatar/voice 32)
+  — restore purana chunav nahi mitayega.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1482 class. Relay
+node --check saaf; local smoke healthz 200,
+bridge send-inbox 200 pass.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§443 agle ek-saath
+build me jayenge.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
