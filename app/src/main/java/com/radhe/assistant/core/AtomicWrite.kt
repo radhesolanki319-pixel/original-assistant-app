@@ -83,7 +83,18 @@ object AtomicWrite {
             // symlink par kabhi nahi likhta).
             val staleBefore = System.currentTimeMillis() - 3_600_000L
             try {
-                parent.listFiles()?.forEach { stale ->
+                // §465: listFiles poora folder memory me
+                // laata tha (parent workspace root bhi ho
+                // sakta hai). Streaming, scan seema-band;
+                // seema paar ki purani tmp agli likhai par
+                // phir jaanchi jayegi.
+                var scanned = 0
+                java.nio.file.Files.newDirectoryStream(
+                    parent.toPath()
+                ).use { entries ->
+                  for (entry in entries) {
+                    if (++scanned > 20_000) break
+                    val stale = entry.toFile()
                     try {
                         if (stale.isFile &&
                             stale.name.startsWith(".jenna-tmp-") &&
@@ -94,6 +105,7 @@ object AtomicWrite {
                         }
                     } catch (ignored: Throwable) {
                     }
+                  }
                 }
             } catch (ignored: Throwable) {
             }

@@ -5254,14 +5254,26 @@ object SmartMemoryBackup {
                         journal.toPath()
                     )
                 ) {
-                    val lines = journal.readLines(
-                        Charsets.UTF_8
-                    )
-                    if ("complete" in lines) {
+                    // §465: BackupTools wala hi niyam —
+                    // poora journal memory me nahi, do
+                    // streaming pass.
+                    var complete = false
+                    journal.bufferedReader(Charsets.UTF_8)
+                        .useLines { seq ->
+                            for (line in seq) {
+                                if (line == "complete") {
+                                    complete = true
+                                    break
+                                }
+                            }
+                        }
+                    if (complete) {
                         dir.deleteRecursively()
                         continue
                     }
-                    for (line in lines) {
+                    journal.bufferedReader(Charsets.UTF_8)
+                        .useLines { seq ->
+                    for (line in seq) {
                         val parts = line.split('\t')
                         when (parts.getOrNull(0)) {
                             "file" -> if (parts.size == 3) {
@@ -5323,6 +5335,7 @@ object SmartMemoryBackup {
                             }
                         }
                     }
+                        }
                 } else {
                     // Bina journal: andar ki copyein hi
                     // manifest hain (purana version).

@@ -634,26 +634,63 @@ private fun presentNoFollow(file: File): Boolean = try {
  * Sab kuch mit jaye tabhi true.
  */
 private fun deleteTreeNoFollow(file: File): Boolean {
-    return try {
-        if (isSymlink(file)) {
-            return file.delete() && !presentNoFollow(file)
-        }
-        var ok = true
-        if (file.isDirectory) {
-            val children = file.listFiles()
-            if (children == null) {
-                ok = false
-            } else {
-                for (child in children) {
-                    if (!deleteTreeNoFollow(child)) ok = false
-                }
+    // §465: recursion + listFiles chaudaai/gehraai dono
+    // memory khate the (chauda folder poori suchi, gehra
+    // folder call-stack). Heap stack + 256 ke batch:
+    // batch se zyada bacche hon toh folder phir khulta
+    // hai, memory seema-band, mitana pura. Wahi batch
+    // dohra aaye (na-mitne wale bacche) toh ruk kar
+    // imaandar false — ant-heen chakkar nahi.
+    var ok = true
+    // (file, expanded, pichhle batch ka nishan)
+    val stack = ArrayDeque<Triple<File, Boolean, String>>()
+    stack.addLast(Triple(file, false, ""))
+    while (stack.isNotEmpty()) {
+        val (f, expanded, prevMark) = stack.removeLast()
+        try {
+            if (isSymlink(f) || !f.isDirectory) {
+                if (!f.delete() && presentNoFollow(f)) ok = false
+                continue
             }
+            if (expanded) {
+                if (!f.delete() && presentNoFollow(f)) ok = false
+                continue
+            }
+            val batch = ArrayList<File>(256)
+            var more = false
+            java.nio.file.Files.newDirectoryStream(f.toPath())
+                .use { entries ->
+                    for (entry in entries) {
+                        if (batch.size >= 256) {
+                            more = true
+                            break
+                        }
+                        batch.add(entry.toFile())
+                    }
+                }
+            val mark = if (batch.isEmpty()) "" else
+                batch.first().name + "\u0000" +
+                    batch.last().name + "\u0000" + batch.size
+            if (more && mark == prevMark) {
+                // Pichhle batch ke bacche mite hi nahi —
+                // phir kholne se wahi milega.
+                ok = false
+                stack.addLast(Triple(f, true, ""))
+                continue
+            }
+            if (more) {
+                stack.addLast(Triple(f, false, mark))
+            } else {
+                stack.addLast(Triple(f, true, ""))
+            }
+            for (child in batch) {
+                stack.addLast(Triple(child, false, ""))
+            }
+        } catch (ignored: Throwable) {
+            ok = false
         }
-        val deleted = file.delete()
-        deleted && ok && !presentNoFollow(file)
-    } catch (ignored: Throwable) {
-        false
     }
+    return ok && !presentNoFollow(file)
 }
 
 /**

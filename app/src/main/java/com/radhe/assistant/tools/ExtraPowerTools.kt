@@ -963,7 +963,14 @@ class RecordAudioTool(private val context: Context) : Tool {
         try {
             val staleBefore =
                 System.currentTimeMillis() - 5 * 60_000L
-            dir.listFiles()?.forEach { candidate ->
+            // §465: listFiles poora folder memory me;
+            // streaming + scan seema.
+            var scannedRec = 0
+            java.nio.file.Files.newDirectoryStream(dir.toPath())
+                .use { entries ->
+              for (entry in entries) {
+                if (++scannedRec > 20_000) break
+                val candidate = entry.toFile()
                 if (candidate.isFile &&
                     candidate.name.startsWith("voice-") &&
                     candidate.name.endsWith(".m4a.part") &&
@@ -982,7 +989,8 @@ class RecordAudioTool(private val context: Context) : Tool {
                         pair.delete()
                     }
                 }
-            }
+              }
+                }
         } catch (ignored: Throwable) {
         }
         // Millisecond samet — ek hi second me dusri

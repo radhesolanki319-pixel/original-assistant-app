@@ -244,10 +244,11 @@ object TelegramGateway {
                         // purane bot ka offset wapas likhne
                         // se naye bot ke shuru ke message
                         // chup-chaap chhoot jate the.
-                        if (updateId >= 0L &&
-                            settings.telegramBotToken == token
-                        ) {
-                            settings.telegramOffset = updateId + 1L
+                        if (updateId >= 0L) {
+                            // §465: jaanch+likhai ek taale me.
+                            settings.setTelegramOffsetIfToken(
+                                token, updateId + 1L
+                            )
                         }
                     } else {
                         lastError = "jawab bhejna/rakhna fail"

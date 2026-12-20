@@ -1295,6 +1295,25 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_TELEGRAM_OFFSET, 0L)
         set(value) { prefs.edit().putLong(KEY_TELEGRAM_OFFSET, value).commit() }
 
+    /**
+     * §465: cursor jaanch+likhai ek hi SHARED_LOCK me.
+     * Pehle poll thread token jaanchta, phir alag kadam
+     * me offset likhta tha — beech me user naya bot
+     * token save kare toh reset (offset 0) ke turant
+     * baad purana offset wapas chadh jata tha aur naye
+     * bot ke shuru ke message chup-chaap chhoot jate
+     * the. Token badlav bhi isi taale me hai.
+     */
+    fun setTelegramOffsetIfToken(token: String, value: Long) {
+        synchronized(SHARED_LOCK) {
+            if (telegramBotToken == token) {
+                prefs.edit()
+                    .putLong(KEY_TELEGRAM_OFFSET, value)
+                    .commit()
+            }
+        }
+    }
+
     /** Pairing code — pehli baar banta hai, Settings me dikhta hai. */
     fun telegramPairCode(): String =
         pairCode(KeyVault.SLOT_TELEGRAM_PAIR, KEY_TELEGRAM_PAIR)
@@ -1504,6 +1523,21 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /** §465: Telegram wala hi niyam — token+channel
+     *  jaanch aur cursor likhai ek hi taale me, warna
+     *  beech me badla token/channel reset kuchal jata. */
+    fun setDiscordCursorIfCurrent(
+        token: String, channel: String, value: String
+    ) {
+        synchronized(SHARED_LOCK) {
+            if (discordBotToken == token &&
+                discordChannelId == channel
+            ) {
+                discordLastMessageId = value
+            }
+        }
+    }
+
     /**
      * Pehli jaanch ho chuki hai ya nahi. Khaali channel par
      * pehli jaanch me koi message nahi milta, isliye cursor
@@ -1709,6 +1743,19 @@ class SettingsStore(context: Context) {
                     .commit()
             }
         }
+
+    /** §465: Discord wala hi niyam. */
+    fun setSlackCursorIfCurrent(
+        token: String, channel: String, value: String
+    ) {
+        synchronized(SHARED_LOCK) {
+            if (slackBotToken == token &&
+                slackChannelId == channel
+            ) {
+                slackLastTs = value
+            }
+        }
+    }
 
     /** Discord wala hi nishan — khaali channel ka pehla
      *  message ("/pair CODE") gayab na ho. */

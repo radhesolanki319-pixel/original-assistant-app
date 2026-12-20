@@ -206,7 +206,13 @@ function chargeHttpBytes(ip, n) {
   const b = httpByteBucket(ip);
   b.tokens = Math.max(-8_000_000, b.tokens - n);
   httpGlobalBucket();
-  httpGlobalTokens = Math.max(-48_000_000,
+  // §465: karz ki farsh reserve (-8MB) par hi —
+  // pehle -48MB thi, isliye bina-gate ingress
+  // (reply/door body) kul bucket ko reserve se
+  // 40MB neeche dhakel deta tha aur sthapit
+  // poll/lookup/replay bhi 429 khate the. Reserve
+  // tabhi bachta hai jab karz usse neeche na jaye.
+  httpGlobalTokens = Math.max(-8_000_000,
     httpGlobalTokens - n);
 }
 // §454: kul HTTP egress bucket (burst 48MB,
@@ -1387,7 +1393,15 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // §439: byte karz ho toh body padhne se pehle
   // mana — bogus-reply flood charge hone se pehle
   // hi kha jata tha.
-  if (httpByteBucket(ip).tokens < 0) {
+  // §465: sthapit ack/reply par byte gate nahi —
+  // poll delivery + reply ingress dono phone IP
+  // par charge hote hain, isliye asal bade jawab
+  // khud apna bucket negative karke agla jawab
+  // gate par mar dete the (CGNAT sajha IP par
+  // dusra bhi yahi kar sakta tha). Charge phir
+  // bhi hoga, farsh -8MB bandhi hai.
+  if (!established &&
+      httpByteBucket(ip).tokens < 0) {
     return Promise.reject(readerCapError());
   }
   // Aakhri 8 slot Jenna ke poll/ack/reply ke liye

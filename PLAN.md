@@ -24865,3 +24865,61 @@ DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §465 Do-agent audit jaal 7 (2026-12-20 shaam, 19:33 run)
+
+Android 6 + relay 2 jaal band, design/boli/persona achhuta:
+- **deleteTree batch:** plugin wala recursion+listFiles
+  (chauda folder suchi, gehra call-stack), Backup wala
+  stack par saare bacche ek saath. Ab dono 256 ke
+  batch streaming; wahi batch dohra aaye (na-mitne
+  wale bacche) toh ruk kar imaandar natija, chakkar nahi.
+- **listFiles streaming:** SkillStore suchi/apadhya
+  (heap me sabse chhote 200 naam, scan 20k), AtomicWrite
+  purani-tmp safai, recordings purani-jodi safai —
+  poora folder memory me nahi, seema pehle lagti hai.
+- **Gateway cursor race:** Telegram/Discord/Slack poll
+  token jaanchta, phir alag kadam me cursor likhta tha;
+  beech me token/channel badle toh reset kuchal kar
+  purana cursor naye bot/channel ke shuru ke message
+  chhod deta tha. Ab jaanch+likhai ek SHARED_LOCK me
+  (setTelegramOffsetIfToken / setDiscordCursorIfCurrent /
+  setSlackCursorIfCurrent).
+- **Journal streaming:** dono rollback recovery poora
+  journal.txt readLines se lete the — bade restore par
+  OOM, recovery hamesha atki. Ab do streaming pass
+  (complete nishan, phir parse).
+- **Relay kul bucket farsh:** karz farsh -48MB thi,
+  bina-gate ingress reserve (-8MB) se 40MB neeche
+  dhakel kar sthapit poll/lookup/replay ko 429 deta
+  tha. Farsh ab -8MB.
+- **Relay sthapit byte gate:** poll delivery + reply
+  ingress dono phone IP par charge — asal bade jawab
+  khud bucket negative karke agla jawab gate par mar
+  dete the. Sthapit ack/reply par gate nahi, charge
+  aur -8MB farsh waisi hi.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1503 class,
+sirf purani warning. Relay node --check saaf;
+smoke healthz 200. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §381–§465 agle
+ek-saath build me jayenge.
+Bache jaal: SmartMemoryBackup exactReplace walk
+listFiles+recursion cap, VideoTools kata-jawab
+id-scan, relay pair-claim per-IP ginati (kul-bhare
+par), relay termux byte-plane sthapit reserve,
+plugin/MCP enqueue DNS raasta (phone test), acked
+waiter-global, pong data-kataar peeche, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

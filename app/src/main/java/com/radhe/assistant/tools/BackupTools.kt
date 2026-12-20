@@ -426,10 +426,15 @@ private fun deleteTreeNoFollow(file: File) {
     // laata tha). Heap stack + streaming: mitana pura
     // hoga (ginati seema nahi), memory seema-band.
     // Symlink sirf link ke roop me mit-ta hai.
-    val stack = ArrayDeque<Pair<File, Boolean>>()
-    stack.addLast(file to false)
+    // §465: stack par saare bacche ek saath chadhte the
+    // — chauda folder phir bhi memory phulata tha. Ab
+    // 256 ke batch, zyada hon toh folder phir khulta
+    // hai; wahi batch dohra aaye (na-mitne wale) toh
+    // ruk jao, ant-heen chakkar nahi.
+    val stack = ArrayDeque<Triple<File, Boolean, String>>()
+    stack.addLast(Triple(file, false, ""))
     while (stack.isNotEmpty()) {
-        val (f, expanded) = stack.removeLast()
+        val (f, expanded, prevMark) = stack.removeLast()
         try {
             if (java.nio.file.Files.isSymbolicLink(f.toPath()) ||
                 !f.isDirectory
@@ -437,16 +442,36 @@ private fun deleteTreeNoFollow(file: File) {
                 f.delete()
                 continue
             }
-            if (!expanded) {
-                stack.addLast(f to true)
-                java.nio.file.Files.newDirectoryStream(f.toPath())
-                    .use { entries ->
-                        for (entry in entries) {
-                            stack.addLast(entry.toFile() to false)
-                        }
-                    }
-            } else {
+            if (expanded) {
                 f.delete()
+                continue
+            }
+            val batch = ArrayList<File>(256)
+            var more = false
+            java.nio.file.Files.newDirectoryStream(f.toPath())
+                .use { entries ->
+                    for (entry in entries) {
+                        if (batch.size >= 256) {
+                            more = true
+                            break
+                        }
+                        batch.add(entry.toFile())
+                    }
+                }
+            val mark = if (batch.isEmpty()) "" else
+                batch.first().name + "\u0000" +
+                    batch.last().name + "\u0000" + batch.size
+            if (more && mark == prevMark) {
+                stack.addLast(Triple(f, true, ""))
+                continue
+            }
+            if (more) {
+                stack.addLast(Triple(f, false, mark))
+            } else {
+                stack.addLast(Triple(f, true, ""))
+            }
+            for (child in batch) {
+                stack.addLast(Triple(child, false, ""))
             }
         } catch (ignored: Throwable) {
         }
@@ -795,8 +820,21 @@ internal fun rollbackRestoreJournal(context: Context): Boolean {
         return true
     }
     return try {
-        val lines = journal.readLines(Charsets.UTF_8)
-        if ("complete" in lines) {
+        // §465: poora journal memory me nahi — bade
+        // restore ka journal lakhon line ka ho sakta
+        // hai, readLines OOM par recovery hamesha ke
+        // liye atak jati thi. Do streaming pass:
+        // pehle "complete" nishan, phir parse.
+        var complete = false
+        journal.bufferedReader(Charsets.UTF_8).useLines { seq ->
+            for (line in seq) {
+                if (line == "complete") {
+                    complete = true
+                    break
+                }
+            }
+        }
+        if (complete) {
             deleteTreeNoFollow(dir)
             return true
         }
@@ -805,7 +843,8 @@ internal fun rollbackRestoreJournal(context: Context): Boolean {
         val wsSymlink = mutableListOf<Pair<String, String>>()
         val begun = mutableListOf<String>()
         val done = mutableSetOf<String>()
-        for (line in lines) {
+        journal.bufferedReader(Charsets.UTF_8).useLines { seq ->
+        for (line in seq) {
             val parts = line.split('\t')
             when (parts.getOrNull(0)) {
                 "item" -> if (parts.size == 3) {
@@ -831,6 +870,7 @@ internal fun rollbackRestoreJournal(context: Context): Boolean {
                     done.add(parts[1])
                 }
             }
+        }
         }
         val data = File(dir, "data")
         val filesRoot = context.filesDir.canonicalPath

@@ -196,21 +196,37 @@ class SkillStore(context: Context) {
             // Skills folder hi symlink ho toh suchi bahar
             // ki hogi — ek bhi nahi dikhayenge.
             if (isSymlink(dir)) return emptyList()
-            (dir.listFiles() ?: emptyArray())
-                // Khaali folder (mitayi skill ka bacha hua) seema
-                // ki jagah na khaye — pehle woh 200 me gin liye
-                // jate the aur asal skill suchi se gayab ho sakti thi.
-                // Symlink folder/file ke paar ki skill suchi
-                // me nahi — woh skills folder ke bahar hai.
-                .filter {
-                    it.isDirectory && !isSymlink(it) &&
-                        File(it, "SKILL.md").isFile &&
-                        !isSymlink(File(it, "SKILL.md"))
+            // §465: listFiles poora folder + sort memory me
+            // laata tha, seema sabse baad lagti thi.
+            // Streaming: naam se sabse chhote
+            // MAX_LIST_SKILLS hi heap me, scan seema-band.
+            // Khaali folder (mitayi skill ka bacha hua) seema
+            // ki jagah na khaye. Symlink folder/file ke paar
+            // ki skill suchi me nahi.
+            val kept = java.util.PriorityQueue<File>(
+                compareByDescending { it.name }
+            )
+            var scanned = 0
+            java.nio.file.Files.newDirectoryStream(dir.toPath())
+                .use { entries ->
+                    for (entry in entries) {
+                        if (++scanned > 20_000) break
+                        val it = entry.toFile()
+                        if (!it.isDirectory || isSymlink(it) ||
+                            !File(it, "SKILL.md").isFile ||
+                            isSymlink(File(it, "SKILL.md"))
+                        ) continue
+                        if (kept.size < MAX_LIST_SKILLS) {
+                            kept.add(it)
+                        } else if (it.name <
+                            (kept.peek()?.name ?: "")
+                        ) {
+                            kept.poll()
+                            kept.add(it)
+                        }
+                    }
                 }
-                .sortedBy { it.name }
-                // Hazaaron folder hon toh har ek ki file padhna
-                // suchi ko phasa dega — pehli seema-band suchi.
-                .take(MAX_LIST_SKILLS)
+            kept.sortedBy { it.name }
                 .mapNotNull { folder ->
                     val file = File(folder, "SKILL.md")
                     // Padhne se thik pehle dobara jaanch.
@@ -254,15 +270,34 @@ class SkillStore(context: Context) {
         if (isSymlink(dir)) {
             null
         } else {
-            (dir.listFiles() ?: emptyArray())
-                .filter { folder ->
-                    isSymlink(folder) ||
-                        (folder.isDirectory &&
-                            isSymlink(File(folder, "SKILL.md")))
+            // §465: wahi streaming seema — sabse chhote
+            // 200 naam hi heap me.
+            val kept = java.util.PriorityQueue<String>(
+                compareByDescending { it }
+            )
+            var scanned = 0
+            java.nio.file.Files.newDirectoryStream(dir.toPath())
+                .use { entries ->
+                    for (entry in entries) {
+                        if (++scanned > 20_000) break
+                        val folder = entry.toFile()
+                        if (!isSymlink(folder) &&
+                            !(folder.isDirectory &&
+                                isSymlink(
+                                    File(folder, "SKILL.md")
+                                ))
+                        ) continue
+                        if (kept.size < 200) {
+                            kept.add(folder.name)
+                        } else if (folder.name <
+                            (kept.peek() ?: "")
+                        ) {
+                            kept.poll()
+                            kept.add(folder.name)
+                        }
+                    }
                 }
-                .map { it.name }
-                .sorted()
-                .take(200)
+            kept.sorted()
         }
     } catch (ignored: Throwable) {
         emptyList()

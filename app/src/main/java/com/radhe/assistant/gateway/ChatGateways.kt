@@ -639,14 +639,10 @@ object DiscordGateway {
                             // message phir nahi uthega.
                             val startedId =
                                 message.optString("id", "")
-                            if (startedId.isNotBlank() &&
-                                settings.discordBotToken ==
-                                    token &&
-                                settings.discordChannelId ==
-                                    channel
-                            ) {
-                                settings.discordLastMessageId =
-                                    startedId
+                            if (startedId.isNotBlank()) {
+                                settings.setDiscordCursorIfCurrent(
+                                    token, channel, startedId
+                                )
                             }
                             var consumed = true
                             try {
@@ -672,14 +668,11 @@ object DiscordGateway {
                                 // kuchlega — warna naye
                                 // channel ke message chhoot
                                 // jate the.
-                                if (mid.isNotBlank() &&
-                                    settings.discordBotToken ==
-                                        token &&
-                                    settings.discordChannelId ==
-                                        channel
-                                ) {
-                                    settings.discordLastMessageId =
-                                        mid
+                                if (mid.isNotBlank()) {
+                                    settings
+                                        .setDiscordCursorIfCurrent(
+                                            token, channel, mid
+                                        )
                                 }
                             } else {
                                 lastError = "jawab bhejna/rakhna fail"
@@ -1561,11 +1554,10 @@ object SlackGateway {
                         // tha. Ab har message ek hi baar.
                         val startedTs =
                             message.optString("ts", "")
-                        if (startedTs.isNotBlank() &&
-                            settings.slackBotToken == token &&
-                            settings.slackChannelId == channel
-                        ) {
-                            settings.slackLastTs = startedTs
+                        if (startedTs.isNotBlank()) {
+                            settings.setSlackCursorIfCurrent(
+                                token, channel, startedTs
+                            )
                         }
                         var consumed = true
                         try {
@@ -1580,11 +1572,10 @@ object SlackGateway {
                         }
                         if (consumed) {
                             val mts = message.optString("ts", "")
-                            if (mts.isNotBlank() &&
-                                settings.slackBotToken == token &&
-                                settings.slackChannelId == channel
-                            ) {
-                                settings.slackLastTs = mts
+                            if (mts.isNotBlank()) {
+                                settings.setSlackCursorIfCurrent(
+                                    token, channel, mts
+                                )
                             }
                         } else {
                             lastError = "jawab bhejna/rakhna fail"
