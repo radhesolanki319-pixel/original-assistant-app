@@ -1672,10 +1672,7 @@ class JennaActivity : Activity() {
                     }
                     pendingListen = false
                     micInFlight = true
-                    WakeWordEngine.pauseFor(
-                        300_000L,
-                        WakeWordEngine.PauseReason.MIC
-                    )
+                    WakeWordEngine.pauseMic(this, 300_000L)
                     VoiceEngine.stop()
                     val intent = Intent(
                         RecognizerIntent.ACTION_RECOGNIZE_SPEECH
@@ -1698,9 +1695,7 @@ class JennaActivity : Activity() {
                     micInFlight = false
                     // Mic na khule toh chat waisi hi saamne
                     // hai, aur wake 30 second behra nahi.
-                    WakeWordEngine.resume(
-                        WakeWordEngine.PauseReason.MIC, 300L
-                    )
+                    WakeWordEngine.resumeMic(this, 300L)
                     try {
                         web?.evaluateJavascript(
                             "window.__jennaMicDone && " +
@@ -1732,9 +1727,7 @@ class JennaActivity : Activity() {
             if (resultCode == RESULT_OK) {
                 wakeDroppedWhileLocked = true
             }
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 700L
-            )
+            WakeWordEngine.resumeMic(this, 700L)
             return
         }
         // Picker/camera/screen me der lagi aur tala lag
@@ -1885,9 +1878,7 @@ class JennaActivity : Activity() {
             micInFlight = false
             // Mic band ho gaya (jawab/cancel/khaali, sab) —
             // wake abhi sunega, 30 second baad nahi.
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 700L
-            )
+            WakeWordEngine.resumeMic(this, 700L)
             try {
                 web?.evaluateJavascript(
                     "window.__jennaMicDone && " +
@@ -2716,9 +2707,7 @@ class JennaActivity : Activity() {
         }
         if (micInFlight) {
             micInFlight = false
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 300L
-            )
+            WakeWordEngine.resumeMic(this, 300L)
         }
         // App band toh awaaz bhi band — peeche bolti nahi rahegi.
         try { VoiceEngine.stop() } catch (ignored: Throwable) {}

@@ -75,23 +75,15 @@ class ChatGptClient(
     private val subject: String = ""
 ) : ModelClient {
 
-    private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            // Connection fail par OkHttp khud dobara POST
-            // nahi karega — generation/token ghumav dohra
-            // kharcha/login-nuksan ban sakta tha.
-            .retryOnConnectionFailure(false)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(300, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            // Redirect band: token + baatcheet jis pate
-            // par bheji, wahi jayegi — ghuma kar dusre
-            // host ya http par nahi. 3xx imaandar galti
-            // banega.
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-    }
+    // §469: http sajha — har turn par naya client
+    // naya pool/dispatcher + TCP/TLS dobara lata tha.
+    // Sirf http sajha hai, poora client nahi:
+    // clientId/subject tasveer ke hain, re-login par
+    // purani pehchan chipakni nahi chahiye. Builder
+    // me cookie/interceptor nahi, Authorization har
+    // request par alag lagta hai. Lazy hai — startup
+    // par kuch bhaari nahi banta.
+    private val http: OkHttpClient get() = sharedHttp
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -1496,6 +1488,23 @@ class ChatGptClient(
     }
 
     companion object {
+    private val sharedHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+        // Connection fail par OkHttp khud dobara POST
+        // nahi karega — generation/token ghumav dohra
+        // kharcha/login-nuksan ban sakta tha.
+        .retryOnConnectionFailure(false)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        // Redirect band: token + baatcheet jis pate
+        // par bheji, wahi jayegi — ghuma kar dusre
+        // host ya http par nahi. 3xx imaandar galti
+        // banega.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
         private const val TOOL_NAMESPACE = "harness"
         // output_item.done / reasoning replay ki seema —
         // asal jawab isse kahin chhota hota hai; seema

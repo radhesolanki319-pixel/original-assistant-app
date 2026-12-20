@@ -803,9 +803,7 @@ class ChatActivity : Activity() {
     override fun onDestroy() {
         if (micInFlight) {
             micInFlight = false
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 300L
-            )
+            WakeWordEngine.resumeMic(this, 300L)
         }
         approvalUi.detach()
         cancelPendingAskCards()
@@ -1745,10 +1743,7 @@ class ChatActivity : Activity() {
             }
             if (micInFlight) return
             micInFlight = true
-            WakeWordEngine.pauseFor(
-                300_000L,
-                WakeWordEngine.PauseReason.MIC
-            )
+            WakeWordEngine.pauseMic(this, 300_000L)
             VoiceEngine.stop()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -1762,9 +1757,7 @@ class ChatActivity : Activity() {
             startActivityForResult(intent, REQUEST_SPEECH)
         } catch (error: Throwable) {
             micInFlight = false
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 300L
-            )
+            WakeWordEngine.resumeMic(this, 300L)
             addBubble(
                 "arre, mic khula nahi 🙈 phone me awaaz pehchanne wala " +
                     "Google app chahiye hota hai. Likh kar bhej do na",
@@ -1784,9 +1777,7 @@ class ChatActivity : Activity() {
             if (AppLock.isLocked(this)) {
                 if (requestCode == REQUEST_SPEECH) {
                     micInFlight = false
-                    WakeWordEngine.resume(
-                        WakeWordEngine.PauseReason.MIC, 700L
-                    )
+                    WakeWordEngine.resumeMic(this, 700L)
                 }
                 return
             }
@@ -1804,9 +1795,7 @@ class ChatActivity : Activity() {
             }
             if (requestCode != REQUEST_SPEECH) return
             micInFlight = false
-            WakeWordEngine.resume(
-                WakeWordEngine.PauseReason.MIC, 700L
-            )
+            WakeWordEngine.resumeMic(this, 700L)
             if (resultCode != RESULT_OK) return
             val heard = data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)

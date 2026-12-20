@@ -130,18 +130,43 @@ object WakeWordEngine {
 
     private val pauseLock = Any()
 
-    // Chat mic dialog khula hai — samay-andaze se nahi,
-    // asal jhande se. Lambi dictation 30s paar kare toh
-    // wake dusra mic kholkar takrata tha (busy fail +
-    // jhoothi bell). pauseFor(MIC) lagata hai,
-    // resume(MIC) hatata hai; cap safety-net hai.
+    // §469: mic viram malik-wise. Pehle ek hi jhanda +
+    // ek hi seema thi: Jenna mic (300s) chalte recording
+    // tool (62s) seema chhoti kar deta tha aur uska
+    // resume Jenna mic khula hote hue viram kaat deta
+    // tha; ulta bhi. Ab har malik (activity khud, tool
+    // ka har run alag token) apna hissa rakhta hai —
+    // aakhri malik hate tabhi viram tail par aata hai,
+    // dohra resume dusre malik ka hissa nahi khata.
+    // Map sirf pauseLock ke andar chhuta hai.
+    private val micOwners = HashMap<Any, Long>()
+    private val legacyMicOwner = Any()
+
     @Volatile
     private var micSessionOpen = false
 
-    // Jhanda samay-seema ke saath: natija kho jaye
+    // Sabse badi malik-seema: natija kho jaye
     // (activity mar jaye) toh wake hamesha behra nahi.
     @Volatile
     private var micSessionUntilMs = 0L
+
+    // Beete malik saaf + jhanda/seema taaza. Taala
+    // bulane wale ke paas hona chahiye (reentrant hai).
+    private fun syncMicLocked(now: Long) {
+        synchronized(pauseLock) {
+            val it = micOwners.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value <= now) it.remove()
+            }
+            micSessionUntilMs =
+                micOwners.values.maxOrNull() ?: 0L
+            micSessionOpen = micOwners.isNotEmpty()
+            if (micSessionOpen && listening) {
+                micPauseUntilMs = micSessionUntilMs
+                recomputePause()
+            }
+        }
+    }
 
     @Volatile
     private var pausedUntilMs = 0L
@@ -305,17 +330,70 @@ object WakeWordEngine {
      * me pehchan ke liye — purani boli ka resume nayi boli
      * ka viram na kaate).
      */
+    /**
+     * §469: mic viram ek malik ke naam. Malik activity
+     * khud (`this`) ya tool run ka alag token hai.
+     * Band haalat me bhi malik darj hota hai (mic khula
+     * ho aur wake baad me chalu ho toh takraav nahi).
+     */
+    fun pauseMic(owner: Any, ms: Long) {
+        val now = System.currentTimeMillis()
+        synchronized(pauseLock) {
+            val until = now + ms
+            val old = micOwners[owner] ?: 0L
+            if (until > old) micOwners[owner] = until
+            syncMicLocked(now)
+            if (!listening) return
+            sessionActive = false
+            sessionSeq.incrementAndGet()
+            recognizerTainted = true
+        }
+        cancelSessionForPause()
+    }
+
+    /**
+     * §469: sirf apna mic hissa hatao. Aakhri malik hate
+     * tabhi viram tail par aata hai; malik na ho
+     * (dohra resume) toh kuch nahi hota.
+     */
+    fun resumeMic(owner: Any, tailMs: Long) {
+        val now = System.currentTimeMillis()
+        synchronized(pauseLock) {
+            val removed = micOwners.remove(owner) != null
+            syncMicLocked(now)
+            if (!removed) return
+            if (micOwners.isNotEmpty()) return
+            if (!listening) return
+            setDeadline(
+                PauseReason.MIC,
+                now + tailMs.coerceAtLeast(0L)
+            )
+        }
+        try {
+            main.post {
+                try {
+                    scheduleRestart(
+                        (pausedUntilMs -
+                            System.currentTimeMillis())
+                            .coerceAtLeast(300L)
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
     fun pauseFor(ms: Long, reason: PauseReason): Long {
+        if (reason == PauseReason.MIC) {
+            pauseMic(legacyMicOwner, ms)
+            return micSessionUntilMs
+        }
         // Band ho toh viram yaad mat rakho: baad me chalu
         // karne par engine "sun raha" dikhta par behra
         // rehta tha. Usi wajah ka chalu viram kabhi chhota
         // nahi hoga; dusri wajah ka viram alag rehta hai.
         val deadline: Long
-        if (reason == PauseReason.MIC) {
-            micSessionOpen = true
-            micSessionUntilMs =
-                System.currentTimeMillis() + ms
-        }
         synchronized(pauseLock) {
             if (!listening) return 0L
             val until = System.currentTimeMillis() + ms
@@ -327,6 +405,11 @@ object WakeWordEngine {
             sessionSeq.incrementAndGet()
             recognizerTainted = true
         }
+        cancelSessionForPause()
+        return deadline
+    }
+
+    private fun cancelSessionForPause() {
         try {
             main.post {
                 try {
@@ -373,7 +456,6 @@ object WakeWordEngine {
             }
         } catch (ignored: Throwable) {
         }
-        return deadline
     }
 
     /**
@@ -392,6 +474,10 @@ object WakeWordEngine {
         onlyIfDeadline: Long = -1L,
         force: Boolean = false
     ) {
+        if (reason == PauseReason.MIC) {
+            resumeMic(legacyMicOwner, tailMs)
+            return
+        }
         val now = System.currentTimeMillis()
         synchronized(pauseLock) {
             val current = deadlineOf(reason)
@@ -555,10 +641,8 @@ object WakeWordEngine {
         // kholkar chat mic se takrata tha. Jhanda sirf
         // seema beetne par (beginListen) ya resume(MIC)
         // par saaf hoga; beeta hua yahi saaf kar do.
-        if (System.currentTimeMillis() >= micSessionUntilMs) {
-            micSessionOpen = false
-            micSessionUntilMs = 0L
-        }
+        // §469: beete malik saaf, chalu malik bachein.
+        syncMicLocked(System.currentTimeMillis())
         // §457: teeno deadline saaf karna bhi usi
         // taale me — beech me pauseFor nayi deadline
         // laga de toh aadhi saaf haalat kul-viram me
@@ -697,18 +781,12 @@ object WakeWordEngine {
             return
         }
         // Chat mic khula ho toh dusra mic kabhi nahi —
-        // viram beet jaye tab bhi jhanda rokega.
-        if (micSessionOpen &&
-            System.currentTimeMillis() < micSessionUntilMs
-        ) {
+        // viram beet jaye tab bhi malik rokega. Beete
+        // malik (natija kho gaya) yahi saaf hote hain.
+        syncMicLocked(System.currentTimeMillis())
+        if (micSessionOpen) {
             scheduleRestart(1_000L)
             return
-        }
-        if (micSessionOpen) {
-            // Seema beet gayi, natija kho gaya hoga —
-            // jhanda saaf karke sunna phir shuru.
-            micSessionOpen = false
-            micSessionUntilMs = 0L
         }
         // Anumati beech me chhin jaye (system setting/
         // AppOps) toh har restart par jaanch: pehle

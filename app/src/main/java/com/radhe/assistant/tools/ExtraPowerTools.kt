@@ -1030,7 +1030,7 @@ class RecordAudioTool(private val context: Context) : Tool {
         }
 
         var recorder: MediaRecorder? = null
-        var wakeDeadline = 0L
+        val wakeOwner = Any()
         var wakePaused = false
         return try {
             recorder = if (Build.VERSION.SDK_INT >= 31) {
@@ -1058,9 +1058,8 @@ class RecordAudioTool(private val context: Context) : Tool {
             // finally me deadline-pehchan ke saath
             // resume, taaki saath wali chat-mic pause
             // na mite.
-            wakeDeadline = WakeWordEngine.pauseFor(
-                (seconds + 2) * 1000L,
-                WakeWordEngine.PauseReason.MIC
+            WakeWordEngine.pauseMic(
+                wakeOwner, (seconds + 2) * 1000L
             )
             wakePaused = true
             recorder.prepare()
@@ -1120,11 +1119,7 @@ class RecordAudioTool(private val context: Context) : Tool {
         } finally {
             if (wakePaused) {
                 try {
-                    WakeWordEngine.resume(
-                        WakeWordEngine.PauseReason.MIC,
-                        300L,
-                        onlyIfDeadline = wakeDeadline
-                    )
+                    WakeWordEngine.resumeMic(wakeOwner, 300L)
                 } catch (ignored: Throwable) {
                 }
             }

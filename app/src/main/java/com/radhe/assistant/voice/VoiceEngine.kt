@@ -198,6 +198,7 @@ object VoiceEngine {
             // saaf kare aur phir yeh boli use phir zinda
             // kar de, aisa nahi hoga.
             var engineToUse: TextToSpeech? = null
+            var myDeadline = 0L
             val gen: Long
             synchronized(speechLock) {
                 gen = generation.incrementAndGet()
@@ -211,6 +212,7 @@ object VoiceEngine {
                         pauseEstimateMs(text),
                         WakeWordEngine.PauseReason.TTS
                     )
+                    myDeadline = ttsPauseDeadline
                 } catch (ignored: Throwable) {
                 }
                 val engine = tts
@@ -258,6 +260,27 @@ object VoiceEngine {
                         ) {
                             markFailed(engine)
                             failed = true
+                        }
+                        // §469: tala par boli giri, kuch
+                        // bola hi nahi — wake ka andaaz
+                        // viram (~3 minute tak) bhi hatao.
+                        // Peedhi jaanch lazmi: nayi boli
+                        // ko wahi purani deadline mili ho
+                        // sakti hai, sirf deadline-milan
+                        // uska viram kaat deta.
+                        if (lockedNow &&
+                            gen == generation.get()
+                        ) {
+                            try {
+                                WakeWordEngine.resume(
+                                    WakeWordEngine
+                                        .PauseReason.TTS,
+                                    300L,
+                                    onlyIfDeadline =
+                                        myDeadline
+                                )
+                            } catch (ignored: Throwable) {
+                            }
                         }
                     }
                     when {
@@ -430,13 +453,25 @@ object VoiceEngine {
                                     pending = null
                                     pendingSinceMs = 0L
                                     val q = queued
+                                    // §469: tala-jaanch
+                                    // jaal me — throw ho
+                                    // toh tala laga maano,
+                                    // boli + viram chup-
+                                    // chaap na khoyein.
+                                    val lockedNow = try {
+                                        AppLock.isLocked(
+                                            appContext
+                                        )
+                                    } catch (
+                                        ignored: Throwable
+                                    ) {
+                                        true
+                                    }
                                     if (q != null &&
                                         q.first.isNotBlank() &&
                                         q.third ==
                                         generation.get() &&
-                                        !AppLock.isLocked(
-                                            appContext
-                                        )
+                                        !lockedNow
                                     ) {
                                         // Engine der se bana ho
                                         // toh pehla viram beet
@@ -461,6 +496,31 @@ object VoiceEngine {
                                         }
                                     } else {
                                         queued = null
+                                        // §469: tala par
+                                        // pending boli giri
+                                        // toh wake viram bhi
+                                        // hatao (peedhi
+                                        // jaanch ke saath).
+                                        if (q != null &&
+                                            q.third ==
+                                            generation.get() &&
+                                            lockedNow
+                                        ) {
+                                            try {
+                                                WakeWordEngine
+                                                    .resume(
+                                                        WakeWordEngine
+                                                            .PauseReason
+                                                            .TTS,
+                                                        300L,
+                                                        onlyIfDeadline =
+                                                            ttsPauseDeadline
+                                                    )
+                                            } catch (
+                                                ignored: Throwable
+                                            ) {
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -162,6 +162,47 @@ function isReaderCap(e) {
 // kabhi aata hai, burst use sambhal lega.
 const httpByteBuckets = new Map();
 let httpByteSweepAt = 0;
+// §469: ingress-only bucket (per-IP burst 12MB,
+// bharav 1MB/s). Sthapit ack/reply §465 se sajhe
+// gate se bahar tha aur beech-body kataav bhi
+// nahi tha — sthapit pehchan khud kamayi ja sakti
+// hai (apna kamra), isliye ek IP 600/min x 3MB
+// bogus reply = 30MB/s + JSON.parse baadh chala
+// sakta tha, aur ingress kul egress bucket ko
+// -8MB farsh par bandh kar asal sthapit poll bhi
+// 429 kar deta tha (kai-IP bina-sthapit bheed bhi
+// wahi). Ab ingress apne bucket me charge hota
+// hai (kul ingress burst 48MB/bharav 24MB/s,
+// sthapit reserve), egress bucket ko chhoota
+// nahi; sajha per-IP charge waisa hi taaki
+// bina-sthapit 512KB/s seema bani rahe.
+const httpIngressBuckets = new Map();
+function httpIngressBucket(ip) {
+  const now = Date.now();
+  let b = httpIngressBuckets.get(ip);
+  if (!b) {
+    if (httpIngressBuckets.size >= 4096) {
+      httpIngressBuckets.delete(
+        httpIngressBuckets.keys().next().value);
+    }
+    b = { tokens: 12_000_000, at: now };
+    httpIngressBuckets.set(ip, b);
+  }
+  b.tokens = Math.min(12_000_000,
+    b.tokens + (now - b.at) * 1_000);
+  b.at = now;
+  return b;
+}
+let httpGlobalIngressTokens = 48_000_000;
+let httpGlobalIngressAt = Date.now();
+function httpGlobalIngressBucket() {
+  const now = Date.now();
+  httpGlobalIngressTokens = Math.min(48_000_000,
+    httpGlobalIngressTokens +
+      (now - httpGlobalIngressAt) * 24_000);
+  httpGlobalIngressAt = now;
+  return httpGlobalIngressTokens;
+}
 function httpByteBucket(ip) {
   const now = Date.now();
   let b = httpByteBuckets.get(ip);
@@ -197,7 +238,7 @@ function httpByteBucket(ip) {
   b.at = now;
   return b;
 }
-function chargeHttpBytes(ip, n) {
+function chargeHttpBytes(ip, n, ingress) {
   // §455: karz ki farsh — pehle poll egress
   // (escape se 6x tak) bina jaanch charge hota
   // tha aur poller IP ka karz aseemit negative
@@ -212,6 +253,15 @@ function chargeHttpBytes(ip, n) {
   // 40MB neeche dhakel deta tha aur sthapit
   // poll/lookup/replay bhi 429 khate the. Reserve
   // tabhi bachta hai jab karz usse neeche na jaye.
+  if (ingress) {
+    // §469: ingress egress-reserve ko nahi khayega.
+    const ib = httpIngressBucket(ip);
+    ib.tokens = Math.max(-12_000_000, ib.tokens - n);
+    httpGlobalIngressBucket();
+    httpGlobalIngressTokens = Math.max(-8_000_000,
+      httpGlobalIngressTokens - n);
+    return;
+  }
   httpGlobalTokens = Math.max(-8_000_000,
     httpGlobalTokens - n);
 }
@@ -1462,6 +1512,15 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       httpByteBucket(ip).tokens < 0) {
     return Promise.reject(readerCapError());
   }
+  // §469: ingress gate sab par (sthapit bhi) —
+  // burst 12MB asal bade jawab sambhalta hai,
+  // sustained 1MB/s/IP aur kul 24MB/s (sthapit
+  // reserve -7MB tak) baadh bandhta hai.
+  if (httpIngressBucket(ip).tokens < 0 ||
+      httpGlobalIngressBucket() <
+        (established ? -7_000_000 : 0)) {
+    return Promise.reject(readerCapError());
+  }
   // Aakhri 8 slot Jenna ke poll/ack/reply ke liye
   // rakhe hain: bina-chaabi raaste (pair/door)
   // slow-body se pool bhar dein toh bhi asal
@@ -1600,7 +1659,7 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       // karz hadd paar ho toh baaki phenko, ant
       // par 429 (socket todne se jawab nahi
       // pahunchta, overflow wala hi bartav).
-      chargeHttpBytes(ip, c.length);
+      chargeHttpBytes(ip, c.length, true);
       // §467: §465 ne sthapit ack/reply ko
       // pre-gate se bahar kiya, par beech-body
       // kataav me established jaanch hi nahi
@@ -1609,8 +1668,12 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       // store hi nahi hota tha. Sthapit par
       // kataav nahi (body cap + reader cap +
       // rate bandhe hain), charge waisa hi.
-      if (!overflow && !established &&
-          httpByteBucket(ip).tokens < -1_000_000) {
+      if (!overflow &&
+          ((!established &&
+            httpByteBucket(ip).tokens < -1_000_000) ||
+           httpIngressBucket(ip).tokens < -3_000_000 ||
+           httpGlobalIngressBucket() <
+             (established ? -7_500_000 : -1_000_000))) {
         overflow = true;
         chunks = [];
         segments.length = 0;
@@ -4042,6 +4105,13 @@ const server = http.createServer(async (req, res) => {
       const seg = safeDecode(
         url.pathname.slice("/bridge/messages/".length));
       if (seg === null) {
+        // §469: kharab %-encoding 400 rate ginati
+        // se bahar tha (§468 ka chhoota kinara).
+        if (!rateAllow(miscTimes, clientIp(req),
+            600, 60000)) {
+          return sendJson(res, 429,
+            { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+        }
         return sendJson(res, 400,
           { ok: false, error: "Pata samajh nahi aaya." });
       }
@@ -4061,6 +4131,13 @@ const server = http.createServer(async (req, res) => {
       const seg = safeDecode(
         url.pathname.slice("/commands/".length));
       if (seg === null) {
+        // §469: kharab %-encoding 400 rate ginati
+        // se bahar tha (§468 ka chhoota kinara).
+        if (!rateAllow(miscTimes, clientIp(req),
+            600, 60000)) {
+          return sendJson(res, 429,
+            { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+        }
         return sendJson(res, 400,
           { ok: false, error: "Pata samajh nahi aaya." });
       }
@@ -4276,6 +4353,12 @@ let globalByteAt = Date.now();
 // thodi der pause hoga (chunk phir bhi chalega,
 // per-socket seema use bandhe hue hai).
 const ipByteBuckets = new Map(); // ip -> {tokens, at}
+// §469: per-IP frame bucket (burst 8000, bharav
+// 4000/s). Per-socket cap 2000/s tha par kul/
+// per-IP nahi — 118 chhote-frame socket byte
+// seema ke andar reh kar ~236k frame/s decode
+// CPU kha sakte the.
+const ipFrameBuckets = new Map();
 // §432: Map bhara ho toh naye IP ko sajha bucket
 // (Map bina seema badhta tha, har naya IP poora
 // scan bhi karta tha). Safai scan 5s me ek baar.
@@ -4561,6 +4644,9 @@ function wsDecode(socket, onData, onClose, room) {
           socket.destroy();
           return onClose && onClose();
         }
+        // §469: paired zombie jaanch ke liye pong
+        // ghadi (idle wala hi field).
+        socket._pongAt = nowP;
         consume(off + len);
         continue;
       }
@@ -4572,6 +4658,25 @@ function wsDecode(socket, onData, onClose, room) {
         if (++frameCount > 2000) {
           socket.destroy();
           return onClose && onClose();
+        }
+        {
+          const ipF = socket._termuxIp || "?";
+          let fb = ipFrameBuckets.get(ipF);
+          if (!fb) {
+            if (ipFrameBuckets.size >= 4096) {
+              ipFrameBuckets.delete(
+                ipFrameBuckets.keys().next().value);
+            }
+            fb = { tokens: 8_000, at: nowMs };
+            ipFrameBuckets.set(ipF, fb);
+          }
+          fb.tokens = Math.min(8_000,
+            fb.tokens + (nowMs - fb.at) * 4);
+          fb.at = nowMs;
+          if (--fb.tokens < 0) {
+            socket.destroy();
+            return onClose && onClose();
+          }
         }
       }
       let payload = takeBytes(off, len);
@@ -5070,9 +5175,30 @@ server.on("upgrade", (req, socket, head) => {
       // rehta hai, chahe data dst par atka ho.
       // Buffer bhara ho toh ping chhodo (1MB cap
       // wala jaal apna kaam karega).
+      // §469: pair bante samay pong ghadi taaza —
+      // idle ki purani ghadi sehatmand pair na mare.
+      a._pongAt = Date.now(); b._pongAt = Date.now();
       const pairPing = setInterval(() => {
         if (Date.now() - pairLastDataAt > 30 * 60_000) {
           a.destroy(); b.destroy(); return;
+        }
+        // §469: zombie pair — ping har 20s jata tha
+        // par pong kabhi jaancha nahi jata tha;
+        // freeze/NAT-mara pair slot aseemit gherta
+        // tha (ek disha trickle par 30-min ghadi
+        // bhi nahi trip hoti). 90s pong na aaye toh
+        // band — par backpressure (writable >512KB)
+        // me phone ping padh hi nahi pata, sehatmand
+        // pair na mare isliye tab jaanch chhodo aur
+        // ghadi aage badha do.
+        for (const s of [a, b]) {
+          if (s.destroyed) continue;
+          if (s.writableLength > 524288) {
+            s._pongAt = Date.now();
+          } else if (Date.now() - (s._pongAt || 0) >
+              90_000) {
+            a.destroy(); b.destroy(); return;
+          }
         }
         for (const s of [a, b]) {
           try {

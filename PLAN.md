@@ -25132,3 +25132,64 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §469 Do-agent audit jaal 8 (2026-12-20 raat, 22:03 run)
+
+Android 3 + relay 5 jaal band, design/boli/persona achhuta:
+- **WakeWord MIC malik-set:** ek hi jhanda/seema thi —
+  Jenna mic (300s) chalte recording (62s) seema chhoti
+  kar uska resume viram kaat deta tha, ulta bhi. Ab
+  `pauseMic(owner)`/`resumeMic(owner)` malik-wise
+  (activity khud, tool run alag token); aakhri malik
+  hate tabhi tail, dohra resume kuch nahi karta,
+  beete malik beginListen/stop par saaf.
+- **VoiceEngine tala-drop viram:** tala beech me lagne
+  par boli girti thi par wake ka andaaz viram (~3
+  minute) atka rehta tha (enqueue-false aur pending
+  dono raaste). Ab peedhi+deadline jaanch ke saath
+  resume; onInit ki tala-jaanch bhi Throwable jaal me.
+- **ChatGPT sajha http:** har turn naya OkHttpClient
+  (pool/dispatcher/TLS dobara) banta tha. Ab sirf http
+  companion me sajha (lazy); clientId/subject tasveer
+  ke hi rahe, Authorization har request par alag.
+- **Relay ingress bucket:** sthapit ack/reply sajhe
+  gate se bahar tha — apna kamra bana kar ek IP
+  30MB/s bogus reply + JSON baadh chala sakta tha,
+  ingress kul egress bucket bandh kar asal poll bhi
+  429 karta tha. Ab ingress apna bucket (per-IP
+  burst 12MB/bharav 1MB/s, kul 48MB/24MB/s, sthapit
+  reserve), egress achhuta; beech-body kataav bhi.
+- **Relay kharab %-encoding ginati:** bridge/commands
+  ke 400 rate ginati se bahar the (§468 chhoota kinara).
+- **Relay termux frame bucket:** per-IP frame seema
+  nahi thi — 118 chhote-frame socket byte seema ke
+  andar ~236k frame/s decode CPU kha sakte the.
+  Ab per-IP burst 8000, bharav 4000/s.
+- **Relay zombie pair pong:** ping jata tha, pong
+  jaancha nahi jata tha — freeze/NAT-mara pair slot
+  aseemit gherta tha. 90s pong na aaye toh band;
+  backpressure (>512KB writable) par ghadi aage
+  (sehatmand pair na mare). Phone/SSH dono client
+  ping par pong bhejte hain, jaanch se pakka.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 1503 class, sirf purani
+warning. Relay node --check saaf; smoke healthz
+200, kharab %-encoding dono raaston par 400.
+git diff --check saaf. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §381–§469 agle ek-saath
+build me jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta (phone
+test), acked waiter-global, pong data-kataar peeche,
+Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
