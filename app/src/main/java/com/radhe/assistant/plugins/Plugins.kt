@@ -39,6 +39,12 @@ private val pluginHttpBase: OkHttpClient by lazy {
         .connectTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        // §467: connection fail par OkHttp khud
+        // POST dobara nahi bhejega — plugin ka
+        // asar (message/file/paisa) do baar ho
+        // sakta tha; idempotency key sirf tab
+        // bachaegi jab server use maane.
+        .retryOnConnectionFailure(false)
         .dns(UrlGuard.pluginDns)
         .build()
 }

@@ -241,13 +241,28 @@ object VoiceEngine {
                     // enqueue kar chuki ho toh purani fail
                     // use band nahi karegi.
                     var failed = false
+                    // §467: tala beech me lag jaye toh
+                    // enqueue lock ki wajah se false deta
+                    // hai — woh engine ki galti nahi.
+                    // Pehle sehatmand engine band hokar
+                    // 60s jhootha TTS-setting sandesh
+                    // deta tha, tala khulne ke baad bhi.
+                    val lockedNow = try {
+                        AppLock.isLocked(context)
+                    } catch (ignored: Throwable) {
+                        false
+                    }
                     synchronized(speechLock) {
-                        if (gen == generation.get()) {
+                        if (!lockedNow &&
+                            gen == generation.get()
+                        ) {
                             markFailed(engine)
                             failed = true
                         }
                     }
                     when {
+                        lockedNow ->
+                            "Pehle tala kholo na, phir bolungi."
                         failed ->
                             "Awaaz nahi chali — phone ki " +
                                 "TTS setting jaancho " +

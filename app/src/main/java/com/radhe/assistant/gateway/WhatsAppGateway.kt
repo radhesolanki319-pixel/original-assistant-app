@@ -177,10 +177,13 @@ object WhatsAppGateway {
                 body, owner, settings.whatsappPhoneNumberId
             )
             if (mine.isEmpty()) {
-                // Ajnabi/status: chup ignore. Scan seema
-                // paar hui ho toh peeche malik ka message
-                // chhupa ho sakta hai — tab dobara mangao.
-                return if (truncated) 503 else 200
+                // Ajnabi/status: chup ignore. §467:
+                // scan kata ho tab bhi 503 nahi — Meta
+                // wahi payload dobara bhejega aur scan
+                // wahi jagah katega, peeche wala
+                // message kabhi aage nahi badhega;
+                // sirf retry loop banta tha.
+                return 200
             }
             // Jawab ja hi nahi sakta (token khaali ya phone
             // id ka aakar galat) toh daawa/agent chalana
@@ -237,7 +240,16 @@ object WhatsAppGateway {
             }
             val (fresh, batchTruncated) = claimed
             if (fresh.isEmpty()) {
-                return if (truncated) 503 else 200
+                // §467: scan kata ho par jo mil sakta
+                // tha sab dohra-rok me hai — Meta wahi
+                // payload dobara bhejega, scan kram
+                // pakka hai, kataav wahi jagah hoga:
+                // 503 sirf retry loop banata tha aur
+                // peeche wala message phir bhi kabhi
+                // nahi milta tha. 200 dekar loop todo
+                // (batchTruncated wala raasta dedupe
+                // se aage badhta hai, yeh nahi).
+                return 200
             }
             try {
             Thread {

@@ -252,6 +252,11 @@ class ImageGenerateTool(
                 // hai, kataar aage nahi badhti.
                 var bytes: ByteArray? = null
                 var serverError: String? = null
+                // §467: kharcha lag chuke jawab ki
+                // imaandar wajah (kata/oversize) —
+                // model dobara generate karke dohra
+                // kharcha na kare (video wala pattern).
+                var paidNote: String? = null
                 val keys = keyPoolOf(snap)
                 for ((keyIndex, key) in keys.withIndex()) {
                     currentCoroutineContext().ensureActive()
@@ -289,9 +294,11 @@ class ImageGenerateTool(
                         // sajawat ki jagah. Pehle 24M tha,
                         // seema se badi tasveer ka jawab
                         // poora RAM me aata tha.
-                        val text = BoundedRead.text(
-                            response.body, MAX_RESPONSE_BYTES
-                        )
+                        val (text, truncated) =
+                            BoundedRead.textWithTruncation(
+                                response.body,
+                                MAX_RESPONSE_BYTES
+                            )
                         if (!response.isSuccessful) {
                             keyRefused = isKeyQuotaRefusal(
                                 response.code, text
@@ -317,8 +324,35 @@ class ImageGenerateTool(
                                         )
                                     )
                             null
+                        } else if (truncated) {
+                            // §467: kata jawab parse fail
+                            // hokar aam galti banta tha,
+                            // kharcha lag chuka hota tha
+                            // par model ko pata nahi —
+                            // dobara call ka khatra.
+                            paidNote =
+                                "Tasveer ban chuki ho " +
+                                    "sakti hai aur kharcha " +
+                                    "lag chuka hai, par " +
+                                    "server ka jawab hadd " +
+                                    "se bada aakar kat gaya " +
+                                    "— dobara mat chalao, " +
+                                    "user ko batao."
+                            null
                         } else {
-                            extractImageBytes(text)
+                            val got = extractImageBytes(text)
+                            if (got == null) {
+                                paidNote =
+                                    "Server ne safal jawab " +
+                                        "diya (kharcha lag " +
+                                        "chuka hai) par usme " +
+                                        "se tasveer nahi " +
+                                        "nikli — ho sakta hai " +
+                                        "tasveer hadd se badi " +
+                                        "ho. Dobara mat " +
+                                        "chalao, user ko batao."
+                            }
+                            got
                         }
                     }
                     if (!keyRefused ||
@@ -331,14 +365,20 @@ class ImageGenerateTool(
                     return@withContext serverError.orEmpty()
                 }
                 if (bytes == null) {
-                    return@withContext "Server ke jawab me " +
-                        "tasveer nahi mili."
+                    return@withContext paidNote
+                        ?: ("Server ke jawab me " +
+                            "tasveer nahi mili.")
                 }
                 if (bytes.size > MAX_IMAGE_BYTES) {
-                    return@withContext "Tasveer hadd se badi aayi, nahi rakhi."
+                    return@withContext "Tasveer hadd se " +
+                        "badi aayi, nahi rakhi — kharcha " +
+                        "lag chuka hai, dobara mat chalao."
                 }
                 val ext = extensionOf(bytes)
-                    ?: return@withContext "Jo aaya woh tasveer nahi lagti, nahi rakhi."
+                    ?: return@withContext "Jo aaya woh " +
+                        "tasveer nahi lagti, nahi rakhi " +
+                        "— kharcha lag chuka hai, dobara " +
+                        "mat chalao."
                 val dir = checkedWorkspaceSubdir(
                     File(context.filesDir, "workspace"), "images"
                 ) ?: return@withContext "Tasveer rakhne ki " +

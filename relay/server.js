@@ -239,8 +239,13 @@ function bridgeEgressOk(req, established) {
   // chalata tha, 429 wali maang par bhi.
   const est = established === undefined
     ? bridgeRoomEstablished(req) : established;
+  // §467: farsh -8MB hai, gate bhi -8MB tha —
+  // shart kabhi true hoti hi nahi thi, sthapit
+  // kul bucket aseemit kha sakta tha. Gate
+  // -7MB: reserve karz milega, par asal me
+  // trip bhi hoga.
   return httpGlobalBucket() >=
-    (est ? -8_000_000 : 0);
+    (est ? -7_000_000 : 0);
 }
 // §426: per-IP + kul rate seema ek jagah. times
 // samay-kram me rehti hai; seema paar wali koshish
@@ -1534,7 +1539,15 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       // par 429 (socket todne se jawab nahi
       // pahunchta, overflow wala hi bartav).
       chargeHttpBytes(ip, c.length);
-      if (!overflow &&
+      // §467: §465 ne sthapit ack/reply ko
+      // pre-gate se bahar kiya, par beech-body
+      // kataav me established jaanch hi nahi
+      // thi — bucket -1MB neeche ho toh poori
+      // body phenk kar 429, kaam ho chuka jawab
+      // store hi nahi hota tha. Sthapit par
+      // kataav nahi (body cap + reader cap +
+      // rate bandhe hain), charge waisa hi.
+      if (!overflow && !established &&
           httpByteBucket(ip).tokens < -1_000_000) {
         overflow = true;
         chunks = [];
@@ -1779,7 +1792,7 @@ async function handlePoll(req, res) {
   // (-8MB karz) tak chalegi (bridge wala niyam).
   if (httpGlobalBucket() <
       (pollHistoryEstablished(room, Date.now())
-        ? -8_000_000 : 0)) {
+        ? -7_000_000 : 0)) {
     cleanupRoom(room);
     return sendJson(res, 429, {
       ok: false, error: "Bahut zyada poller hain.",
@@ -2311,7 +2324,7 @@ function handleCommandLookup(req, res, key) {
   if (httpGlobalBucket() <
       (peekRoom &&
         pollHistoryEstablished(peekRoom, Date.now())
-        ? -8_000_000 : 0)) {
+        ? -7_000_000 : 0)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -2446,7 +2459,7 @@ async function handleDoor(req, res, url) {
         // Bina-sthapit khaali bucket par rukega,
         // sthapit reserve (-8MB) tak chalega.
         if (httpGlobalBucket() <
-            (doorEstablished ? -8_000_000 : 0)) {
+            (doorEstablished ? -7_000_000 : 0)) {
           return sendJson(res, 429,
             { ok: false, error: "Thodi der ruko." });
         }
@@ -2778,20 +2791,31 @@ async function handlePairRegister(req, res) {
       m[1].trim().length > 128) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
+  const registerExempt = pairRateExempt(req);
   if (!rateAllow(pairRegisterTimes, clientIp(req),
-      30, 3000, pairRateExempt(req))) {
+      30, 3000, registerExempt)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
   let data;
   // Body sirf chhota code hai (~20 byte) — 4KB/5s
   // seema, slow-body slot lambe nahi rokega.
-  try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
-  catch (e) {
+  // §467: sthapit register ko reserved reader
+  // pool — pehle woh aam pool (24) me tha aur
+  // trickle farm use bhar kar asal register ko
+  // 429 deta tha, pehchan body se pehle milne
+  // ke bawjud. Saath me yaha countClaimPerIp()
+  // bulaya jata tha jo is scope me hai hi
+  // nahi — har kharab body par 400 ki jagah
+  // ReferenceError se 500 milta tha.
+  try {
+    data = JSON.parse(await readBody(
+      req, 4096, registerExempt, 5000,
+      undefined, registerExempt));
+  } catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
     }
-    countClaimPerIp();
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   const hash = data && pairCodeHash(data.code);
@@ -2984,7 +3008,17 @@ async function handlePairClaim(req, res) {
   // aam pool me hi padhega; door/bridge sub-cap
   // (16/24) iske liye jagah bachaye rakhta hai.
   let data;
-  try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
+  // §467: safal-claim IP ki pehchan body se
+  // pehle hai — use reserved pool do, warna
+  // trickle farm aam pool bhar kar asal claim
+  // ko reader-429 deta tha aur per-IP quota
+  // bhi unhi koshishon me jal jata tha.
+  const claimEstablished = pairClaimIpEstablished(ip);
+  try {
+    data = JSON.parse(await readBody(
+      req, 4096, claimEstablished, 5000,
+      undefined, claimEstablished));
+  }
   catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -4374,9 +4408,11 @@ function wsDecode(socket, onData, onClose, room) {
     // isiliye 8MB rakha hai (svikaar kinara).
     globalByteTokens =
       Math.max(-8_000_000, globalByteTokens);
+    // §467: HTTP wala hi jaal — farsh -8MB,
+    // gate -8MB kabhi trip hi nahi hota tha.
     const byteFloor = room &&
         termuxEstablished(room)
-      ? -8_000_000 : 8_000_000;
+      ? -7_000_000 : 8_000_000;
     if (globalByteTokens < byteFloor) {
       pauseForGlobalBytes(socket, byteFloor);
     }
@@ -4874,7 +4910,13 @@ server.on("upgrade", (req, socket, head) => {
             // sthapit reserve — slow-reader farm
             // 40MB bhar de toh sthapit pair band
             // ho jata tha (pause nahi, kat).
-            if (dst.writableLength > 262144 &&
+            // §467: jaanch sirf dst 256KB paar par
+            // thi aur write se pehle — har dst ko
+            // thik 256KB bhar kar ek 256KB frame
+            // aur, budget jaanch skip, kul ~62MB
+            // (budget 40MB) aur sthapit pair kat
+            // jata tha. Aane wala frame gin kar jaancho.
+            if (dst.writableLength + d.length > 262144 &&
                 termuxWritableTotal() >
                   (termuxEstablished(room)
                     ? TERMUX_WRITABLE_BUDGET

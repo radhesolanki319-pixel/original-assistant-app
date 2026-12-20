@@ -24997,3 +24997,79 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §467 Do-agent audit jaal 10 (2026-12-20 raat, 20:33 run)
+
+Android 5 + relay 5 jaal band, design/boli/persona achhuta:
+- **MCP/plugin dohra POST:** dono base client me
+  retryOnConnectionFailure band nahi tha — tool chal
+  chuka ho aur jawab aate-aate connection kate toh
+  OkHttp wahi POST khud dobara bhej deta tha, asar
+  do baar. Ab band (baaki paid client wala niyam).
+- **Discord private channel:** aam private setup
+  (@everyone deny + malik member-allow + bot managed
+  role) hamesha public gina jata tha — pairing/turn/
+  outbox hamesha band. Ab malik aur /pair bhejne wale
+  ka member-overwrite chhoota hai, bot ka managed
+  role leak nahi; VIEW-role roles-suchi me na mile
+  ya roles na milein toh fail-closed public.
+- **WhatsApp scan kataav loop:** 2000-scan kata ho
+  aur milne wala sab dohra-rok me ho toh 503 par Meta
+  wahi payload dobara bhejta, scan wahi katega —
+  retry loop, peeche wala kabhi nahi milta tha.
+  Ab aise haal me 200 (mine-khaali wala bhi).
+- **Image kata/oversize kharcha:** kata jawab parse
+  fail / b64 seema-paar par aam galti aati thi,
+  kharcha lag chuka hota tha par model ko pata nahi
+  — dobara generate ka khatra. Ab textWithTruncation
+  + imaandar "kharcha lag chuka, dobara mat chalao"
+  note (video wala pattern), badi/non-image par bhi.
+- **VoiceEngine tala:** speak ke beech tala lage toh
+  enqueue false ko mara engine maan kar sehatmand
+  TTS 60s band ho jata tha. Ab tala jaanch alag,
+  failedAtMs sirf asal engine galti par.
+- **Relay sthapit kul gate mara hua:** karz farsh
+  -8MB aur sthapit gate bhi -8MB — shart kabhi true
+  hi nahi hoti thi, sthapit kul bucket aseemit kha
+  sakta tha (HTTP chaar jagah + termux byte plane).
+  Gate ab -7MB: reserve milega, trip bhi hoga.
+- **Relay sthapit ack/reply beech-body kataav:**
+  §465 pre-gate chhoot ke bawjud chunk kataav me
+  established jaanch nahi thi — bucket -1MB neeche
+  ho toh poori body phenk kar 429, ho chuka kaam ka
+  jawab store nahi hota tha. Ab sthapit par kataav
+  nahi, charge waisa hi.
+- **Relay termux writable overshoot:** jaanch dst
+  256KB paar + write se pehle thi — har dst thik
+  256KB bhar kar ek frame aur, kul ~62MB (budget
+  40MB), sthapit pair kat jata tha. Ab aane wala
+  frame gin kar jaanch.
+- **Relay pair register/claim reader reserve:**
+  sthapit register / safal-claim IP aam pool me the,
+  trickle farm pool bhar kar asal ko 429 deta tha.
+  Ab dono reserved pool + established chhoot.
+- **Relay register 500:** kharab body par undefined
+  countClaimPerIp() se ReferenceError, 400 ki jagah
+  500 milta tha. Call hata diya.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, sirf purani deprecation
+warning. Relay node --check saaf; smoke healthz 200,
+kharab register body par 400 (pehle 500). git diff
+--check saaf. Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§467 agle ek-saath build me
+jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta (phone
+test), acked waiter-global, pong data-kataar peeche,
+Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

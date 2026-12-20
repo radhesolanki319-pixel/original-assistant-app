@@ -473,7 +473,10 @@ object DiscordGateway {
                     val me = get(http, token, "users/@me", gen)
                     botUserId = me?.optString("id", "") ?: ""
                 }
-                checkChannelPublic(http, token, channel, gen)
+                checkChannelPublic(
+                    http, token, channel, gen,
+                    ownerId = settings.discordOwnerId
+                )
                 flushOutbox(context, http, token, channel, gen)
                 if (!gate.isCurrent(gen)) return
                 lastFailKind = FailKind.TRANSIENT
@@ -759,7 +762,15 @@ object DiscordGateway {
             // code sabko dikh chuka hoga.
             if (text.startsWith("/pair")) {
                 checkChannelPublic(
-                    http, token, channel, gen, force = true
+                    http, token, channel, gen, force = true,
+                    // §467: /pair bhejne wale ka apna
+                    // member-overwrite leak nahi hai —
+                    // code sirf use aur bot ko dikhta
+                    // hai. Pehle aam private channel
+                    // (@everyone deny + malik allow)
+                    // hamesha public gina jata tha aur
+                    // pairing kabhi hoti hi nahi thi.
+                    exemptMemberId = authorId
                 )
             }
             // §399: jaanch fail (unknown) par bhi
@@ -1098,7 +1109,9 @@ object DiscordGateway {
     private fun checkChannelPublic(
         http: OkHttpClient, token: String,
         channel: String, gen: Long,
-        force: Boolean = false
+        force: Boolean = false,
+        exemptMemberId: String = "",
+        ownerId: String = ""
     ) {
         val now = System.currentTimeMillis()
         // §409: ghante wali yaad par public-hua
@@ -1135,6 +1148,10 @@ object DiscordGateway {
                         info.optJSONArray("permission_overwrites")
                     var everyoneDenied = false
                     var roleCanView = false
+                    // §467: VIEW wale role id jama karo —
+                    // bot ka managed role leak nahi hai,
+                    // faisla roles jaanch ke baad hoga.
+                    val viewRoleIds = mutableSetOf<String>()
                     if (overwrites != null && guildId.isNotBlank()) {
                         for (i in 0 until overwrites.length()) {
                             val ow = overwrites.optJSONObject(i)
@@ -1147,8 +1164,17 @@ object DiscordGateway {
                             } else if (ow.optInt("type", -1) == 0 ||
                                 (ow.optInt("type", -1) == 1 &&
                                     ow.optString("id", "") !=
-                                        botUserId)
+                                        botUserId &&
+                                    ow.optString("id", "") !=
+                                        ownerId &&
+                                    ow.optString("id", "") !=
+                                        exemptMemberId)
                             ) {
+                                // §467: malik / /pair bhejne
+                                // wale ka member-overwrite
+                                // bhi bot jaisa hi chhoota
+                                // hai — warna aam private
+                                // channel hamesha public.
                                 // §399: role ko VIEW mila ho
                                 // toh code saare role-sadasyo
                                 // ko dikhta hai; kisi sadasya
@@ -1161,7 +1187,18 @@ object DiscordGateway {
                                     "allow", "0"
                                 ).toLongOrNull() ?: 0L
                                 if (allow and 1024L != 0L) {
-                                    roleCanView = true
+                                    if (ow.optInt(
+                                            "type", -1
+                                        ) == 0
+                                    ) {
+                                        viewRoleIds.add(
+                                            ow.optString(
+                                                "id", ""
+                                            )
+                                        )
+                                    } else {
+                                        roleCanView = true
+                                    }
                                 }
                             }
                         }
@@ -1176,7 +1213,7 @@ object DiscordGateway {
                     // alag hai).
                     var adminRole = false
                     if (guildId.isNotBlank() &&
-                        everyoneDenied && !roleCanView
+                        everyoneDenied
                     ) {
                         try {
                             val raw = getRaw(
@@ -1188,17 +1225,41 @@ object DiscordGateway {
                             } else {
                                 org.json.JSONArray(raw)
                             }
-                            if (roles != null) {
+                            if (roles == null) {
+                                // §467: VIEW-role hai par
+                                // roles mile nahi — managed
+                                // (bot) hai ya sabka, pata
+                                // nahi: fail-closed public.
+                                if (viewRoleIds.isNotEmpty()) {
+                                    roleCanView = true
+                                }
+                            } else {
+                                val seenRoleIds =
+                                    mutableSetOf<String>()
                                 for (i in 0 until
                                     roles.length()) {
                                     val role = roles
                                         .optJSONObject(i)
                                         ?: continue
-                                    if (role.optString(
-                                            "id", ""
-                                        ) == guildId
-                                    ) {
+                                    val roleId = role
+                                        .optString("id", "")
+                                    if (roleId == guildId) {
                                         continue
+                                    }
+                                    seenRoleIds.add(roleId)
+                                    // §467: bot ka managed
+                                    // role sirf bot ke paas
+                                    // hota hai — uska VIEW
+                                    // overwrite leak nahi.
+                                    // Baaki role VIEW =
+                                    // saare sadasya dekh
+                                    // sakte hain, public.
+                                    if (roleId in viewRoleIds &&
+                                        !role.optBoolean(
+                                            "managed", false
+                                        )
+                                    ) {
+                                        roleCanView = true
                                     }
                                     val perms = role
                                         .optString(
@@ -1206,8 +1267,16 @@ object DiscordGateway {
                                         ).toLongOrNull() ?: 0L
                                     if (perms and 8L != 0L) {
                                         adminRole = true
-                                        break
                                     }
+                                }
+                                // VIEW-role suchi me hi
+                                // nahi mila — pata nahi
+                                // kiska hai, fail-closed.
+                                if (viewRoleIds.any {
+                                        it !in seenRoleIds
+                                    }
+                                ) {
+                                    roleCanView = true
                                 }
                             }
                         } catch (ignored: Throwable) {

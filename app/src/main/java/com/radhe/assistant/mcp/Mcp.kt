@@ -1170,6 +1170,12 @@ class McpClient(
                 // par mili, token/args wahi jayenge.
                 .followRedirects(false)
                 .followSslRedirects(false)
+                // §467: tools/call chal chuka ho aur
+                // jawab aate-aate connection kate toh
+                // OkHttp wahi POST khud dobara bhej
+                // deta tha — tool ka asar do baar.
+                // MCP ke paas idempotency key nahi.
+                .retryOnConnectionFailure(false)
                 .build()
         }
         private const val PROTOCOL_VERSION = "2025-03-26"
