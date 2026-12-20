@@ -24749,3 +24749,58 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §463 Do-agent audit jaal 5 (2026-12-20 shaam, 18:33 run)
+
+Android 3 + relay 2 jaal band, design/boli/persona achhuta:
+- **Muse door files() bina-seema:** Download/
+  Documents par listFiles() poora array + sort ke
+  har tulna par stat, cap 100 sabse baad — gate
+  permit phansa, memory phulti. Ab DirectoryStream
+  ek-ek, taaza 100 hi rakhe, mtime ek baar, scan
+  20k seema, truncated sach.
+- **Backup readBytes badhti file:** archive scan +
+  critical-store jaanch length ke baad readBytes()
+  — likhi ja rahi file bina seema padhti thi
+  (OOM/hang). Ab readFileBounded dono jagah,
+  seema paar unscannable/kharab imaandar raasta.
+- **Skill kata-note chup:** scrub bade rahasya ko
+  sikod de toh 64KiB ke aage ka hissa bina note
+  chhoot jata tha. Ab note asal file aakar par bhi.
+- **Relay ack/reply sub-cap:** bina-sthapit ack/
+  reply aam reader pool me §451 sub-cap ke bahar
+  the — nakli kamre ke trickle reply poora pool
+  bhar kar pair register/claim ko 429 dete the.
+  Ab kind wala har bina-sthapit path 16 par, pair
+  (bina kind) ke 8 slot bache.
+- **Relay byteOverflow jama:** mana ki hui body ke
+  tukde phir bhi jama hote the. Ab phenke jate
+  hain, sirf size ginna jaari.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1499 class,
+sirf purani warning. Relay node --check saaf,
+git diff --check saaf. Local commit sirf is kaam
+ki fileon ka, push/APK nahi — §381–§463 agle
+ek-saath build me jayenge.
+Bache jaal: relay cancel/pending kamre fairness
+(2048 pin), pair claim global-rate chhoot,
+termux tombstone kabhi na mare, plugin-remove
+fingerprint chaudi directory, library thumbnail
+do-baar decode, walkSnapshotTree listFiles cap
+cap-ke-baad; plugin/MCP enqueue DNS raasta
+(phone test), acked waiter-global, pong
+data-kataar peeche, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

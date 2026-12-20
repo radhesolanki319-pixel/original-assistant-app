@@ -1390,9 +1390,14 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // bharne par aam pool me gire toh is sub-cap se
   // bahar hai — pehchan kamayi hui hai, kul cap
   // (24) aur per-IP 8 phir bhi bandhe hain.
+  // §463: bina-sthapit ack/reply bhi aam pool
+  // me sub-cap ke bahar the — nakli kamre ke
+  // trickle reply poora pool bhar kar pair
+  // register/claim (bina kind) ko 429 dete the.
+  // Ab kind wala har bina-sthapit path 16 par;
+  // pair (bina kind) ke 8 slot bache rehte hain.
   const commonDoorBridge = !useReserved &&
-    !established &&
-    (kind === "door" || kind === "bridge");
+    !established && kind !== undefined;
   if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
         MAX_BODY_READERS_PER_IP ||
@@ -1469,6 +1474,17 @@ function readBody(req, limit, reserved, deadlineMs, kind,
         chunks = [];
         segments.length = 0;
         byteOverflow = true;
+      }
+      // §463: byteOverflow ke baad bhi tukde
+      // jama hote rehte the — mana ki hui body
+      // hi memory/CPU khaati thi. Ab phenko,
+      // sirf size ginna jaari (destroy seema).
+      if (byteOverflow) {
+        if (size > max + 65_536) {
+          done(reject, readerCapError());
+          req.destroy();
+        }
+        return;
       }
       if (size > max) {
         // Socket turant todne se 413 jawab client tak

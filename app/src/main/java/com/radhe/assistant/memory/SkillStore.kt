@@ -307,7 +307,14 @@ class SkillStore(context: Context) {
                 val scrubbed = SecretGuard.scrub(
                     BoundedRead.fileText(file, 65_536)
                 )
-                if (scrubbed.length > MAX_SKILL_CHARS) {
+                // §463: scrub bade rahasya tukde ko
+                // sikod de toh scrubbed chhota reh
+                // jata tha aur 64KiB ke aage ka hissa
+                // bina note ke chhoot jata tha — note
+                // asal file aakar par bhi lazmi.
+                if (scrubbed.length > MAX_SKILL_CHARS ||
+                    file.length() > 65_536L
+                ) {
                     val note = "\n\n[Skill yahi kati " +
                         "hai — poora tareeka seema " +
                         "($MAX_SKILL_CHARS akshar) se " +

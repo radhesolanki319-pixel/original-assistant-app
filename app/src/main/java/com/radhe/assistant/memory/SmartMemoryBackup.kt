@@ -637,11 +637,16 @@ object SmartMemoryBackup {
             CRITICAL_STORE_RELS.firstOrNull { rel ->
                 val file = File(filesDir, rel)
                 file.isFile && withStoreLock(context, rel) {
+                    // §463: length jaanch ke baad
+                    // readBytes() badhti file ko bina
+                    // seema padhta tha; bandha reader hi.
                     val bytes = try {
                         if (file.length() > 4_000_000L) {
                             null
                         } else {
-                            file.readBytes()
+                            readFileBounded(
+                                file, 4_000_000L
+                            )
                         }
                     } catch (ignored: Throwable) {
                         null
@@ -2192,10 +2197,19 @@ object SmartMemoryBackup {
             if (isArchiveName(rel) ||
                 archiveMagic(head) != null
             ) {
+                // §463: likhi ja rahi archive length
+                // jaanch ke baad readBytes() se bina
+                // seema badh sakti thi (OOM/hang);
+                // bandha reader, seema paar = unscannable.
                 val archiveResult = try {
-                    archiveScanResult(
-                        rel, canonical.readBytes()
+                    val bytes = readFileBounded(
+                        canonical, MAX_TREE_FILE_BYTES
                     )
+                    if (bytes == null) {
+                        ARCHIVE_UNSCANNABLE
+                    } else {
+                        archiveScanResult(rel, bytes)
+                    }
                 } catch (ignored: Throwable) {
                     ARCHIVE_UNSCANNABLE
                 }

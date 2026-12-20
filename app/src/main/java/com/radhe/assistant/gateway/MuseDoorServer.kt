@@ -1915,22 +1915,63 @@ object MuseDoorServer {
                 .put("file", dir.name).put("size", dir.length())
         }
         val array = JSONArray()
-        val listed = try {
-            dir.listFiles()
-        } catch (ignored: Throwable) {
-            null
-        } ?: return JSONObject().put("ok", false).put(
-            "error",
-            "Folder padha nahi gaya — khaali hai, " +
-                "yeh pakka nahi hai."
-        )
-        val children = listed
-            .sortedByDescending { it.lastModified() }
-            .filter {
-                !it.name.startsWith(".") &&
-                    !SECRET_NAME.containsMatchIn(it.name)
+        // §463: Download/Documents me hazaaron file
+        // ho sakti hain — listFiles() poora array +
+        // sort ke har tulna par stat (lastModified)
+        // gate permit pakde rakhta tha. Ab stream
+        // se ek-ek, sirf taaza 100 rakhe, mtime ek
+        // baar; scan seema paar ho toh truncated sach.
+        val top = ArrayList<Pair<File, Long>>()
+        var scanned = 0
+        var eligible = 0
+        var scanCapped = false
+        try {
+            java.nio.file.Files.newDirectoryStream(
+                dir.toPath()
+            ).use { stream ->
+                for (path in stream) {
+                    if (++scanned > 20_000) {
+                        scanCapped = true
+                        break
+                    }
+                    val name = path.fileName?.toString()
+                        ?: continue
+                    if (name.startsWith(".") ||
+                        SECRET_NAME.containsMatchIn(name)
+                    ) {
+                        continue
+                    }
+                    eligible++
+                    val child = path.toFile()
+                    val mtime = child.lastModified()
+                    if (top.size < 100) {
+                        top.add(child to mtime)
+                    } else {
+                        var oldest = 0
+                        for (i in 1 until top.size) {
+                            if (top[i].second <
+                                top[oldest].second
+                            ) {
+                                oldest = i
+                            }
+                        }
+                        if (mtime > top[oldest].second) {
+                            top[oldest] = child to mtime
+                        }
+                    }
+                }
             }
-        for (child in children.take(100)) {
+        } catch (ignored: Throwable) {
+            return JSONObject().put("ok", false).put(
+                "error",
+                "Folder padha nahi gaya — khaali hai, " +
+                    "yeh pakka nahi hai."
+            )
+        }
+        val children = top
+            .sortedByDescending { it.second }
+            .map { it.first }
+        for (child in children) {
             array.put(
                 JSONObject()
                     .put("name", child.name)
@@ -1940,7 +1981,7 @@ object MuseDoorServer {
         }
         return JSONObject().put("ok", true)
             .put("count", array.length())
-            .put("truncated", children.size > 100)
+            .put("truncated", scanCapped || eligible > 100)
             .put("files", array)
     }
 
