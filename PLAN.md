@@ -24303,3 +24303,65 @@ DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §456 Do-agent audit jaal 6 (2026-12-20 dopahar, 15:03 run)
+
+Relay 3 + Android 3 jaal band, design/boli/persona achhuta:
+- **Pause do-malik race:** kul byte-bucket ka 200ms
+  timer forward backpressure (drain) wali pause ko
+  khol deta tha — data dst ke peeche jama hokar 1MB
+  par pair kat jata tha, asthayi stall SSH-kat ban
+  jata tha. Ulta drain-resume throttle ko pehle
+  kholta tha, har negative chunk ek timer jodta tha.
+  Ab wajah-set (acquire/releasePause): resume sirf
+  jab koi wajah na bache, timer sirf ek.
+- **Drain listener jama:** har bhara frame naya
+  once("drain") jodta tha; pause decode loop ko
+  rokta nahi, ek chunk me frame-cap (2000) tak
+  listener ek stall me jama ho sakte the. Ab
+  waitingDrain flag, drain sirf ek baar arm.
+- **Forward cap frame-samet:** 1MB jaanch write se
+  pehle thi, just-neeche 256KB frame aur jud jata
+  tha (per-dst ~1.31MB). Ab frame jod kar jaanch.
+- **MCP cancelled notice:** sirf socket band hota
+  tha — POST server tak pahunch chuka ho toh tool
+  peeche chalta rehta, UI "rok diya" bolti, dobara
+  koshish par kaam dohra. Ab initialize chhod kar
+  har fail/cancel/timeout par notifications/
+  cancelled async best-effort (10s seema, turn
+  taala nahi phansta).
+- **MCP session band:** har call naya initialize,
+  session kabhi band nahi — cancel/retry par jama,
+  seema wala server nayi call mana kar sakta tha.
+  Ab discover/call ke finally me DELETE
+  best-effort (bina-session server ka 405 chup).
+- **Plugin Idempotency-Key:** har koshish ki apni
+  UUID chaabi header me — cancel/timeout ke baad
+  dobara koshish par server dohra kaam rok sakta
+  hai. Body achhuta (sakht server ajnabi field
+  mana kar sakta hai).
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1494 class
+(stub samet), sirf purani warning. Relay node
+--check saaf; pause-reason smoke 3/3 pass (timer
+drain-pause nahi kholta, ajnabi release nahi
+kholta). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§456 agle ek-saath build me jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta (phone
+test), backpressure me ping bhookh (decode-level
+queue — bada badlav), kul writable budget; asal-
+aakar kai-IP farm, poll-credit 15s phone jaanch,
+Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof,
+Jenna brain key/Google login, LAN door faisla,
+§426 background-music phone proof. 'Sab chalta
+hai' proof se pehle nahi.

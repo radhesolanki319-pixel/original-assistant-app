@@ -33,9 +33,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -660,6 +663,14 @@ class McpClient(
 
     /** Server ke tools ki suchi. Galti par imaandar wajah wala exception. */
     fun discoverTools(): List<McpToolSpec> {
+        try {
+            return discoverToolsInner()
+        } finally {
+            closeSession()
+        }
+    }
+
+    private fun discoverToolsInner(): List<McpToolSpec> {
         initialize()
         // Pagination: server nextCursor de toh agle page bhi
         // lao, warna pehle page ke aage ke tool chup-chaap
@@ -738,6 +749,16 @@ class McpClient(
 
     /** Ek tool chalao; natija saaf text. */
     fun callTool(toolName: String, argsJson: String): String {
+        try {
+            return callToolInner(toolName, argsJson)
+        } finally {
+            closeSession()
+        }
+    }
+
+    private fun callToolInner(
+        toolName: String, argsJson: String
+    ): String {
         initialize()
         // Toota JSON chup-chaap khaali args nahi banega —
         // dabbe me jo dikha, wahi jayega ya kuch nahi.
@@ -859,7 +880,22 @@ class McpClient(
             put("method", method)
             put("params", params)
         }.toString()
-        val responseText = post(body)
+        val responseText = try {
+            post(body)
+        } catch (error: Throwable) {
+            // §456: sirf socket band karna cancel
+            // nahi hai — server tak POST pahunch
+            // chuka ho toh tool peeche chalta rehta
+            // tha, UI "rok diya" bolti thi, dobara
+            // koshish par kaam dohra ho jata tha.
+            // initialize cancel karna spec me mana
+            // hai, baaki har fail/cancel/timeout par
+            // notifications/cancelled best-effort.
+            if (method != "initialize") {
+                fireCancelled(id)
+            }
+            throw error
+        }
         val message = extractMessage(responseText, id)
             ?: throw IllegalStateException(
                 "MCP server ka jawab samajh nahi aaya ($method)."
@@ -943,6 +979,80 @@ class McpClient(
                 ?.let { return it }
         }
         return fallback
+    }
+
+    // §456: cancel/session-band ki khabar peeche
+    // async jati hai — synchronous bhejne se kata
+    // turn taala aur 120s phansa sakta tha, aur
+    // checkActive use phenk deta. Fail chup:
+    // socket band peeche ki deewaar hai hi.
+    private fun fireAsync(request: Request) {
+        try {
+            http.newBuilder()
+                .callTimeout(10, TimeUnit.SECONDS)
+                .build()
+                .newCall(request)
+                .enqueue(object : Callback {
+                    override fun onFailure(
+                        call: Call, e: java.io.IOException
+                    ) {
+                    }
+
+                    override fun onResponse(
+                        call: Call, response: Response
+                    ) {
+                        try {
+                            response.close()
+                        } catch (ignored: Throwable) {
+                        }
+                    }
+                })
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun noticeBuilder(): Request.Builder? {
+        if (token.isNotBlank() &&
+            token.any { it.isWhitespace() || it.isISOControl() }
+        ) {
+            return null
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", negotiatedVersion)
+        if (token.isNotBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        sessionId?.let { builder.header("Mcp-Session-Id", it) }
+        return builder
+    }
+
+    private fun fireCancelled(requestId: Int) {
+        val builder = noticeBuilder() ?: return
+        val body = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("method", "notifications/cancelled")
+            put("params", buildJsonObject {
+                put("requestId", requestId)
+                put("reason", "client cancelled")
+            })
+        }.toString()
+        fireAsync(
+            builder.post(body.toRequestBody(JSON_MEDIA)).build()
+        )
+    }
+
+    // §456: har call par naya initialize hota hai,
+    // session kabhi band nahi hota tha — cancel/
+    // retry par session jama, seema wala server
+    // nayi call mana kar sakta tha. Kaam khatam
+    // (safal/fail/cancel) par DELETE best-effort;
+    // bina-session server 405 dega, chup.
+    fun closeSession() {
+        if (sessionId == null) return
+        val builder = noticeBuilder() ?: return
+        fireAsync(builder.delete().build())
     }
 
     private fun post(body: String): String {

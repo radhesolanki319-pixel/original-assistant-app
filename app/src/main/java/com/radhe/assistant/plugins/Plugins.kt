@@ -965,6 +965,17 @@ class PluginRemoteTool(
                 )
             val request = Request.Builder()
                 .url(spec.url)
+                // §456: har koshish ki apni pehchan —
+                // cancel/timeout par plugin kaam pura
+                // kar chuka ho sakta hai; dobara
+                // koshish par server is chaabi se
+                // dohra kaam rok sakta hai. Body me
+                // nahi, header me (sakht server ajnabi
+                // JSON field mana kar sakta hai).
+                .header(
+                    "Idempotency-Key",
+                    java.util.UUID.randomUUID().toString()
+                )
                 .post(body.toString().toRequestBody(JSON_MEDIA))
                 .build()
             // Cancel par blocking call bhi kategi —

@@ -3807,6 +3807,31 @@ const ipByteBuckets = new Map(); // ip -> {tokens, at}
 // (Map bina seema badhta tha, har naya IP poora
 // scan bhi karta tha). Safai scan 5s me ek baar.
 let ipBucketSweepAt = 0;
+// §456: pause ke do malik hain — kul byte bucket
+// (200ms timer) aur forward backpressure (drain).
+// Pehle dono seedha pause/resume karte the: timer
+// drain wali pause ko khol deta tha, data dst ke
+// peeche jama hokar 1MB par pair kat jata tha —
+// asthayi stall SSH-kat ban jata tha. Ulta drain
+// wala resume kul-throttle ko pehle khol deta tha,
+// aur har negative chunk ek timer jodta tha.
+// Ab wajah-set: resume sirf jab koi wajah na bache.
+function acquirePause(sock, why) {
+  try {
+    if (!sock._pauseWhy) sock._pauseWhy = new Set();
+    sock._pauseWhy.add(why);
+    sock.pause();
+  } catch (e) { /* pause na ho toh bhi chale */ }
+}
+function releasePause(sock, why) {
+  try {
+    if (sock._pauseWhy) {
+      sock._pauseWhy.delete(why);
+      if (sock._pauseWhy.size > 0) return;
+    }
+    sock.resume();
+  } catch (e) {}
+}
 function wsDecode(socket, onData, onClose) {
   // Offset wala khapat (§388): pehle har frame ke
   // baad bacha hissa copy hota tha — ek chunk me
@@ -3945,13 +3970,18 @@ function wsDecode(socket, onData, onClose) {
     }
     if (globalByteTokens < 0) {
       globalByteTokens = 0;
-      try {
-        socket.pause();
+      // §456: timer sirf ek — wajah pehle se ho toh
+      // naya timer nahi (jama hote the), aur chhoot
+      // sirf apni wajah ki, drain wali pause bachi
+      // rehti hai.
+      if (!socket._pauseWhy ||
+          !socket._pauseWhy.has("global")) {
+        acquirePause(socket, "global");
         const t = setTimeout(() => {
-          try { socket.resume(); } catch (e) {}
+          releasePause(socket, "global");
         }, 200);
         if (t.unref) t.unref();
-      } catch (e) { /* pause na ho toh bhi chale */ }
+      }
     }
     chunks.push(chunk); total += chunk.length;
     // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati
@@ -4399,18 +4429,33 @@ server.on("upgrade", (req, socket, head) => {
       // 1MB se zyada latka ho toh pair band
       // (§432 kul buffer seema; pause wala
       // asal SSH isse kahin neeche rehta hai).
-      const forward = (src, dst) => (d) => {
-        try {
-          if (dst.writableLength > 1_048_576) {
-            src.destroy(); dst.destroy(); return;
-          }
-          if (!dst.write(wsFrame(d))) {
-            src.pause();
-            dst.once("drain", () => {
-              try { src.resume(); } catch (e) {}
-            });
-          }
-        } catch (e) { src.destroy(); dst.destroy(); }
+      const forward = (src, dst) => {
+        // §456: drain listener sirf ek baar arm —
+        // pehle har bhara frame naya once("drain")
+        // jodta tha; pause decode loop ko rokta
+        // nahi, ek chunk ke frame-cap (2000) tak
+        // listener ek stall me jama ho sakte the.
+        let waitingDrain = false;
+        return (d) => {
+          try {
+            // §456: frame jod kar jaanch — pehle
+            // 1MB ke just neeche 256KB frame aur
+            // jud jata tha (per-dst ~1.31MB).
+            if (dst.writableLength + d.length + 10 >
+                1_048_576) {
+              src.destroy(); dst.destroy(); return;
+            }
+            if (!dst.write(wsFrame(d)) &&
+                !waitingDrain) {
+              waitingDrain = true;
+              acquirePause(src, "drain");
+              dst.once("drain", () => {
+                waitingDrain = false;
+                releasePause(src, "drain");
+              });
+            }
+          } catch (e) { src.destroy(); dst.destroy(); }
+        };
       };
       wsDecode(a, forward(a, b), () => b.destroy());
       wsDecode(b, forward(b, a), () => a.destroy());
