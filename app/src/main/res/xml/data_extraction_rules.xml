@@ -61,12 +61,19 @@
         <exclude domain="sharedpref" path="pairing_guard.xml" />
         <exclude domain="file" path="news.json" />
         <!-- §408: staging/rollback snapshot aur
-             seen-fingerprint transfer me bhi nahi;
-             exports (baatcheet copy) bhi nahi. -->
+             seen-fingerprint transfer me bhi nahi.
+             §475: workspace poora transfer se bhi
+             bahar — cloud par §408 se band tha par
+             transfer me sirf exports band tha, .env/
+             token file bina scan dusre phone par
+             chali jati thi (§471/§474 wala hi
+             niyam). Workspace ki asal copy Drive
+             backup hai (secret-scan ke saath);
+             chat/yaad transfer me jati rahegi. -->
         <exclude domain="file" path="backup-staging/" />
         <exclude domain="file" path="restore-staging/" />
         <exclude domain="file" path="restore-rollback/" />
-        <exclude domain="file" path="workspace/exports/" />
+        <exclude domain="file" path="workspace/" />
         <exclude domain="file" path="relay-seen.json" />
         <exclude domain="file" path="door-seen.json" />
         <!-- §471: asal mcp/plugins folder workspace me

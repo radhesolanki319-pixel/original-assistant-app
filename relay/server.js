@@ -161,6 +161,15 @@ let replyReaderBytes = 0;
 // karke hoti hai, 4 kahin zyada hai.
 let pairRegisterReaders = 0;
 let pairClaimReaders = 0;
+// §475: pair slot par per-IP hadd 1 — 4 slot
+// 5s trickle se bhare rakhne ko claim par sirf
+// 5 IP (rate 10/min/IP) aur register par 2 IP
+// kaafi the; pehli pairing wala sthapit nahi
+// hota, reserved pool nahi milta, code mar
+// jata tha. Per-IP 1 + deadline 2s (neeche)
+// par claim slot bhare rakhne ko 12 IP chahiye.
+const pairRegisterByIp = new Map();
+const pairClaimByIp = new Map();
 function readerCapError() {
   const e = new Error("body-readers-bhare");
   e.code = "TOO_MANY_READERS";
@@ -396,7 +405,18 @@ function rateAllow(times, ip, perIp, globalCap,
       }
     }
   }
-  if ((times._counts.get(ip) || 0) + ovLive >= perIp ||
+  // §475: sajha CGNAT IP par rate bucket par
+  // sthapit headroom nahi tha (§474 ginati-cap
+  // par tha, rate par bacha) — usi egress IP
+  // par baitha dusra client bucket bhar de toh
+  // sthapit Jenna ka poll/ack/reply kul-chhoot
+  // ke bawjud 429 khata tha. Sthapit ko per-IP
+  // par +max(30, perIp/4) band; bina-sthapit
+  // purani seema par hi rukega.
+  const ipCap = exemptGlobal
+    ? perIp + Math.max(30, Math.floor(perIp / 4))
+    : perIp;
+  if ((times._counts.get(ip) || 0) + ovLive >= ipCap ||
       (!exemptGlobal &&
         times._nonExempt >= globalCap)) {
     return false;
@@ -463,8 +483,10 @@ function rateAllow(times, ip, perIp, globalCap,
       ov = { n: 0, at: now, prev: 0 };
       times._overflow.set(ip, ov);
     }
+    // §475: overflow raasta bhi ipCap par —
+    // warna suchi bharte hi headroom gayab.
     if ((times._counts.get(ip) || 0) +
-        overflowLive(ov, now) >= perIp) {
+        overflowLive(ov, now) >= ipCap) {
       return false;
     }
     ov.n++;
@@ -1178,8 +1200,26 @@ function trackBigResponse(res, bodyLen) {
     } catch (e) {}
   }
 }
+// §475: HTTP pipelining stock — §473 ne bade
+// jawab tracked kiye par chhote jawab (429/404)
+// bina budget socket buffer me jama hote the:
+// ek socket par 60k pipelined maang, jawab na
+// padhne par +54MB (test me naapa), ~500k par
+// 512MB box OOM. Likhne se pehle backlog
+// 256KB paar ho toh socket band — asal client
+// padhta hai, backlog khaali rehta hai; bada
+// jawab khaali socket par pehle ki tarah jayega.
+function backlogFull(res) {
+  const sock = res.socket;
+  if (sock && sock.writableLength > 262_144) {
+    try { sock.destroy(); } catch (e) {}
+    return true;
+  }
+  return false;
+}
 function sendJson(res, code, obj) {
   if (res.writableEnded || res.destroyed) return;
+  if (backlogFull(res)) return;
   armFlushDeadline(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
   trackBigResponse(res, body.length);
@@ -1204,6 +1244,7 @@ function sendJson(res, code, obj) {
 // 204 ke saath body nahi jati — khaali jawab saaf bhejo.
 function sendEmpty(res) {
   if (res.writableEnded || res.destroyed) return;
+  if (backlogFull(res)) return;
   armFlushDeadline(res);
   const req = res.req;
   const unread = unreadBody(req);
@@ -1381,6 +1422,7 @@ function commandId(room, key) {
 }
 function sendStored(res, code, body) {
   if (res.writableEnded || res.destroyed) return;
+  if (backlogFull(res)) return;
   armFlushDeadline(res);
   trackBigResponse(res, Buffer.byteLength(body));
   // §432: sendJson wala unread-body jaal yaha
@@ -1690,8 +1732,10 @@ function readBody(req, limit, reserved, deadlineMs, kind,
           : MAX_BODY_READERS_PER_IP) ||
       (commonDoorBridge &&
         commonDoorBridgeReaders >= 16) ||
-      (pairRegister && pairRegisterReaders >= 4) ||
-      (pairClaim && pairClaimReaders >= 4) ||
+      (pairRegister && (pairRegisterReaders >= 4 ||
+        (pairRegisterByIp.get(ip) || 0) >= 1)) ||
+      (pairClaim && (pairClaimReaders >= 4 ||
+        (pairClaimByIp.get(ip) || 0) >= 1)) ||
       (replyReserve > 0 &&
         replyReaderBytes + replyReserve >
           (established ? 32_000_000 : 24_000_000))) {
@@ -1701,8 +1745,16 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
   if (commonDoorBridge) commonDoorBridgeReaders++;
-  if (pairRegister) pairRegisterReaders++;
-  if (pairClaim) pairClaimReaders++;
+  if (pairRegister) {
+    pairRegisterReaders++;
+    pairRegisterByIp.set(ip,
+      (pairRegisterByIp.get(ip) || 0) + 1);
+  }
+  if (pairClaim) {
+    pairClaimReaders++;
+    pairClaimByIp.set(ip,
+      (pairClaimByIp.get(ip) || 0) + 1);
+  }
   replyReaderBytes += replyReserve;
   if (useReserved) {
     reservedReaders++;
@@ -1720,8 +1772,20 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
       if (commonDoorBridge) commonDoorBridgeReaders--;
-      if (pairRegister) pairRegisterReaders--;
-      if (pairClaim) pairClaimReaders--;
+      if (pairRegister) {
+        pairRegisterReaders--;
+        const pn =
+          (pairRegisterByIp.get(ip) || 1) - 1;
+        if (pn <= 0) pairRegisterByIp.delete(ip);
+        else pairRegisterByIp.set(ip, pn);
+      }
+      if (pairClaim) {
+        pairClaimReaders--;
+        const pn =
+          (pairClaimByIp.get(ip) || 1) - 1;
+        if (pn <= 0) pairClaimByIp.delete(ip);
+        else pairClaimByIp.set(ip, pn);
+      }
       replyReaderBytes -= replyReserve;
       if (useReserved) {
         reservedReaders--;
@@ -2536,7 +2600,8 @@ async function handleReply(req, res) {
       pruneCommands(room);
       enforceCommandCap();
     }
-    if (!waiter.res.writableEnded) {
+    if (!waiter.res.writableEnded &&
+        !backlogFull(waiter.res)) {
       // §434: sabse bade (800KB) jawab wala yahi
       // raasta flush deadline se chhoota tha —
       // slow-read socket connection hamesha
@@ -3104,7 +3169,7 @@ async function handlePairRegister(req, res) {
   // ReferenceError se 500 milta tha.
   try {
     data = JSON.parse(await readBody(
-      req, 4096, registerExempt, 5000,
+      req, 4096, registerExempt, 2000,
       "pair-register", registerExempt));
   } catch (e) {
     if (isReaderCap(e)) {
@@ -3317,7 +3382,7 @@ async function handlePairClaim(req, res) {
   const claimEstablished = pairClaimIpEstablished(ip);
   try {
     data = JSON.parse(await readBody(
-      req, 4096, claimEstablished, 5000,
+      req, 4096, claimEstablished, 2000,
       "pair-claim", claimEstablished));
   }
   catch (e) {
@@ -4226,6 +4291,19 @@ function safeDecode(s) {
 }
 const server = http.createServer(async (req, res) => {
   try {
+    // §475: ek socket par maang ginati khud —
+    // maxRequestsPerSocket test me asar nahi
+    // dikha (60k pipelined maang sab jawab
+    // gayi, backlog jaal bhi kernel buffer
+    // bade hone se nahi laga). 1000 paar par
+    // socket band; asal keep-alive client
+    // (poll/door) khud reconnect kar lega.
+    const sock = req.socket;
+    sock._reqCount = (sock._reqCount || 0) + 1;
+    if (sock._reqCount > 1000) {
+      try { sock.destroy(); } catch (e) {}
+      return;
+    }
     // §468: kharab URL parse par 500 milta tha,
     // woh bhi bina rate ginati ke — ajnabi
     // raaste wala hi bucket (misc) gin kar 400
@@ -4553,6 +4631,28 @@ const ipByteBuckets = new Map(); // ip -> {tokens, at}
 // seema ke andar reh kar ~236k frame/s decode
 // CPU kha sakte the.
 const ipFrameBuckets = new Map();
+// §475: kul frame bucket (burst 40000, bharav
+// 20000/s). Per-socket 2000/s + per-IP 4000/s
+// the par kul nahi — 30 IP self-pair karke
+// ~120k chhote frame/s ek event loop par
+// decode+mask+forward chala sakte the, byte
+// bucket chhote frame par trip hi nahi hota.
+// Bina-sthapit aakhri 8000 token chhoo nahi
+// payega, sthapit -20000 karz farsh tak —
+// byte plane (§466) wala hi aakar. Asal SSH
+// kul milakar isse kahin kam hai.
+let globalFrameTokens = 40_000;
+let globalFrameAt = Date.now();
+function chargeGlobalFrame(established) {
+  const now = Date.now();
+  globalFrameTokens = Math.min(40_000,
+    globalFrameTokens + (now - globalFrameAt) * 20);
+  globalFrameAt = now;
+  globalFrameTokens =
+    Math.max(-20_000, globalFrameTokens - 1);
+  return globalFrameTokens >=
+    (established ? -20_000 : 8_000);
+}
 // §432: Map bhara ho toh naye IP ko sajha bucket
 // (Map bina seema badhta tha, har naya IP poora
 // scan bhi karta tha). Safai scan 5s me ek baar.
@@ -4694,12 +4794,16 @@ function wsDecode(socket, onData, onClose, room) {
   // 2000 frame/s se kahin kam hai; paar = socket band.
   let frameWindowStart = Date.now();
   let frameCount = 0;
-  // §426: pong budget (token bucket): burst 10000
-  // (8 ghante idle backlog ~1920 aaram se), phir
-  // 100/s bharav — lambi sehatmand judai kabhi
-  // nahi marti, par 2-byte pong ki baadh decode
-  // loop ko CPU me nahi atka sakti.
-  let pongTokens = 10_000;
+  // §426: pong budget (token bucket): burst
+  // 2000 (§475: pehle 10000 tha — har naya
+  // paired socket 10000 pong ka burst le aata
+  // tha aur pong kul/per-IP ginati se bahar
+  // tha; 8 ghante idle backlog ~1920 ab bhi
+  // aaram se), phir 100/s bharav — lambi
+  // sehatmand judai kabhi nahi marti, par
+  // 2-byte pong ki baadh decode loop ko CPU
+  // me nahi atka sakti.
+  let pongTokens = 2_000;
   let pongAt = Date.now();
   // §453: paired ping par koi budget nahi tha
   // (idle ping ko §452 me mila, pong ko §426
@@ -4710,6 +4814,30 @@ function wsDecode(socket, onData, onClose, room) {
   // ek hai; burst 100, bharav 10/s kahin upar.
   let pingTokens = 100;
   let pingAt = Date.now();
+  // §475: per-IP + kul frame ginati ek jagah —
+  // pong bhi isi se guzrega (pehle dono ginati
+  // se bahar tha). Sthapit ko per-IP par gehra
+  // karz farsh (§472), kul par reserve band.
+  const chargeFrame = (nowMs) => {
+    const ipF = socket._termuxIp || "?";
+    let fb = ipFrameBuckets.get(ipF);
+    if (!fb) {
+      if (ipFrameBuckets.size >= 4096) {
+        ipFrameBuckets.delete(
+          ipFrameBuckets.keys().next().value);
+      }
+      fb = { tokens: 8_000, at: nowMs };
+      ipFrameBuckets.set(ipF, fb);
+    }
+    fb.tokens = Math.min(8_000,
+      fb.tokens + (nowMs - fb.at) * 4);
+    fb.at = nowMs;
+    const established =
+      !!(room && termuxEstablished(room));
+    if (--fb.tokens <
+        (established ? -8_000 : 0)) return false;
+    return chargeGlobalFrame(established);
+  };
   // §409: byte-rate seema — frame-rate cap ke
   // baavjud max-size frame pump karke ek socket
   // ~512MB/s tak relay CPU/egress kha sakta tha
@@ -4838,10 +4966,15 @@ function wsDecode(socket, onData, onClose, room) {
       // Pong ka payload padhna hi nahi hai.
       if (op === 10) {
         const nowP = Date.now();
-        pongTokens = Math.min(10_000,
+        pongTokens = Math.min(2_000,
           pongTokens + (nowP - pongAt) * 0.1);
         pongAt = nowP;
         if (--pongTokens < 0) {
+          socket.destroy();
+          return onClose && onClose();
+        }
+        // §475: pong per-IP + kul frame ginati me.
+        if (!chargeFrame(nowP)) {
           socket.destroy();
           return onClose && onClose();
         }
@@ -4860,29 +4993,11 @@ function wsDecode(socket, onData, onClose, room) {
           socket.destroy();
           return onClose && onClose();
         }
-        {
-          const ipF = socket._termuxIp || "?";
-          let fb = ipFrameBuckets.get(ipF);
-          if (!fb) {
-            if (ipFrameBuckets.size >= 4096) {
-              ipFrameBuckets.delete(
-                ipFrameBuckets.keys().next().value);
-            }
-            fb = { tokens: 8_000, at: nowMs };
-            ipFrameBuckets.set(ipF, fb);
-          }
-          fb.tokens = Math.min(8_000,
-            fb.tokens + (nowMs - fb.at) * 4);
-          fb.at = nowMs;
-          // §472: sajha-IP frame farm sthapit pair
-          // ko na mare — use gehra karz farsh,
-          // apna 2000/s socket cap waisa hi sakht.
-          if (--fb.tokens <
-              (room && termuxEstablished(room)
-                ? -8_000 : 0)) {
-            socket.destroy();
-            return onClose && onClose();
-          }
+        // §472/§475: per-IP + kul frame ginati
+        // chargeFrame me (pong bhi wahi se).
+        if (!chargeFrame(nowMs)) {
+          socket.destroy();
+          return onClose && onClose();
         }
       }
       let payload = takeBytes(off, len);
@@ -5598,7 +5713,19 @@ server.on("upgrade", (req, socket, head) => {
 // Kul socket seema: reader/waiting/poller/tunnel
 // caps ke upar bhi FD ki sakht hadd. Asal istemal
 // isse kahin kam hai.
-server.maxConnections = 512;
+// §475: subsystem cap ka jod hi ~416 tha
+// (poller 64 + waiting 64 + reader 32 + termux
+// idle/waiting/paired ~256) — bache 96 slot
+// slow-header churn (5s header seema, ~19
+// conn/s) bhar deta tha, phir healthz/asal
+// ack ka naya TCP hi drop. Held socket
+// subsystem cap se pehle hi bandhe hain, isliye
+// 1024 ki extra jagah sirf churn ki hai.
+// Ek socket par maang ki hadd handler me khud
+// ginti hai (§475) — maxRequestsPerSocket
+// lagane par test me pipelined jawab rukte
+// hi nahi the, isliye woh nahi lagaya.
+server.maxConnections = 1024;
 // §409: per-IP raw socket seema (sirf direct
 // haalat me): ek IP 512 partial-header socket
 // ghuma kar poora relay band kar sakta tha —

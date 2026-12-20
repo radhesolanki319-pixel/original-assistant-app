@@ -25566,3 +25566,81 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §475 Do-agent audit jaal 6 (2026-12-21 raat, 00:33 run)
+
+Android 1 + relay 5 jaal band, design/boli/persona achhuta:
+- **Workspace device-transfer:** cloud backup
+  par workspace poora band tha (§408) par
+  phone-to-phone transfer me sirf exports
+  band tha — .env/token file bina scan dusre
+  phone par chali jati thi. Ab workspace
+  poora transfer se bhi bahar (§471/§474
+  wala hi niyam); chat/yaad jati rahegi,
+  workspace ki asal copy Drive backup hai.
+- **Relay pipelining stock:** chhote jawab
+  (429/404) bina budget socket buffer me
+  jama hote the — ek socket 60k pipelined
+  maang par +54MB naapa gaya, ~500k par OOM.
+  Ab likhne se pehle backlog 256KB paar par
+  socket band, aur ek socket par 1000 maang
+  ki ginati handler me khud (maxRequests-
+  PerSocket test me asar nahi dikha, woh
+  nahi lagaya). Smoke: 60k pipelined par
+  socket kata, asal keep-alive healthz theek.
+- **Relay kul connection:** subsystem cap ka
+  jod ~416/512 tha, bache slot slow-header
+  churn bhar kar healthz/asal ack ka naya
+  TCP gira sakta tha. maxConnections 1024 —
+  held socket subsystem cap se bandhe hain,
+  extra jagah sirf churn ki.
+- **Relay pair reader per-IP:** claim ke 4
+  slot trickle se bhare rakhne ko 5 IP,
+  register ko 2 IP kaafi the — pehli pairing
+  (sthapit nahi, reserved nahi) ruk jati thi.
+  Ab per-IP 1 + body deadline 5s→2s; claim
+  slot bhare rakhne ko 12 IP chahiye.
+- **Relay rate CGNAT headroom:** §474 ginati-
+  cap par tha, rate bucket par bacha — sajha
+  egress IP ka dusra client bucket bhar de
+  toh sthapit poll/ack/reply 429 khata tha.
+  Sthapit ko per-IP +max(30, perIp/4) band,
+  overflow raasta bhi wahi cap par.
+- **Relay kul frame budget:** per-socket/
+  per-IP cap the, kul nahi — 30 IP self-pair
+  ~120k chhote frame/s event loop par chala
+  sakte the; pong dono ginati se bahar aur
+  burst 10000 tha. Ab kul bucket (burst
+  40000, bharav 20000/s, bina-sthapit aakhri
+  8000 nahi chhoo payega, sthapit karz farsh
+  tak), pong per-IP+kul ginati me, burst
+  2000 (8 ghante backlog ~1920 ab bhi aaram).
+
+Jaanch: Android badlav sirf XML (parse ok,
+Kotlin achhuta isliye kotlinc nahi chalaya);
+relay node --check saaf; smoke healthz 200,
+bina-chaabi bridge 401, pipelining kataav
+naapa gaya. git diff --check saaf. Local
+commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§475 agle ek-saath build me
+jayenge. Android gehra audit is baar adhura
+raha (providers/tools/gateway hisse band
+karne pade) — agle run me wahi pehle.
+Bache jaal: sasta-chhoot aggregate bucket,
+bridge readUpTo client-saboot (protocol),
+bridge pehli-baar kamra band (fairness),
+plugin/MCP enqueue DNS raasta (phone test),
+pong data-kataar peeche, Jobs HATAO confirm
+(UI, user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP
+chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.
