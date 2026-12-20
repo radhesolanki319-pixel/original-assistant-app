@@ -88,6 +88,18 @@ object ModelCatalog {
     }
 
     /**
+     * Suchi ka natija. [truncated] sach ho toh suchi
+     * seema (scan/model ginati) par kati hai — "chuna
+     * model suchi me NAHI hai" tab pakka nahi kaha
+     * ja sakta, woh kate hisse me ho sakta hai.
+     */
+    class FetchResult(
+        val models: List<String>,
+        val chosen: String,
+        val truncated: Boolean
+    )
+
+    /**
      * Model naam suchi + usi pal ka chuna model; galti par
      * wajah wala exception. Pata/key/prakar/model ek hi
      * tasveer se — beech me Settings badle toh key galat
@@ -96,7 +108,7 @@ object ModelCatalog {
      */
     suspend fun fetch(
         settings: SettingsStore
-    ): Pair<List<String>, String> =
+    ): FetchResult =
         withContext(Dispatchers.IO) {
             val snap = settings.providerSnapshot()
             val base = cleanProviderBaseUrl(snap.url)
@@ -216,14 +228,20 @@ object ModelCatalog {
                             // naam (aur chuna model) har
                             // kataar-key se scrub karke do,
                             // key-barabar id gira do.
-                            parse(text).map {
-                                scrubExactSecrets(it, keys)
-                            }.filter {
-                                it.isNotBlank() && it != "***"
-                            }.distinct() to
+                            val (parsed, truncated) =
+                                parse(text)
+                            FetchResult(
+                                parsed.map {
+                                    scrubExactSecrets(it, keys)
+                                }.filter {
+                                    it.isNotBlank() &&
+                                        it != "***"
+                                }.distinct(),
                                 scrubExactSecrets(
                                     snap.model.trim(), keys
-                                )
+                                ),
+                                truncated
+                            )
                         }
                     }
                     if (outcome != null) {
@@ -254,8 +272,14 @@ object ModelCatalog {
                 )
         }
 
-    /** OpenAI aakar: {"data":[{"id":...}]} — alag jaanch ke liye. */
-    fun parse(text: String): List<String> {
+    /**
+     * OpenAI aakar: {"data":[{"id":...}]} — alag jaanch
+     * ke liye. Dusra hissa kata-nishan hai: scan/model
+     * seema par rukna pade aur peeche entry bachi hon
+     * toh sach — caller "suchi me nahi hai" pakka
+     * nahi bolega.
+     */
+    fun parse(text: String): Pair<List<String>, Boolean> {
         // 200 par bhi jawab JSON na ho (proxy ka HTML/
         // kachra) toh JSONObject ki galti me jawab ka
         // tukda chipka aata tha aur woh sandesh seedha
@@ -275,12 +299,13 @@ object ModelCatalog {
         // "koi model nahi bataya" jhootha lagta tha.
         val data = root.optJSONArray("data")
             ?: root.optJSONArray("models")
-            ?: return emptyList()
+            ?: return emptyList<String>() to false
         // Scan seema-band: 2 MB jawab me hazaaron dohre/khaali
         // naam ho sakte hain; `id !in names` wali khoj ke saath
         // poora scan thread phasa sakta tha. Bahut lamba naam
         // asal model naam nahi hota — chhod do.
         val names = LinkedHashSet<String>()
+        var truncated = data.length() > MAX_SCAN
         for (i in 0 until minOf(data.length(), MAX_SCAN)) {
             val entry = data.opt(i)
             val id = when (entry) {
@@ -299,10 +324,23 @@ object ModelCatalog {
                 id.none { it.isISOControl() }
             ) {
                 names.add(id)
+            } else if (id.isNotEmpty()) {
+                // §449: gira hua gair-khaali naam bhi
+                // kata-nishan hai — aisa chuna model
+                // ho toh "suchi me NAHI hai" pakka
+                // jhooth hota tha.
+                truncated = true
             }
-            if (names.size >= MAX_MODELS) break
+            if (names.size >= MAX_MODELS) {
+                // Seema par ruke aur peeche entry
+                // bachi hain toh suchi kati hai.
+                if (i + 1 < data.length()) {
+                    truncated = true
+                }
+                break
+            }
         }
-        return names.sorted()
+        return names.sorted() to truncated
     }
 
     private const val MAX_MODELS = 500
@@ -334,7 +372,7 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
         } catch (ignored: Throwable) {
             ""
         }
-        val (models, chosen) = try {
+        val fetched = try {
             ModelCatalog.fetch(settings)
         } catch (error: CancellationException) {
             // Cancel nigalna nahi: turn ruka hai, wajah-wala
@@ -348,8 +386,28 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
                     )
                 ).ifBlank { error.javaClass.simpleName }
         }
-        if (models.isEmpty()) return "Server ne koi model nahi bataya."
-        val head = "Server par ${models.size} model hain. " +
+        val models = fetched.models
+        val chosen = fetched.chosen
+        if (models.isEmpty()) {
+            return if (fetched.truncated) {
+                "Server ki model suchi bahut lambi thi aur " +
+                    "seema par kat gayi — kate hisse me koi " +
+                    "sahi naam nahi mila, pakka kuch nahi " +
+                    "kaha ja sakta."
+            } else {
+                "Server ne koi model nahi bataya."
+            }
+        }
+        // §449: kati suchi par ginati "kam se kam" hai
+        // aur na-milna pakka nahi — pehle 500-seema ke
+        // peeche wala chuna model bhi "NAHI hai" jhootha
+        // alarm deta tha.
+        val head = (if (fetched.truncated) {
+            "Server par kam se kam ${models.size} model " +
+                "hain (suchi seema par kati hai). "
+        } else {
+            "Server par ${models.size} model hain. "
+        }) +
             if (chosen.isBlank()) {
                 "Abhi koi model chuna nahi hai."
             } else if (cleanModelName(chosen) in models) {
@@ -358,6 +416,10 @@ class ListModelsTool(private val settings: SettingsStore) : Tool {
                 // bhejta hai, isliye milan bhi saaf roop se
                 // — warna "suchi me NAHI hai" jhootha alarm.
                 "Chuna model '${PromptFence.strip(chosen)}' suchi me hai."
+            } else if (fetched.truncated) {
+                "Chuna model '${PromptFence.strip(chosen)}' " +
+                    "kati suchi me nahi dikha — server par " +
+                    "ho bhi sakta hai, pakka nahi."
             } else {
                 "Chuna model '${PromptFence.strip(chosen)}' suchi me NAHI hai — " +
                     "yahi jawab na aane ki wajah ho sakti hai."

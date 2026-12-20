@@ -200,9 +200,18 @@ interface SessionDao {
     // bekaar hai — model tak waise bhi seema me
     // jata hai. UI wala poora raasta
     // (recentMessages) waisa hi hai.
+    // §449: kata ho toh aakhir me nishan lazmi —
+    // warna aadha message model ko poora lagta tha
+    // aur woh kati baat par pakka jawab deta tha.
+    // Yeh roop sirf agent history me jata hai,
+    // DB me wapas save nahi hota.
     @Query(
         "SELECT id, sessionId, role, " +
-            "substr(content,1,9000) AS content, " +
+            "substr(content,1,9000) || " +
+            "CASE WHEN length(content) > 9000 " +
+            "THEN char(10) || '... [yeh message " +
+            "lamba tha, aage ka hissa kata gaya]' " +
+            "ELSE '' END AS content, " +
             "createdAt FROM messages " +
             "WHERE sessionId = :sessionId " +
             "ORDER BY id DESC LIMIT :limit"

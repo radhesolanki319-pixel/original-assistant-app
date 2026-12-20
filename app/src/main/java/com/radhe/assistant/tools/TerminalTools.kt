@@ -208,6 +208,17 @@ class TerminalRunTool(context: Context) : Tool {
         }
 
         val output = StringBuilder()
+        // §449: seema ke baad gira output ginna hai —
+        // pehle output thik seema par ruk jaye toh
+        // kata-nishan hi nahi aata tha aur aadha
+        // natija poora lagta tha. Drain jaari rehta
+        // hai, sirf rakha nahi jata.
+        val droppedOutput = java.util.concurrent.atomic
+            .AtomicBoolean(false)
+        // §449: reader beech me fail ho toh aadha
+        // output bina nishan poora lagta tha.
+        val readerFailed = java.util.concurrent.atomic
+            .AtomicBoolean(false)
         val reader = try {
             Thread {
                 try {
@@ -219,11 +230,14 @@ class TerminalRunTool(context: Context) : Tool {
                             synchronized(output) {
                                 if (output.length < MAX_OUTPUT_CHARS) {
                                     output.append(buffer, 0, read)
+                                } else {
+                                    droppedOutput.set(true)
                                 }
                             }
                         }
                     }
                 } catch (ignored: Throwable) {
+                    readerFailed.set(true)
                 }
             }.also {
                 it.isDaemon = true
@@ -302,7 +316,11 @@ class TerminalRunTool(context: Context) : Tool {
         // dhaga + fd hamesha ke liye leak hota tha.
         // Aam kaam me reader pehle hi pura ho chuka
         // hota hai, yeh kadam chalta hi nahi.
-        if (reader.isAlive) {
+        // §449: reader zinda ho toh output adhura ho
+        // sakta hai — natije me nishan lazmi, warna
+        // kata output poora bankar jata tha.
+        val readerStillAlive = reader.isAlive
+        if (readerStillAlive) {
             closeStreamQuietly(process.inputStream)
         }
         // Shell sach me mara ho toh gate yahi khulta hai;
@@ -311,24 +329,32 @@ class TerminalRunTool(context: Context) : Tool {
         ShellBackupGate.releaseWhenDead(process, remembered)
 
         val text = synchronized(output) { output.toString() }.trim()
-        val shown = if (text.length > MAX_OUTPUT_CHARS) {
+        val shown = if (text.length > MAX_OUTPUT_CHARS ||
+            droppedOutput.get()
+        ) {
             text.take(MAX_OUTPUT_CHARS) + "\n... [output lamba tha, kata gaya]"
         } else {
             text
         }
-        val aliveNote = if (verifiedDead) {
+        val aliveNote = (if (verifiedDead) {
             ""
         } else {
             "\n[Note: rokne ki koshish ke baad bhi process " +
                 "ya uske bachche zinda lag rahe hain — kaam " +
                 "puri tarah ruka nahi hai.]"
+        }) + if (readerStillAlive || readerFailed.get()) {
+            "\n[Note: output ka aakhri hissa abhi aa " +
+                "raha tha ya padhne me kat gaya — upar " +
+                "wala output adhura ho sakta hai.]"
+        } else {
+            ""
         }
         return when {
             timedOut && verifiedDead ->
                 "Command $timeoutSec second me pura nahi hua, rok diya " +
                     "gaya.\n" + terminalFence(
                         shown.ifBlank { "(koi output nahi aaya)" }
-                    )
+                    ) + aliveNote
             timedOut ->
                 "Command $timeoutSec second me pura nahi hua, rokne " +
                     "ki koshish ki.\n" +
@@ -997,12 +1023,18 @@ object ProcessRegistry {
         // bina seema badhta tha.
         @Volatile var readerThread: Thread? = null
         @Volatile var inputStream: java.io.InputStream? = null
+        // §449: drain kata (reader fail, ya zinda
+        // reader ka muh band) toh output adhura ho
+        // sakta hai — "pura" wala daawa nahi hoga.
+        @Volatile var drainCut: Boolean = false
 
         fun readerAlive(): Boolean =
             readerThread?.isAlive == true
 
-        fun closeInputStream() =
+        fun closeInputStream() {
+            if (readerAlive()) drainCut = true
             closeStreamQuietly(inputStream)
+        }
 
         @Volatile var exitCode: Int? = null
         @Volatile var timedOut: Boolean = false
@@ -1113,6 +1145,9 @@ object ProcessRegistry {
                         }
                     }
                 } catch (ignored: Throwable) {
+                    // §449: beech me read fail = output
+                    // adhura ho sakta hai, nishan rakho.
+                    entry.drainCut = true
                 }
                 entry.exitCode = try {
                     process.waitFor()
@@ -1220,6 +1255,14 @@ object ProcessRegistry {
             } else if (entry.timedOut) {
                 "samay-seema par roka gaya " +
                     "($MAX_BACKGROUND_MINUTES minute)"
+            } else if (entry.readerAlive() || entry.drainCut) {
+                // §449: shell mara par bachcha pipe
+                // pakde hai ya drain kat gaya, output
+                // adhura ho sakta hai — "pura" bolna
+                // jhooth tha.
+                "shell pura, exit code " +
+                    "${entry.exitCodeOrNull() ?: "?"}, " +
+                    "par output adhura ho sakta hai"
             } else {
                 "pura, exit code ${entry.exitCodeOrNull() ?: "?"}"
             }
@@ -1239,6 +1282,13 @@ object ProcessRegistry {
         val text = rawText.trim()
         val state = if (entry.process.isAlive) {
             "abhi chal raha hai"
+        } else if (entry.readerAlive() || entry.drainCut) {
+            // §449: output abhi aa raha hai ya drain
+            // kat gaya, yeh adhura ho sakta hai —
+            // "pura" nahi.
+            "shell pura ho gaya, exit code " +
+                "${entry.exitCodeOrNull() ?: "?"}, par " +
+                "output adhura ho sakta hai"
         } else {
             "pura ho gaya, exit code ${entry.exitCodeOrNull() ?: "?"}"
         }

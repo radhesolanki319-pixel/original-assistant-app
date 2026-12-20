@@ -23822,3 +23822,57 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN
 door faisla, §426 background-music phone
 proof. 'Sab chalta hai' proof se pehle nahi.
+
+## §449 Do-agent audit jaal 4 (2026-12-20 subah, 11:33 run)
+
+Android 3 + relay 1 jaal band (§448 ke bache
+jaalon se), design/boli/persona achhuta:
+- **Terminal reader-drain nishan:** seema ke baad
+  gira output ginna (thik 12000 par rukne par bhi
+  kata-nishan), reader zinda/fail ho toh adhura
+  note — foreground aur background dono;
+  background me drainCut (reader fail ya zinda
+  reader ka muh band) par list/output "pura"
+  nahi bolenge.
+- **SessionDb 9k kata-nishan:** agent history me
+  9000 se lamba message kata-nishan ke saath —
+  aadha message model ko poora nahi lagega. UI
+  wala poora raasta achhuta, DB me wapas save
+  nahi hota.
+- **ModelCatalog seema nishan:** scan/model seema
+  ya gira gair-khaali naam ho toh truncated
+  nishan — tool aur Settings "kam se kam N" aur
+  "kati suchi me nahi dikha, ho bhi sakta hai"
+  bolenge, pakka "NAHI hai" jhootha alarm band.
+- **Relay claimed-code 409:** claim ho chuka code
+  wahi chaabi dobara register kare toh 200 ki
+  jagah 409 (entry achhuti, nonce-grace chalta
+  rahega); phone 409 par pending bhool kar agle
+  tap par naya code banayega — mara code screen
+  par zinda nahi dikhega.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1486 class.
+Relay node --check saaf. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§449 agle ek-saath
+build me jayenge.
+Bache jaal: cancel-notice pakki raseed
+(relay+phone echo, capability header ke saath),
+pairing global-cap reserve (sthapit-IP reserve
+128), ModelCatalog 2MB body kata wajah;
+asal-aakar kai-IP farm, poll-credit 15s phone
+jaanch, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

@@ -2307,11 +2307,15 @@ async function handlePairRegister(req, res) {
   const claimedSame = pairings.get(hash);
   if (claimedSame && claimedSame.chaabi === chaabi &&
       claimedSame.claimedAt) {
-    // Register ka jawab kata tha, Jenna dobara
-    // aayi — haal waisa hi, code zinda nahi hua.
-    return sendJson(res, 200, { ok: true,
-      expiresInSec: Math.max(0, Math.floor(
-        (claimedSame.expiresAt - now) / 1000)) });
+    // §449: pehle 200 milta tha — phone mara code
+    // screen par zinda dikha deta tha aur naya
+    // claim 404 khata tha. Ab 409 (dusri-chaabi
+    // wale 409 jaisa hi roop, claimed hone ka
+    // alag sanket nahi); entry achhuti rehti hai
+    // taaki nonce-grace claim chalta rahe. Phone
+    // 409 par pending bhool kar naya code banata
+    // hai.
+    return sendJson(res, 409, { ok: false, error: "Yeh code pehle se chalu hai, naya code banao." });
   }
   // §377: maujooda code par dusri chaabi overwrite
   // nahi hogi — code jaanne wala claim se pehle apni

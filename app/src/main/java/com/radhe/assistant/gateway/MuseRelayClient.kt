@@ -1265,6 +1265,17 @@ object MuseRelayClient {
                                 pendingPairAtMs = 0L
                                 code = raw.chunked(4)
                                     .joinToString("-")
+                            } else if (status == 409) {
+                                // §449: code claim ho chuka
+                                // ya chalu hai — pending
+                                // rakha toh reuse-shart wahi
+                                // mara code 600s tak bhejti
+                                // rehti. Bhool jao, agla tap
+                                // nayi chaabi + naya code
+                                // banayega.
+                                pendingPairCode = null
+                                pendingPairToken = null
+                                pendingPairAtMs = 0L
                             }
                         }
                     }

@@ -636,17 +636,36 @@ class SettingsActivity : Activity() {
                 Thread {
                     var fetchedList: List<String> = emptyList()
                     val outcome = try {
-                        val (list, chosen) =
+                        val fetched =
                             kotlinx.coroutines.runBlocking {
                                 ModelCatalog.fetch(settings)
                             }
+                        val list = fetched.models
+                        val chosen = fetched.chosen
                         if (list.isEmpty()) {
-                            "The server listed no models."
+                            if (fetched.truncated) {
+                                "The model list was cut at " +
+                                    "the limit and no usable " +
+                                    "name was in the part read."
+                            } else {
+                                "The server listed no models."
+                            }
                         } else {
                             fetchedList = list
-                            "${list.size} models on the server. " +
+                            (if (fetched.truncated) {
+                                "At least ${list.size} models " +
+                                    "on the server (list cut " +
+                                    "at the limit). "
+                            } else {
+                                "${list.size} models on the server. "
+                            }) +
                                 if (chosen in list) {
                                     "Chosen model '$chosen' is in the list. "
+                                } else if (fetched.truncated) {
+                                    "Chosen model '$chosen' is " +
+                                        "not in the cut list — " +
+                                        "it may still be on " +
+                                        "the server. "
                                 } else {
                                     "Chosen model '$chosen' is NOT " +
                                         "in the list. "
