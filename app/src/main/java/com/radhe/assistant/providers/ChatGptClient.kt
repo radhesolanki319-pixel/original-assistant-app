@@ -490,6 +490,9 @@ class ChatGptClient(
             }
 
             val root = try {
+                if (jsonTooDeep(data)) {
+                    throw IllegalStateException("teh")
+                }
                 json.parseToJsonElement(data) as? JsonObject
             } catch (ignored: Throwable) {
                 null

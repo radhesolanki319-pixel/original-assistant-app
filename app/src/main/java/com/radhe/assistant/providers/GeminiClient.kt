@@ -640,6 +640,9 @@ class GeminiClient(
             sawAnyData = true
 
             val parsedRoot = try {
+                if (jsonTooDeep(data)) {
+                    throw IllegalStateException("teh")
+                }
                 json.parseToJsonElement(data).jsonObject
             } catch (ignored: Throwable) {
                 continue

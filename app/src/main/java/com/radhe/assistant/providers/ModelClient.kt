@@ -1205,6 +1205,14 @@ internal fun jsonNestingDepth(raw: String, limit: Int): Int {
     return deepest
 }
 
+/** §479: parse se pehle ek-line teh jaanch —
+ *  login/catalog/SSE site isse chhoot gaye the;
+ *  65KB me ~32k teh ban StackOverflow de sakti
+ *  thi, catch(Throwable) par bharosa nahi. */
+internal fun jsonTooDeep(raw: String): Boolean =
+    jsonNestingDepth(raw, MAX_JSON_DEPTH) >
+        MAX_JSON_DEPTH
+
 /**
  * Server ke JSON ka aakar bharosemand nahi hai: string wale
  * khane me object/array aa jaye toh `jsonPrimitive` phenk

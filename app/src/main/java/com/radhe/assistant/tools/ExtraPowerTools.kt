@@ -1281,7 +1281,21 @@ class DownloadFileTool(private val context: Context) : Tool {
                 "purani haan yahan nahi chalegi. Dobara " +
                 "koshish karo, nayi anumati lagegi."
         }
-        return runInternal(argsJson, File(pinned))
+        // §479: anumati wale pal ka parent canonical
+        // pin karo — pehle jaanch HTTP jawab ke baad
+        // hoti thi, download chalte beech parent
+        // symlink se cron/skills/memory me badal
+        // jaye toh file manzoor jagah ki jagah wahan
+        // ban jati thi (workspace ke andar hi, par
+        // manzil badli hui).
+        val pinnedParent = try {
+            File(pinned).parentFile?.canonicalPath
+        } catch (ignored: Throwable) {
+            null
+        }
+        return runInternal(
+            argsJson, File(pinned), pinnedParent
+        )
     }
 
     override suspend fun run(argsJson: String): String =
@@ -1289,7 +1303,8 @@ class DownloadFileTool(private val context: Context) : Tool {
 
     private suspend fun runInternal(
         argsJson: String,
-        pinnedTarget: File?
+        pinnedTarget: File?,
+        pinnedParent: String? = null
     ): String =
         withContext(Dispatchers.IO) {
             val args = ToolArgs.parse(argsJson)
@@ -1345,7 +1360,7 @@ class DownloadFileTool(private val context: Context) : Tool {
                     // ya antim natija (safalta/gakti text).
                     val (redirect, done) = attempt(
                         client, workspace, url, pathArg,
-                        pinnedTarget
+                        pinnedTarget, pinnedParent
                     )
                     if (done != null) {
                         finalText = done
@@ -1400,7 +1415,8 @@ class DownloadFileTool(private val context: Context) : Tool {
         workspace: Workspace,
         url: String,
         pathArg: String,
-        pinnedTarget: File?
+        pinnedTarget: File?,
+        pinnedParent: String? = null
     ): Pair<String?, String?> {
         val request = Request.Builder().url(url)
             .header("User-Agent", "Jenna/1.0")
@@ -1464,6 +1480,22 @@ class DownloadFileTool(private val context: Context) : Tool {
             if (target.exists()) {
                 return null to "Usi naam ki file pehle se " +
                     "hai — alag save-raasta batao."
+            }
+            // §479: mkdirs/.part se pehle anumati wala
+            // parent pin milao — badla ho toh mana,
+            // nayi anumati lagegi.
+            if (pinnedParent != null) {
+                val parentBefore = try {
+                    target.parentFile?.canonicalPath
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (parentBefore != pinnedParent) {
+                    return null to "Save ki jagah anumati " +
+                        "ke baad badal gayi — download " +
+                        "roka, dobara koshish karo, nayi " +
+                        "anumati lagegi."
+                }
             }
             try {
                 target.parentFile?.mkdirs()

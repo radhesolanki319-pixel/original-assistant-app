@@ -162,6 +162,11 @@ const cheapDoorByIp = new Map();
 // par Jenna jawab 2 minute tak dobara bhejti
 // hai, isliye ho chuka kaam nahi khota.
 let replyReaderBytes = 0;
+// §479: reply byte-stock par per-IP hadd bhi —
+// 3 sthapit IP trickle se kul 32MB stock bhare
+// rakh asal reply ko lagatar 429 de sakte the.
+// Per-IP 12MB (asal reply 800KB, margin bada).
+const replyReaderBytesByIp = new Map();
 // §474: pair register/claim alag ginati — dono
 // bina-kind aam pool me the, register trickle
 // farm saare 24 slot bhar kar pehla claim code
@@ -309,7 +314,7 @@ function chargeHttpBytes(ip, n, ingress) {
   if (ingress) {
     // §469: ingress egress-reserve ko nahi khayega.
     const ib = httpIngressBucket(ip);
-    ib.tokens = Math.max(-12_000_000, ib.tokens - n);
+    ib.tokens = Math.max(-36_000_000, ib.tokens - n);
     httpGlobalIngressBucket();
     httpGlobalIngressTokens = Math.max(-7_000_000,
       httpGlobalIngressTokens - n);
@@ -1410,10 +1415,13 @@ function enforceCommandCap() {
     (a.est ? 1 : 0) - (b.est ? 1 : 0) ||
     (byIp.get(b.ip) || 0) - (byIp.get(a.ip) || 0) ||
     a.exp - b.exp);
-  // 56MB tak khaali karo taaki har store par
-  // poori suchi dobara na ghumani pade.
+  // §479: §476 cap 32MB hua par drain 56MB par
+  // reh gaya — 32-56MB band me loop pehle hi
+  // break, cap lagta hi nahi tha. 24MB tak
+  // khaali karo taaki har store par poori
+  // suchi dobara na ghumani pade.
   for (const d of done) {
-    if (commandDoneBytes <= 56_000_000) break;
+    if (commandDoneBytes <= 24_000_000) break;
     deleteCommand(d.room, d.id);
   }
   for (const room of [...rooms.values()]) {
@@ -1697,8 +1705,16 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // chakkar 429 deta tha (§465 wala hi jaal,
   // ingress per-IP par bacha tha). Kul gate
   // sthapit par waisa hi hai.
-  if ((!established &&
-        httpIngressBucket(ip).tokens < 0) ||
+  // §479: sthapit per-IP ingress poori chhoot par
+  // tha — apna kamra sthapit karke ek IP bogus
+  // reply 600/min x 3MB = 30MB/s bhej, kul ingress
+  // -7MB farsh par pin karke pehli pairing tak
+  // band kar deta tha. Ab chhoot nahi, gehra
+  // karz-band hai: gate -24MB (asal 800KB jawab
+  // ke liye kahin zyada), sustained bharav
+  // 1MB/s/IP par bandhega, kul pin khatam.
+  if (httpIngressBucket(ip).tokens <
+        (established ? -24_000_000 : 0) ||
       httpGlobalIngressBucket() <
         (established ? -7_000_000 : 0)) {
     return Promise.reject(readerCapError());
@@ -1809,8 +1825,10 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       (cheapDoor && (cheapDoorReaders >= 8 ||
         (cheapDoorByIp.get(ip) || 0) >= 2)) ||
       (replyReserve > 0 &&
-        replyReaderBytes + replyReserve >
-          (established ? 32_000_000 : 24_000_000))) {
+        (replyReaderBytes + replyReserve >
+           (established ? 32_000_000 : 24_000_000) ||
+         (replyReaderBytesByIp.get(ip) || 0) +
+           replyReserve > 12_000_000))) {
     return Promise.reject(readerCapError());
   }
   pendingReaders++;
@@ -1833,6 +1851,11 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       (pairClaimByIp.get(ip) || 0) + 1);
   }
   replyReaderBytes += replyReserve;
+  if (replyReserve > 0) {
+    replyReaderBytesByIp.set(ip,
+      (replyReaderBytesByIp.get(ip) || 0) +
+        replyReserve);
+  }
   if (useReserved) {
     reservedReaders++;
     if (kind === "reply") replyReservedReaders++;
@@ -1871,6 +1894,13 @@ function readBody(req, limit, reserved, deadlineMs, kind,
         else pairClaimByIp.set(ip, pn);
       }
       replyReaderBytes -= replyReserve;
+      if (replyReserve > 0) {
+        const bn =
+          (replyReaderBytesByIp.get(ip) || 0) -
+            replyReserve;
+        if (bn <= 0) replyReaderBytesByIp.delete(ip);
+        else replyReaderBytesByIp.set(ip, bn);
+      }
       if (useReserved) {
         reservedReaders--;
         if (kind === "reply") replyReservedReaders--;
@@ -1927,10 +1957,16 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       // body me phenk di jati thi, ho chuka kaam
       // kho jata tha. Gate (upar) agli maang ko
       // rokega; ghusi body poori hogi.
-      if (!overflow && !established &&
-          (httpByteBucket(ip).tokens < -1_000_000 ||
-           httpIngressBucket(ip).tokens < -3_000_000 ||
-           httpGlobalIngressBucket() < -1_000_000)) {
+      if (!overflow &&
+          (established
+            ? httpIngressBucket(ip).tokens <
+                -36_000_000
+            : (httpByteBucket(ip).tokens <
+                 -1_000_000 ||
+               httpIngressBucket(ip).tokens <
+                 -3_000_000 ||
+               httpGlobalIngressBucket() <
+                 -1_000_000))) {
         overflow = true;
         chunks = [];
         segments.length = 0;
@@ -2900,8 +2936,14 @@ async function handleDoor(req, res, url) {
         // bucket -48MB farsh par bandh sakte the.
         // Bina-sthapit khaali bucket par rukega,
         // sthapit reserve (-8MB) tak chalega.
-        if (httpGlobalBucket() <
-            (doorEstablished ? -7_000_000 : 0)) {
+        // §479: lookup wala per-IP gate yaha nahi
+        // tha — sthapit farm done-replay se
+        // 2.4MB/s/IP egress ghuma kul bucket pin
+        // kar sakta tha.
+        if (httpByteBucket(ip).tokens <
+              (doorEstablished ? -7_000_000 : 0) ||
+            httpGlobalBucket() <
+              (doorEstablished ? -7_000_000 : 0)) {
           return sendJson(res, 429,
             { ok: false, error: "Thodi der ruko." });
         }

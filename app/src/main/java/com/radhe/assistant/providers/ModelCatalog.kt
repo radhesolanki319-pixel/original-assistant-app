@@ -332,6 +332,12 @@ object ModelCatalog {
         // tukde me ghumayi key ho sakti hai. Saaf wajah
         // do, kachcha tukda kabhi nahi.
         val root = try {
+            if (jsonTooDeep(text)) {
+                throw IllegalStateException(
+                    "Server ka jawab model suchi " +
+                        "jaisa nahi tha."
+                )
+            }
             JSONObject(text)
         } catch (ignored: Throwable) {
             throw IllegalStateException(

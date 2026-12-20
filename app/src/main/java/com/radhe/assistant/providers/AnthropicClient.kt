@@ -890,6 +890,9 @@ class AnthropicClient : ModelClient {
             sawAnyData = true
 
             val root = try {
+                if (jsonTooDeep(data)) {
+                    throw IllegalStateException("teh")
+                }
                 json.parseToJsonElement(data).jsonObject
             } catch (ignored: Throwable) {
                 continue

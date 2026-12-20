@@ -86,6 +86,11 @@ object SmartMemoryBackup {
         30L * 60L * 1000L
     private const val MAX_JSON_CONTENT_CHARS = 32_768
     private const val MAX_RESTORE_ENTRIES = 5_000
+    // §479: entry-naam seema (BackupTools §478 wala
+    // hi mulya) — yaha saare zip loop bina seema ke
+    // the, 5,000 x ~64K naam set me jama hokar
+    // heap gira sakte the (Drive restore raasta).
+    private const val MAX_ENTRY_NAME_CHARS = 2_048
     private const val MAX_RESTORE_ENTRY_BYTES =
         50L * 1024L * 1024L
     private const val MAX_TREE_FILES = 3_000
@@ -1119,8 +1124,21 @@ object SmartMemoryBackup {
             ZipInputStream(zipFile.inputStream().buffered())
                 .use { zip ->
                     val scanBuf = ByteArray(256 * 1024)
+                    var scanEntries = 0
                     var entry = zip.nextEntry
                     while (entry != null) {
+                        // §479: enrich scan me ginati
+                        // seema hi nahi thi — restore
+                        // 5,000 se zyada leta hi nahi,
+                        // isliye asal backup nahi tootega.
+                        scanEntries++
+                        if (scanEntries >
+                            MAX_RESTORE_ENTRIES
+                        ) {
+                            throw IllegalStateException(
+                                "backup bahut bada hai"
+                            )
+                        }
                         val norm = normalizeRelPath(entry.name)
                         if (norm == null || entry.isDirectory ||
                             !isRestorableBackupEntry(norm)
@@ -5727,6 +5745,12 @@ object SmartMemoryBackup {
     }
 
     private fun normalizeRelPath(name: String): String? {
+        // §479: lamba naam yahi rukega — har zip loop
+        // (enrich/describe/restore/mirror) isse guzarta
+        // hai, naam kisi set me jama nahi hoga.
+        if (name.length > MAX_ENTRY_NAME_CHARS) {
+            return null
+        }
         val parts = name.replace('\\', '/').split('/')
             .filter { it.isNotEmpty() && it != "." }
         if (parts.isEmpty() || parts.any { it == ".." }) {

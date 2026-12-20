@@ -25849,3 +25849,62 @@ widget phone jaanch, download parent-pin HTTP ke baad.
 brain key/Google login, LAN door faisla, §426 background-
 music + §470 file darwaza phone proof. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §479 Do-agent audit jaal 7 (2026-12-21 raat, 02:33 run)
+
+Android 3 + relay 4 jaal band, design/boli/persona achhuta:
+- **Login/catalog/SSE JSON teh:** teh-jaanch plain/tool-args
+  par thi, login (ChatGpt/Google executeJson + ID-token
+  decode), ModelCatalog aur chaaro SSE parse site chhoot
+  gaye the — 65KB me ~32k teh StackOverflow de sakti thi.
+  Ab sab par jsonTooDeep pehle, bartav waisa hi
+  (network-galti/chunk-chhodo/invalid).
+- **SmartMemoryBackup ZIP naam:** §478 ka 2048-naam jaal
+  sirf BackupTools me tha; yaha saare zip loop bina seema
+  the, 5,000 x ~64K naam set me heap gira sakte the
+  (Drive restore raasta). normalizeRelPath me hi seema —
+  har loop cover. Enrich scan me entry-ginati cap bhi
+  (5,000; restore usse zyada leta hi nahi).
+- **Download parent-pin:** anumati ke baad HTTP chalte
+  beech parent symlink se cron/skills/memory me badal
+  jaye toh file manzoor jagah ki jagah wahan banti thi
+  (jaanch HTTP ke baad, sirf workspace-andar dekhti thi).
+  Ab anumati wale pal ka parent canonical pin, mkdirs/
+  .part se pehle milan, badla ho toh mana.
+- **Relay sthapit ingress:** poori chhoot thi — apna kamra
+  sthapit karke ek IP bogus reply 30MB/s bhej kul ingress
+  pin karke pehli pairing band kar deta tha. Ab gehra
+  karz-band (gate -24MB, farsh/beech-kataav -36MB),
+  sustained 1MB/s/IP.
+- **Relay done drain:** §476 cap 32MB, drain 56MB reh gaya
+  tha — 32-56MB band me cap lagta hi nahi tha. Drain 24MB.
+- **Relay reply byte-stock per-IP:** 3 sthapit IP trickle
+  se kul 32MB stock bhare rakh asal reply 429 dete the.
+  Per-IP 12MB.
+- **Relay door replay per-IP gate:** lookup wala gate yaha
+  nahi tha, sthapit farm 2.4MB/s/IP egress ghuma sakta tha.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1513 class, sirf purani warning. Relay
+node --check saaf; smoke healthz 200. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§479 agle ek-saath build me jayenge.
+Bache jaal: approval summary per-site newline (file-manzil
++ restore-naam + plugin/skill-install pehle, phir title/
+query pass), restore snapshot byte-seema (512MB sujhaav,
+rollback raasta tolna hoga), sasta-chhoot aggregate bucket,
+bridge readUpTo client-saboot (protocol), bridge pehli-baar
+kamra band (fairness), plugin/MCP enqueue DNS raasta
+(phone test), Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin), widget phone
+jaanch, termux waiting-socket data cap (low, CF ke peeche
+asar anishchit).
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426 background-
+music + §470 file darwaza phone proof. 'Sab chalta hai'
+proof se pehle nahi.

@@ -1422,6 +1422,14 @@ object GoogleLogin {
                     )
                 }
                 try {
+                    if (jsonTooDeep(text)) {
+                        throw ModelCallException(
+                            "Network galti: server ka " +
+                                "jawab padha nahi gaya " +
+                                "(HTTP ${response.code}), " +
+                                "phir koshish hogi"
+                        )
+                    }
                     json.parseToJsonElement(text) as? JsonObject
                         ?: throw ModelCallException(
                             "Network galti: server ka " +

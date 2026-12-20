@@ -1195,9 +1195,12 @@ object ChatGptLogin {
         if (parts.size != 3) invalid()
         val decoder = Base64.getUrlDecoder()
         fun decodeJson(part: String): JsonObject = try {
-            json.parseToJsonElement(
-                String(decoder.decode(part), Charsets.UTF_8)
-            ) as? JsonObject ?: invalid()
+            val decoded = String(
+                decoder.decode(part), Charsets.UTF_8
+            )
+            if (jsonTooDeep(decoded)) invalid()
+            json.parseToJsonElement(decoded)
+                as? JsonObject ?: invalid()
         } catch (error: ModelCallException) {
             throw error
         } catch (ignored: Throwable) {
@@ -1957,6 +1960,14 @@ object ChatGptLogin {
                     )
                 }
                 try {
+                    if (jsonTooDeep(text)) {
+                        throw ModelCallException(
+                            "Network galti: server ka " +
+                                "jawab padha nahi gaya " +
+                                "(HTTP ${response.code}), " +
+                                "phir koshish hogi"
+                        )
+                    }
                     json.parseToJsonElement(text) as? JsonObject
                         ?: throw ModelCallException(
                             "Network galti: server ka " +
