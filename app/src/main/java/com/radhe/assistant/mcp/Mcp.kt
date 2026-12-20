@@ -825,9 +825,15 @@ class McpClient(
             ?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
         if (agreed != null) {
             if (agreed !in SUPPORTED_VERSIONS) {
+                // §451: version server ka bheja text hai —
+                // woh hamara token/session goonj de toh
+                // galti-wala text tool natije/model/DB
+                // tak kachcha jata tha. Scrub kataav se
+                // pehle, warna seema par kata aadha
+                // token bachta tha.
                 throw IllegalStateException(
                     "MCP server protocol version '${
-                        agreed.take(40)
+                        scrubEcho(agreed).take(40)
                     }' par baat karna chahta hai, jo yeh app nahi " +
                         "samajhta (samajh aane wale: " +
                         SUPPORTED_VERSIONS.joinToString(", ") + ")."

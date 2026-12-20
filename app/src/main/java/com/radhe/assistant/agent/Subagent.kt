@@ -510,62 +510,76 @@ class DelegateTaskTool(
             // ek round me wahi maang do baar aaye toh
             // non-idempotent tool (click/type/write)
             // dohra nahi chalega.
-            val seenThisRound = HashSet<String>()
+            // §451: main loop wala §430/§439 niyam yahan
+            // bhi — dedup sirf asal chali maang par, aur
+            // dohrane par pehle wala asal natija hi
+            // wapas. Pehle maang chalne se pehle hi
+            // nishan lag jata tha: pehli maang mana/
+            // fail ho jaye toh dohraai jhooth bolti thi
+            // "chal chuki hai", model kaam hua maan
+            // sakta tha jab hua hi nahi tha. Ab mana/
+            // fail wali maang dohrane par phir chalegi.
+            val seenThisRound = HashMap<String, String>()
             for (call in result.toolCalls) {
+                val dedupKey = call.name + "\u0000" +
+                    call.argumentsJson
                 val duplicateCall = call.argumentsValid &&
-                    !seenThisRound.add(
-                        call.name + "\u0000" + call.argumentsJson
+                    seenThisRound.containsKey(dedupKey)
+                var executedCall = false
+                val toolResult = if (duplicateCall) {
+                    "Yeh wahi maang is round me pehle " +
+                        "aa chuki hai — dobara nahi " +
+                        "chalayi. Pehle wala natija " +
+                        "yahi tha:\n" +
+                        (seenThisRound[dedupKey] ?: "")
+                } else if (!call.argumentsValid) {
+                    // Yeh chhoti wajah bhi budget ke
+                    // andar — lamba tool naam use
+                    // phula sakta tha.
+                    // Scrub kataav se pehle: bahar
+                    // wala scrub kataav ke baad hai,
+                    // seema par kata aadha rahasya
+                    // usse bachta tha.
+                    val invalid = SecretGuard.scrub(
+                        call.invalidArgsResult()
                     )
+                    if (invalid.length > perResultCap) {
+                        invalid.take(
+                            BoundedRead.chunkEnd(
+                                invalid, 0, perResultCap
+                            )
+                        ) + "\n... [natija lamba tha, " +
+                            "kata gaya — $perResultCap " +
+                            "akshar rakhe]"
+                    } else {
+                        invalid
+                    }
+                } else {
+                    // Naam asal run par (anumati ke
+                    // baad, runTool ke andar) — mana/
+                    // abort/taiyaari-fail wala kaam
+                    // "shuru hua" nahi ginna jayega.
+                    runTool(
+                        tools, call.name,
+                        call.argumentsJson, perResultCap,
+                        subScope = subScope,
+                        provenance = provenance,
+                        onStarted = {
+                            attemptedTools.add(call.name)
+                            executedCall = true
+                        }
+                    )
+                }
+                if (executedCall) {
+                    seenThisRound[dedupKey] = toolResult
+                }
                 messages.add(
                     ChatMessage(
                         role = "tool",
                         // Tool natije me rahasya ho sakta hai
                         // (file/web se) — agle round me saaf
                         // hokar hi jayega, asal loop ki tarah.
-                        content = SecretGuard.scrub(
-                            if (duplicateCall) {
-                            "Yeh wahi maang is round me pehle " +
-                                "hi chal chuki hai — dobara " +
-                                "nahi chalayi. Pehle wale " +
-                                "natije se kaam karo."
-                        } else if (!call.argumentsValid) {
-                            // Yeh chhoti wajah bhi budget ke
-                            // andar — lamba tool naam use
-                            // phula sakta tha.
-                            // Scrub kataav se pehle: bahar
-                            // wala scrub kataav ke baad hai,
-                            // seema par kata aadha rahasya
-                            // usse bachta tha.
-                            val invalid = SecretGuard.scrub(
-                                call.invalidArgsResult()
-                            )
-                            if (invalid.length > perResultCap) {
-                                invalid.take(
-                                    BoundedRead.chunkEnd(
-                                        invalid, 0, perResultCap
-                                    )
-                                ) + "\n... [natija lamba tha, " +
-                                    "kata gaya — $perResultCap " +
-                                    "akshar rakhe]"
-                            } else {
-                                invalid
-                            }
-                        } else {
-                            // Naam asal run par (anumati ke
-                            // baad, runTool ke andar) — mana/
-                            // abort/taiyaari-fail wala kaam
-                            // "shuru hua" nahi ginna jayega.
-                            runTool(
-                                tools, call.name,
-                                call.argumentsJson, perResultCap,
-                                subScope = subScope,
-                                provenance = provenance,
-                                onStarted = {
-                                    attemptedTools.add(call.name)
-                                }
-                            )
-                            }
-                        ),
+                        content = SecretGuard.scrub(toolResult),
                         toolCallId = call.id
                     )
                 )

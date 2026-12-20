@@ -28,6 +28,7 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
+import com.radhe.assistant.core.UrlShown
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1270,13 +1271,12 @@ class DownloadFileTool(private val context: Context) : Tool {
                     "lamba hai — chhota karke bolo."
             }
             if (!url.startsWith("https://", ignoreCase = true)) {
+                // §451: galti me goonja pata bhi shownUrl
+                // se — kachcha pata query/raaste ka token
+                // model/itihaas tak le jata tha.
                 return@withContext "Sirf https pata chalega — " +
                     "yeh pata surakshit nahi hai: " +
-                    PromptFence.strip(
-                        BoundedRead.takeSafe(
-                            CrashRecorder.cleanMessage(url), 200
-                        )
-                    )
+                    BoundedRead.takeSafe(shownUrl(url), 200)
             }
             val workspace = Workspace(context)
             val client = OkHttpClient.Builder()
@@ -1308,12 +1308,12 @@ class DownloadFileTool(private val context: Context) : Tool {
                     // pehle wali apni jaanch in sab se kamzor
                     // thi, aur redirect par bhi yahi chalti hai.
                     if (!UrlGuard.isPublicHttpUrl(url)) {
+                        // §451: yeh goonj bhi shownUrl se
+                        // (upar wala hi jaal).
                         finalText = "Yeh pata ghar/local network " +
                             "ka lagta hai — download mana hai: " +
-                            PromptFence.strip(
-                                BoundedRead.takeSafe(
-                                    CrashRecorder.cleanMessage(url), 200
-                                )
+                            BoundedRead.takeSafe(
+                                shownUrl(url), 200
                             )
                         break
                     }
@@ -1604,13 +1604,24 @@ class DownloadFileTool(private val context: Context) : Tool {
 
     /** Natije me dikhne wala pata: rahasya saaf,
      *  nishan saaf, seema-band (query me token ho
-     *  sakta hai, woh model tak nahi jayega). */
+     *  sakta hai, woh model tak nahi jayega).
+     *  §451: naam-wala scrub sirf jaane-pehchane
+     *  naam (token/key/…) pakadta tha — "?x=<token>"
+     *  ya raaste wala magic-link token natije me
+     *  kachcha jata tha. UrlShown.shown query/
+     *  fragment ke saare mulya aur raaste ke
+     *  token-tukde mitata hai; pattern-scrub uske
+     *  upar bhi rahega. Scrub kataav se pehle.
+     *  Anumati dabbe ka poora pata (summaryOf)
+     *  isse achhuta hai. */
     private fun shownUrl(url: String): String =
         PromptFence.strip(
-            SecretGuard.scrub(
-                BoundedRead.takeSafe(
-                    CrashRecorder.cleanMessage(url), 500
-                )
+            BoundedRead.takeSafe(
+                SecretGuard.scrub(
+                    UrlShown.shown(
+                        CrashRecorder.cleanMessage(url)
+                    )
+                ), 500
             )
         )
 

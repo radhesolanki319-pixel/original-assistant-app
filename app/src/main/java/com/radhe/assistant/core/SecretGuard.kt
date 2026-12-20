@@ -172,7 +172,7 @@ object SecretGuard {
             Regex(
                 "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
-                    "passwd|passcode|otp|pin|authorization|" +
+                    "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
             ), "$1***$2"
@@ -181,7 +181,7 @@ object SecretGuard {
             Regex(
                 "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
                     "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
-                    "passwd|passcode|otp|pin|authorization|" +
+                    "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*')[^']*(')"
             ), "$1***$2"
@@ -205,11 +205,25 @@ object SecretGuard {
         // Naam ke baad quote (JSON roop "api_key": "…")
         // bhi jaal me hai — pehle woh quote jaanch tod
         // deta tha aur aam-aakar wala rahasya bach jata tha.
+        // §451: naam-suchi quote wali suchi se mili
+        // hui — pehle access_key/session_id (aur
+        // pwd/pass) yahan gayab the, bina-quote roop
+        // (session_id=…) kachcha bach jata tha.
+        // Zyada-kaatne ka jaal nahi: naam ke baad
+        // [:=] lazmi hai (quote wale jaal wali hi
+        // seema), isliye aam boli ka "pass ho gaya"
+        // achhuta rehta hai; "pass" lambe naamo
+        // (password/passwd/passcode) ke baad hai
+        // taaki woh pehle milein, aur unse pehle
+        // akshar na ho — "compass: north" jaisi aam
+        // baat me ghusa "pass" mulya nahi kaatega
+        // ("db_pass=" phir bhi katega).
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|access[_-]?token|" +
-                    "token|secret|password|passwd|passcode|otp|pin|" +
-                    "authorization|x-api-key|x-goog-api-key|x-session-id)" +
+                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
+                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
+                    "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
+                    "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
             ), "$1***"
         )

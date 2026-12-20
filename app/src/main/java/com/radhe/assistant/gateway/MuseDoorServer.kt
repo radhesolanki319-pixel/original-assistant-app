@@ -1769,10 +1769,17 @@ object MuseDoorServer {
         result: String
     ): JSONObject {
         val ok = when (action) {
+            // §451: asal mana-text "Saamne wali
+            // app/screen badal gayi…" hai
+            // (ScreenControlService.readScreen) —
+            // purana prefix kabhi milta hi nahi tha,
+            // app badli ho toh bhi ok:true jata tha.
             "read" ->
                 !result.startsWith("Screen padh nahi paya") &&
                     !result.startsWith("Screen padhne me galti") &&
-                    !result.startsWith("Saamne wali app badal")
+                    !result.startsWith(
+                        "Saamne wali app/screen badal"
+                    )
             "tap_text" ->
                 result.endsWith("par click ho gaya.") ||
                     result.endsWith("par tap ho gaya.")

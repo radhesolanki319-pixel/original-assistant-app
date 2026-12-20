@@ -23951,3 +23951,60 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §451 Do-agent audit jaal 10 (2026-12-20 dopahar, 12:33 run)
+
+Android 6 + relay 4 jaal band, design/boli/persona achhuta:
+- **MCP token leak:** protocolVersion exception bina scrubEcho
+  ke server ki goonj (bearer token) model/DB tak le ja sakta
+  tha — ab scrub kataav se pehle.
+- **Subagent dedup jhooth:** mana/fail pehli maang par dohraai
+  "chal chuki hai" bolti thi — ab main-loop pattern, entry
+  sirf asal run par, dohraai asal natija deti hai.
+- **Attachment kataav-note:** UI ka note 30k ke baad tha, agent
+  ka 30k kataav note hi kaat deta tha — ab kataav par note
+  phir lagta hai.
+- **Door screen ok:true:** read mana-prefix asal line
+  ("app/screen badal") se milta hi nahi tha — theek; baaki
+  action prefix asal string se milaye, mismatch nahi.
+- **Download URL leak:** shownUrl ab UrlShown.shown se
+  (query/raaste token mita), error echo bhi wahi; anumati
+  dabbe ka poora pata achhuta.
+- **SecretGuard naam-jaal:** session_id/access_key/refresh_
+  token/client_secret/pwd/pass teeno suchi me mile;
+  compass/bypass/pass-ho-gaya achhute (regex test pass).
+- **Relay reader pool:** bina-sthapit door/bridge trickle
+  (3 IP x 8) poora common pool band kar sakti thi — sthapit
+  door/bridge reserved pool (cap 28, ack ke aakhri 4 bache),
+  bina-sthapit door/bridge sub-cap 16/24, pair-claim ke liye
+  8 bache.
+- **Pairing reserve khud-kamai:** nakli chaabi khud claim
+  karke sthapit pehchan mil jati thi — ab IP tabhi note jab
+  chaabi ka kamra poll-itihaas se sthapit ho.
+- **Reply bahari seema:** 1MB se 3MB — escape-bhari asal
+  800KB jawab kata nahi; andar ki seema waisi hi.
+- **Cancel-ack seema:** 4096 se 8192 — poori 64-id raseed
+  (4159 akshar) phenki nahi jayegi.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1487 class, sirf purani warning. Relay
+node --check saaf; smoke 14/14 pass (trickle sub-cap,
+pair-claim khula, escape-bhari reply, 64-id raseed).
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§451 agle ek-saath build me jayenge.
+Bache jaal: termux idle parser quadratic + bina rate,
+termux reserve per-IP sub-cap, plugin/mcp in-flight
+cancel; asal-aakar kai-IP farm, poll-credit 15s phone
+jaanch, Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload (phone test
+pehle), user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426
+background-music phone proof. 'Sab chalta hai' proof se
+pehle nahi.

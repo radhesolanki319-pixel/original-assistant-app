@@ -36,7 +36,14 @@ const PORT = process.env.PORT || 10000;
 const MAX_BODY = 200_000;
 // Jenna ka jawab bada ho sakta hai (file padhna 200 KB
 // tak) — jawab wali body ki seema alag, badi.
-const MAX_REPLY_BODY = 1_000_000;
+// §451: bahari seema 1MB thi, andar ki 800KB —
+// escape-bhari asal jawab (quote/backslash/newline
+// JSON me dugne akshar) 800KB ke andar hote hue
+// bhi bahari seema par kat jata tha aur natija
+// kho jata tha. Bahari 3MB: andar ki jaanch waisi
+// hi, byte bucket (8MB burst) aur reader cap
+// yaad bandhe rakhte hain.
+const MAX_REPLY_BODY = 3_000_000;
 const MAX_REPLY_BYTES = 800_000;
 // Samay env se badal sakte hain (jaanch ke liye chhota).
 function envMs(name, fallback, min, max) {
@@ -127,6 +134,13 @@ const reservedReadersByIp = new Map();
 // kul pool ke aakhri 4 slot sirf ack ke.
 let reservedReaders = 0;
 let replyReservedReaders = 0;
+// §451: bina-sthapit door/bridge reader aam pool
+// (24) ke 16 se zyada nahi — warna 3 IP x 8
+// trickle body poora aam pool bhar kar pair
+// claim/register (pehchan body ke andar, reserved
+// mil hi nahi sakta) band kar deti thi. Bache 8
+// slot unhi chhoti body ke liye.
+let commonDoorBridgeReaders = 0;
 function readerCapError() {
   const e = new Error("body-readers-bhare");
   e.code = "TOO_MANY_READERS";
@@ -137,7 +151,7 @@ function isReaderCap(e) {
 }
 // §439: HTTP byte-rate bucket per-IP (burst 8MB,
 // bharav 512KB/s). Pehle sirf ginati-rate tha:
-// reply 600/min x 1MB = 600MB/min ek IP se, bogus
+// reply 600/min x 3MB (§451) ek IP se, bogus
 // id par bhi poora padh+parse hota tha; door/
 // lookup replay egress 144/96MB/min bina ginati.
 // Ingress chunk-dar-chunk charge, bucket karz me
@@ -1087,7 +1101,11 @@ function sendStored(res, code, body) {
 // chup-chaap ignore (neeche settle me).
 function parseCancelAckIds(raw) {
   const out = new Set();
-  if (typeof raw !== "string" || raw.length > 4096) {
+  // §451: 64 id (hash wale 64 akshar) + comma =
+  // 4159 akshar — 4096 seema poori raseed hi
+  // phenk deti thi aur saari khabar dobara jaati
+  // thi. 8192 me poori 64-id raseed aaram se.
+  if (typeof raw !== "string" || raw.length > 8192) {
     return out;
   }
   for (const part of raw.split(",", 64)) {
@@ -1241,6 +1259,17 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // hisaab se khaali thi). Sthapit reply sub-cap
   // paar karega; kul cap phir bhi 28 hai, aakhri
   // 4 slot ack ke hi rahenge (§440).
+  // §451: sthapit door/bridge-send bhi reply ki
+  // tarah reserved pool me (cap 28, aakhri 4 ack
+  // ke, per-IP reserved 3 wahi) — pehle woh aam
+  // pool (24) me the aur 3 IP x 8 trickle body
+  // asal Muse maang/Anti message band kar deti
+  // thi. Pehchan header se body se pehle milti
+  // hai (door: chaabi ka kamra, bridge: token ka
+  // kamra), isliye gate yahi lag sakta hai.
+  // Pair claim ki pehchan body ke code me hai —
+  // woh aam pool me hi rahega, uski suraksha
+  // neeche wala sub-cap hai.
   const useReserved = reserved &&
     (kind !== "reply" || established ||
       replyReservedReaders < 10) &&
@@ -1251,14 +1280,26 @@ function readBody(req, limit, reserved, deadlineMs, kind,
     ? (kind === "ack" ? MAX_BODY_READERS
       : MAX_BODY_READERS - 4)
     : MAX_BODY_READERS - 8;
+  // §451: bina-sthapit door/bridge aam pool ke
+  // 16 slot se aage nahi (upar counter wala
+  // comment). Sthapit door/bridge per-IP reserved
+  // bharne par aam pool me gire toh is sub-cap se
+  // bahar hai — pehchan kamayi hui hai, kul cap
+  // (24) aur per-IP 8 phir bhi bandhe hain.
+  const commonDoorBridge = !useReserved &&
+    !established &&
+    (kind === "door" || kind === "bridge");
   if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
-        MAX_BODY_READERS_PER_IP) {
+        MAX_BODY_READERS_PER_IP ||
+      (commonDoorBridge &&
+        commonDoorBridgeReaders >= 16)) {
     return Promise.reject(readerCapError());
   }
   pendingReaders++;
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
+  if (commonDoorBridge) commonDoorBridgeReaders++;
   if (useReserved) {
     reservedReaders++;
     if (kind === "reply") replyReservedReaders++;
@@ -1274,6 +1315,7 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       const n = (pendingReadersByIp.get(ip) || 1) - 1;
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
+      if (commonDoorBridge) commonDoorBridgeReaders--;
       if (useReserved) {
         reservedReaders--;
         if (kind === "reply") replyReservedReaders--;
@@ -2048,7 +2090,15 @@ async function handleDoor(req, res, url) {
   let body = "";
   room.pending++;
   try {
-    body = await readBody(req);
+    // §451: kamra header ki chaabi se body se
+    // pehle maloom hai — 30-minute poll-itihaas
+    // wala sthapit kamra reserved pool se padhega
+    // (reply wala bartav), baaki aam pool + sub-cap.
+    const doorEstablished =
+      pollHistoryEstablished(room, Date.now());
+    body = await readBody(req, MAX_BODY,
+      doorEstablished, BODY_MS, "door",
+      doorEstablished);
   } catch (e) {
     room.pending--;
     cleanupRoom(room);
@@ -2255,6 +2305,24 @@ function notePairClaimIp(ip) {
     pairClaimIps.delete(pairClaimIps.keys().next().value);
   }
   pairClaimIps.set(ip, now + PAIR_CLAIM_IP_TTL_MS);
+}
+// §451: sthapit pehchan sirf tab jab claim hui
+// chaabi ka kamra poll-itihaas se sthapit ho.
+// Pehle koi bhi apni banayi chaabi register karke
+// khud claim kar leta tha aur dono IP (claimer +
+// register) bina kuch kamaye reserve wale ban
+// jate the — §450 ka reserve khud-seva se mil
+// jata tha. roomPeekPure sirf dekhta hai, chhuta
+// nahi; pollHistoryEstablished bhi shudh jaanch
+// hai, dono ka koi side-effect nahi.
+function notePairClaimIpsIfEstablished(ip, entry) {
+  const room = roomPeekPure("Bearer " + entry.chaabi);
+  if (!room ||
+      !pollHistoryEstablished(room, Date.now())) {
+    return;
+  }
+  notePairClaimIp(ip);
+  notePairClaimIp(entry.ip);
 }
 // §426: register/cancel par bhi rate seema — pehle
 // bina seema register 409 se chalu code ka pata
@@ -2553,6 +2621,10 @@ async function handlePairClaim(req, res) {
   if (!rateAllow(claimTimes, ip, 10, 6000)) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
+  // §451: claim ki pehchan (code) body ke andar
+  // hai, body se pehle kamra maloom nahi — yeh
+  // aam pool me hi padhega; door/bridge sub-cap
+  // (16/24) iske liye jagah bachaye rakhta hai.
   let data;
   try { data = JSON.parse(await readBody(req, 4096, false, 5000)); }
   catch (e) {
@@ -2592,10 +2664,10 @@ async function handlePairClaim(req, res) {
     if (entry.claimNonceHash && nonceHash &&
         entry.claimNonceHash === nonceHash &&
         now - entry.claimedAt < 120_000) {
-      // §450: safal claim ki sthapit pehchan
-      // taaza rakho (claim IP + register IP).
-      notePairClaimIp(ip);
-      notePairClaimIp(entry.ip);
+      // §450/§451: safal claim ki sthapit pehchan
+      // taaza rakho (claim IP + register IP) —
+      // sirf chaabi ka kamra sthapit ho tab.
+      notePairClaimIpsIfEstablished(ip, entry);
       return sendJson(res, 200,
         { ok: true, chaabi: entry.chaabi });
     }
@@ -2614,12 +2686,13 @@ async function handlePairClaim(req, res) {
   // nonce-bandhi hai (upar grace jaanch), sirf
   // code jaanne wala isse chaabi nahi le sakta.
   entry.expiresAt = now + 120_000;
-  // §450: safal claim par sthapit pehchan —
+  // §450/§451: safal claim par sthapit pehchan —
   // claim karne wala IP aur code register karne
   // wala (phone) IP dono, reserve register par
-  // lagta hai.
-  notePairClaimIp(ip);
-  notePairClaimIp(entry.ip);
+  // lagta hai; par sirf chaabi ka kamra poll-
+  // itihaas se sthapit ho tab (khud-banayi chaabi
+  // ka self-claim pehchan nahi dega).
+  notePairClaimIpsIfEstablished(ip, entry);
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 
@@ -3089,7 +3162,14 @@ async function handleBridgeSend(req, res) {
 async function handleBridgeSendInner(req, res, room) {
   let data;
   try {
-    data = JSON.parse(await readBody(req, 32_768, false, 10_000));
+    // §451: token header me hai, kamra body se
+    // pehle maloom hai — sthapit bridge kamra
+    // reserved pool se padhega (reply wala
+    // bartav), baaki aam pool + sub-cap.
+    const bridgeEstablished = bridgeRoomEstablished(req);
+    data = JSON.parse(await readBody(req, 32_768,
+      bridgeEstablished, 10_000, "bridge",
+      bridgeEstablished));
   } catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false,
