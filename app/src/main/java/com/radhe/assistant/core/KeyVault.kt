@@ -63,15 +63,90 @@ class KeyVault(context: Context) {
         }
     }
 
+    /**
+     * §457: commit() fail ho toh bhi SharedPreferences ka
+     * memory-wala naksha badal chuka hota hai — put() false
+     * bolta tha par get() naya rahasya deta tha, aur restart
+     * par disk wala purana chup-chaap wapas zinda ho jata
+     * tha (ghumaya token bhi aise hi palat sakta tha).
+     * Isliye badlav se pehle purani cipher/IV value (aur
+     * maujoodgi) pakdo, commit fail par memory bhi wapas
+     * karo — SettingsStore.restorePrefs wala hi jaal;
+     * dusra commit disk par fail ho tab bhi memory sudhar
+     * jati hai, kyunki memory pehle badalti hai.
+     */
+    private fun snapshotVault(
+        keys: List<String>
+    ): Map<String, Any?> {
+        val all = prefs.all
+        val snap = HashMap<String, Any?>()
+        for (key in keys) {
+            if (all.containsKey(key)) snap[key] = all[key]
+        }
+        return snap
+    }
+
+    private fun restoreVault(
+        keys: List<String>,
+        snap: Map<String, Any?>
+    ) {
+        try {
+            val editor = prefs.edit()
+            for (key in keys) {
+                if (snap.containsKey(key)) {
+                    when (val value = snap[key]) {
+                        is String ->
+                            editor.putString(key, value)
+                        is Boolean ->
+                            editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float ->
+                            editor.putFloat(key, value)
+                        is Set<*> -> editor.putStringSet(
+                            key,
+                            value.filterIsInstance<String>()
+                                .toSet()
+                        )
+                        else -> editor.remove(key)
+                    }
+                } else {
+                    editor.remove(key)
+                }
+            }
+            editor.commit()
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /** Encrypt karke rakho aur wapas padhkar milan karo. */
     private fun putLocked(clean: String, slot: String): Boolean {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-        return prefs.edit()
-            .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .commit() && getLocked(slot) == clean
+        val keys = listOf(cipherKey(slot), ivKey(slot))
+        val snap = snapshotVault(keys)
+        val committed = try {
+            prefs.edit()
+                .putString(cipherKey(slot), Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .putString(ivKey(slot), Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .commit()
+        } catch (failure: Throwable) {
+            // §457: commit beech me phenke toh bhi memory
+            // badal chuki ho sakti hai — pehle wapas karo,
+            // phir galti upar (mari chaabi wala ilaaj
+            // put() me waisa hi chalega).
+            restoreVault(keys, snap)
+            throw failure
+        }
+        if (!committed) {
+            // §457: disk par purana hi hai, memory bhi
+            // purani haalat par — get() ab jhootha naya
+            // rahasya nahi dega.
+            restoreVault(keys, snap)
+            return false
+        }
+        return getLocked(slot) == clean
     }
 
     /**
@@ -193,16 +268,39 @@ class KeyVault(context: Context) {
      * mita toh true.
      */
     fun clear(slot: String): Boolean = synchronized(LOCK) { try {
-        prefs.edit()
-            .remove(cipherKey(slot))
-            .remove(ivKey(slot))
-            // Mari chaabi wali kinare copy bhi saath mite:
-            // "asal me mitao" ke baad usi slot ka encrypted
-            // roop tijori me bacha nahi rehna chahiye.
-            .remove(QUARANTINE_PREFIX + cipherKey(slot))
-            .remove(QUARANTINE_PREFIX + ivKey(slot))
-            .commit() &&
-            prefs.getString(cipherKey(slot), null).isNullOrEmpty()
+        // §457: putLocked wala ulta jaal — commit fail
+        // par memory se rahasya mita dikhta tha par disk
+        // par woh bacha rehta tha, restart par "mitaya
+        // hua" rahasya wapas zinda ho jata tha. Fail par
+        // memory purani haalat par wapas, imaandar false.
+        val keys = listOf(
+            cipherKey(slot),
+            ivKey(slot),
+            QUARANTINE_PREFIX + cipherKey(slot),
+            QUARANTINE_PREFIX + ivKey(slot)
+        )
+        val snap = snapshotVault(keys)
+        val committed = try {
+            prefs.edit()
+                .remove(cipherKey(slot))
+                .remove(ivKey(slot))
+                // Mari chaabi wali kinare copy bhi saath mite:
+                // "asal me mitao" ke baad usi slot ka encrypted
+                // roop tijori me bacha nahi rehna chahiye.
+                .remove(QUARANTINE_PREFIX + cipherKey(slot))
+                .remove(QUARANTINE_PREFIX + ivKey(slot))
+                .commit()
+        } catch (ignored: Throwable) {
+            restoreVault(keys, snap)
+            false
+        }
+        if (!committed) {
+            restoreVault(keys, snap)
+            false
+        } else {
+            prefs.getString(cipherKey(slot), null)
+                .isNullOrEmpty()
+        }
     } catch (ignored: Throwable) {
         false
     } }

@@ -162,26 +162,43 @@ object WakeWordEngine {
     @Volatile
     private var wakePauseUntilMs = 0L
 
+    // §457: deadline padhai/likhai aur kul-viram ka
+    // hisaab ek hi taale me — pauseFor/resume taala lete
+    // the par onWake aur stopLocked bina taale ke wahi
+    // khane badal dete the, isliye do badlav takra kar
+    // purani deadline kul-viram me chipka sakte the
+    // (viram jaldi khatm ya bina wajah lamba). Taala
+    // reentrant hai: pauseFor/resume ke andar se bulane
+    // par bhi atakta nahi, aur taale ke andar sirf
+    // ank badalte hain — koi dusra taala nahi lagta,
+    // deadlock ka raasta nahi.
     private fun recomputePause() {
-        pausedUntilMs = maxOf(
-            micPauseUntilMs, ttsPauseUntilMs, wakePauseUntilMs
-        )
+        synchronized(pauseLock) {
+            pausedUntilMs = maxOf(
+                micPauseUntilMs, ttsPauseUntilMs,
+                wakePauseUntilMs
+            )
+        }
     }
 
     private fun deadlineOf(reason: PauseReason): Long =
-        when (reason) {
-            PauseReason.MIC -> micPauseUntilMs
-            PauseReason.TTS -> ttsPauseUntilMs
-            PauseReason.WAKE -> wakePauseUntilMs
+        synchronized(pauseLock) {
+            when (reason) {
+                PauseReason.MIC -> micPauseUntilMs
+                PauseReason.TTS -> ttsPauseUntilMs
+                PauseReason.WAKE -> wakePauseUntilMs
+            }
         }
 
     private fun setDeadline(reason: PauseReason, until: Long) {
-        when (reason) {
-            PauseReason.MIC -> micPauseUntilMs = until
-            PauseReason.TTS -> ttsPauseUntilMs = until
-            PauseReason.WAKE -> wakePauseUntilMs = until
+        synchronized(pauseLock) {
+            when (reason) {
+                PauseReason.MIC -> micPauseUntilMs = until
+                PauseReason.TTS -> ttsPauseUntilMs = until
+                PauseReason.WAKE -> wakePauseUntilMs = until
+            }
+            recomputePause()
         }
-        recomputePause()
     }
 
     fun hasMicPermission(context: Context): Boolean = try {
@@ -535,10 +552,16 @@ object WakeWordEngine {
             micSessionOpen = false
             micSessionUntilMs = 0L
         }
-        micPauseUntilMs = 0L
-        ttsPauseUntilMs = 0L
-        wakePauseUntilMs = 0L
-        recomputePause()
+        // §457: teeno deadline saaf karna bhi usi
+        // taale me — beech me pauseFor nayi deadline
+        // laga de toh aadhi saaf haalat kul-viram me
+        // na chipke.
+        synchronized(pauseLock) {
+            micPauseUntilMs = 0L
+            ttsPauseUntilMs = 0L
+            wakePauseUntilMs = 0L
+            recomputePause()
+        }
         sessionSeq.incrementAndGet()
         sessionActive = false
         main.removeCallbacksAndMessages(RESTART_TOKEN)
@@ -1077,8 +1100,14 @@ object WakeWordEngine {
         // sakta tha, boli ke beech khud jagna mumkin tha.
         val until =
             System.currentTimeMillis() + PAUSE_AFTER_WAKE_MS
-        if (until > wakePauseUntilMs) {
-            setDeadline(PauseReason.WAKE, until)
+        // §457: jaanch + likhai ek hi taale me —
+        // bina taale ke beech me resume/stop deadline
+        // badal deta tha aur yeh purani jaanch par
+        // viram phir chipka deta tha.
+        synchronized(pauseLock) {
+            if (until > wakePauseUntilMs) {
+                setDeadline(PauseReason.WAKE, until)
+            }
         }
         sessionSeq.incrementAndGet()
         sessionActive = false

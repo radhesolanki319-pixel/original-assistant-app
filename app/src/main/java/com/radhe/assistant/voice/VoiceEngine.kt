@@ -121,11 +121,25 @@ object VoiceEngine {
             // Seema sabse pehle: lakhon akshar par
             // scrub/regex pass chalana hi mehenga tha,
             // bolna toh $MAX_SPEAK_CHARS tak hi hai.
-            val cappedRaw =
+            // §457: par seema thik scrub se pehle katne
+            // par seema par phansa rahasya aadha kat kar
+            // scrub ki pehchan se bach jata tha aur
+            // aadha awaaz me padha jata tha. Isliye
+            // thodi badi khidki scrub karo, phir asal
+            // seema kato — rahasya poora dikhega toh
+            // mitega bhi poora.
+            val rawText =
                 com.radhe.assistant.core.BoundedRead
-                    .takeSafe(rawText, MAX_SPEAK_CHARS)
-            // Rahasya-aakar awaaz me kabhi nahi padha jayega.
-            val rawText = SecretGuard.scrub(cappedRaw)
+                    .takeSafe(
+                        SecretGuard.scrub(
+                            com.radhe.assistant.core
+                                .BoundedRead.takeSafe(
+                                    rawText,
+                                    MAX_SPEAK_CHARS + 1024
+                                )
+                        ),
+                        MAX_SPEAK_CHARS
+                    )
             try {
                 val settings = AssistantApp.from(context).settings
                 voiceStyle = settings.voiceStyle

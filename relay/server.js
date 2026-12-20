@@ -537,7 +537,16 @@ const doorRoomCreateTimes = []; // {t, ip}
 // judti (rateAllow niyam), isliye flood asal
 // istemal ki khidki aage nahi dhakelta.
 const doorTimes = [];
-const miscTimes = []; // §437 healthz/status/404
+const miscTimes = []; // §437 ajnabi raaste (404)
+// §457: healthz/status/404 ek hi kul bucket me
+// the — kai-IP 404 flood kul 60000 bhar kar
+// healthz (Render healthCheckPath) ko hi 429
+// deta tha, sehatmand relay mara ghoshit hota
+// tha. Ab har raasta-varg ka apna bucket;
+// healthz sirf per-IP seema par (kul chhoot),
+// status/404 ki kul seema apni-apni.
+const healthzTimes = [];
+const statusTimes = [];
 const upgradeTimes = []; // §438: healthz/404 flood
 // Termux upgrade ki kul jagah nahi khayega
 const pollTimes = [];
@@ -868,6 +877,27 @@ function roomPeekPure(auth) {
   const hash = crypto.createHash("sha256")
     .update(m[1].trim()).digest("hex");
   return rooms.get(hash) || null;
+}
+
+// §457: sthapit poll-pehchan bina kamra chhue/
+// banaye — rate jaanch ke liye. Kamra ho toh
+// poll-itihaas, kamra mit chuka ho toh tombstone
+// (roomFor wala hi hisaab): so kar lauti asal
+// Jenna ka kamra abhi bana hi nahi hota, sirf
+// kamra dekhne se woh aam maang ban jati thi aur
+// kul flood me pehla poll/door hi 429 khata tha.
+function pollEstablishedPeek(auth) {
+  const m = /^Bearer\s+(.+)$/i.exec(auth || "");
+  if (!m || m[1].trim().length < 16 ||
+      m[1].trim().length > 256) return false;
+  const hash = crypto.createHash("sha256")
+    .update(m[1].trim()).digest("hex");
+  const room = rooms.get(hash);
+  if (room) {
+    return pollHistoryEstablished(room, Date.now());
+  }
+  const tomb = pollTombstones.get(hash);
+  return !!(tomb && tomb.expiresAt > Date.now());
 }
 
 // Khaali kamra yaad se hatao — warna har ajnabi chaabi
@@ -1620,10 +1650,17 @@ function hasBodyFraming(req) {
 async function handlePoll(req, res) {
   const ip = clientIp(req);
   const peeked = roomPeek(req.headers.authorization, true);
+  // §457: chhoot sirf intezaar/taaza-poll par thi
+  // — neend se lauti sthapit Jenna (aakhri poll
+  // 90s se purana, ya kamra mit kar tombstone hi
+  // bacha) kul flood me yahi 429 kha jati thi,
+  // neeche wala sthapit reserve kaam hi nahi aata
+  // tha. Poll-itihaas/tombstone bhi chhoot dega.
   const established = !!(peeked.room &&
     (peeked.room.waiting.size > 0 ||
       Date.now() - peeked.room.lastPollAt <
-        RECENT_POLL_MS));
+        RECENT_POLL_MS)) ||
+    pollEstablishedPeek(req.headers.authorization);
   if (!rateAllow(pollTimes, ip, 300, 6000,
       established)) {
     return sendJson(res, 429, {
@@ -1939,8 +1976,17 @@ async function handleReply(req, res) {
   const found = roomPeek(req.headers.authorization, true);
   // Ack aur reply alag bucket: sasta ack flood
   // asal reply ki jagah nahi khayega (§435).
+  // §457: chhoot sirf intezaar par thi — caller
+  // kat chuka ho aur sirf command bacha ho toh
+  // asal reply kul flood me 429 kha kar natija
+  // kho deta tha, jabki neeche command-only
+  // reply swikrit hai. Lookup wala hi niyam:
+  // command ho toh bhi kul seema se chhoot.
   if (!rateAllow(replyTimes, clientIp(req), 600, 6000,
-      !!(found.room && found.room.waiting.size > 0))) {
+      !!(found.room &&
+        (found.room.waiting.size > 0 ||
+          (found.room.commands &&
+            found.room.commands.size > 0))))) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
   }
   if (!found.room) {
@@ -2136,6 +2182,21 @@ function handleCommandLookup(req, res, key) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
+  // §457: replay kul bucket me charge hota tha
+  // par jaanch kahin nahi thi — kai IP 800KB
+  // done jawab ghuma-ghuma kar kul bucket ko
+  // -48MB farsh par bandh dete the, phir sthapit
+  // bridge/poll ka -8MB reserve bhi bekaar.
+  // Poll/bridge wala hi niyam: bina-sthapit kul
+  // bucket khaali hote hi rukega, sthapit kamre
+  // ka asal lookup reserve tak chalega.
+  if (httpGlobalBucket() <
+      (peekRoom &&
+        pollHistoryEstablished(peekRoom, Date.now())
+        ? -8_000_000 : 0)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   const found = roomPeek(req.headers.authorization);
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
@@ -2162,8 +2223,14 @@ function handleCommandLookup(req, res, key) {
 async function handleDoor(req, res, url) {
   const ip = clientIp(req);
   const peeked = roomPeek(req.headers.authorization, true);
+  // §457: chhoot sirf taaza-poll par thi — soyi
+  // sthapit Jenna ke kamre par Muse ki maang
+  // kul flood me yahi 429 kha jati thi (kamra
+  // mit chuka ho toh tombstone hi pehchan hai).
   if (!rateAllow(doorTimes, ip, 180, 6000,
-      !!(peeked.room && roomPolled(peeked.room)))) {
+      !!(peeked.room && roomPolled(peeked.room)) ||
+        pollEstablishedPeek(
+          req.headers.authorization))) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
   }
   const found = roomFor(req.headers.authorization, ip);
@@ -2171,12 +2238,21 @@ async function handleDoor(req, res, url) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  const doorEstablished =
+    pollHistoryEstablished(room, Date.now());
   // Kul/per-IP cap body se pehle: 200KB body yaad
   // me aane se pehle hi mana.
-  const pre = waitingCounts(ip, !roomPolled(room));
+  // §457: bina-poll cap (16) soye sthapit kamre
+  // ko bhi rokta tha — nakli bina-poll kamre cap
+  // bhar dein toh asal maang kataar me ghusti hi
+  // nahi thi, jabki kul reserve (waitingTotalCap)
+  // uske liye tha. Sthapit par yeh cap nahi;
+  // kul/per-IP cap waisi hi hai.
+  const pre = waitingCounts(ip,
+    !roomPolled(room) && !doorEstablished);
   if (pre.total >= waitingTotalCap(room) ||
       pre.mine >= MAX_WAITING_PER_IP ||
-      (!roomPolled(room) &&
+      (!roomPolled(room) && !doorEstablished &&
         pre.unpolled >= MAX_WAITING_UNPOLLED)) {
     cleanupRoom(room);
     return sendJson(res, 429, { ok: false, error: "Kataar bhari hai, thodi der ruko." });
@@ -2188,8 +2264,6 @@ async function handleDoor(req, res, url) {
     // pehle maloom hai — 30-minute poll-itihaas
     // wala sthapit kamra reserved pool se padhega
     // (reply wala bartav), baaki aam pool + sub-cap.
-    const doorEstablished =
-      pollHistoryEstablished(room, Date.now());
     body = await readBody(req, MAX_BODY,
       doorEstablished, BODY_MS, "door",
       doorEstablished);
@@ -2204,7 +2278,8 @@ async function handleDoor(req, res, url) {
   room.pending--;
   // Kataar hi nahi, kul intezaar ginna hai — Jenna ko
   // ja chuki maang bhi jagah gher ti hai.
-  const post = waitingCounts(ip, !roomPolled(room));
+  const post = waitingCounts(ip,
+    !roomPolled(room) && !doorEstablished);
   // Idempotency chaabi (caller ki di hui): wahi
   // chaabi = wahi id, relay restart ke baad bhi —
   // pehle har retry par nayi UUID banti thi aur
@@ -2246,6 +2321,17 @@ async function handleDoor(req, res, url) {
       if (cmd.state === "done") {
         const code = cmd.code, stored = cmd.body;
         cleanupRoom(room);
+        // §457: lookup wala hi kul-bucket jaal —
+        // door replay charge hota tha, jaanch
+        // nahi; kai IP done jawab ghuma kar kul
+        // bucket -48MB farsh par bandh sakte the.
+        // Bina-sthapit khaali bucket par rukega,
+        // sthapit reserve (-8MB) tak chalega.
+        if (httpGlobalBucket() <
+            (doorEstablished ? -8_000_000 : 0)) {
+          return sendJson(res, 429,
+            { ok: false, error: "Thodi der ruko." });
+        }
         return sendStored(res, code, stored);
       }
       cleanupRoom(room);
@@ -2273,7 +2359,7 @@ async function handleDoor(req, res, url) {
   if (room.waiting.size >= MAX_WAITING ||
       post.total >= waitingTotalCap(room) ||
       post.mine >= MAX_WAITING_PER_IP ||
-      (!roomPolled(room) &&
+      (!roomPolled(room) && !doorEstablished &&
         post.unpolled >= MAX_WAITING_UNPOLLED)) {
     // Kaam kataar me gaya hi nahi — abhi banaya
     // pending command hatao, warna wahi
@@ -3576,9 +3662,17 @@ const server = http.createServer(async (req, res) => {
     // bypass karke CPU kha sakta tha. Seema asal
     // istemal (Render jaanch, status padhna) se
     // kahin upar hai.
-    if (url.pathname === "/healthz" ||
-        url.pathname === "/termux/status") {
-      if (!rateAllow(miscTimes, clientIp(req),
+    // §457: bucket alag-alag (upar wala note) —
+    // healthz kul seema se bahar, sirf per-IP;
+    // 404/status flood use 429 nahi de sakta.
+    if (url.pathname === "/healthz") {
+      if (!rateAllow(healthzTimes, clientIp(req),
+          600, 60000, true)) {
+        return sendJson(res, 429,
+          { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+      }
+    } else if (url.pathname === "/termux/status") {
+      if (!rateAllow(statusTimes, clientIp(req),
           600, 60000)) {
         return sendJson(res, 429,
           { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -3808,7 +3902,7 @@ const ipByteBuckets = new Map(); // ip -> {tokens, at}
 // scan bhi karta tha). Safai scan 5s me ek baar.
 let ipBucketSweepAt = 0;
 // §456: pause ke do malik hain — kul byte bucket
-// (200ms timer) aur forward backpressure (drain).
+// (timer, §457) aur forward backpressure (drain).
 // Pehle dono seedha pause/resume karte the: timer
 // drain wali pause ko khol deta tha, data dst ke
 // peeche jama hokar 1MB par pair kat jata tha —
@@ -3831,6 +3925,43 @@ function releasePause(sock, why) {
     }
     sock.resume();
   } catch (e) {}
+}
+// §457: kul byte karz mita diya jata tha
+// (tokens = 0) aur pause hamesha 200ms ki thi —
+// karz bhoolne se asal dar bharav (24MB/s) se
+// kahin upar nikal jati thi. Ab karz rehta hai
+// (farsh -48MB, HTTP bucket wala hi hisaab:
+// adhiktam ~2s ka karz), pause karz/bharav ke
+// hisaab se, aur timer par dobara jaanch —
+// dusre socket bharav kha gaye hon toh pause
+// aage badhegi, tokens >= 0 par hi chhootegi.
+// Chhoot sirf "global" wajah ki hai (§456):
+// drain wali pause bachi rehti hai.
+function pauseForGlobalBytes(sock) {
+  if (sock._pauseWhy &&
+      sock._pauseWhy.has("global")) return;
+  acquirePause(sock, "global");
+  const recheck = () => {
+    if (sock.destroyed) {
+      releasePause(sock, "global");
+      return;
+    }
+    const now = Date.now();
+    globalByteTokens = Math.min(48_000_000,
+      globalByteTokens +
+        (now - globalByteAt) * 24_000);
+    globalByteAt = now;
+    if (globalByteTokens < 0) {
+      const t = setTimeout(recheck,
+        Math.ceil(-globalByteTokens / 24_000));
+      if (t.unref) t.unref();
+      return;
+    }
+    releasePause(sock, "global");
+  };
+  const t = setTimeout(recheck,
+    Math.ceil(-globalByteTokens / 24_000));
+  if (t.unref) t.unref();
 }
 function wsDecode(socket, onData, onClose) {
   // Offset wala khapat (§388): pehle har frame ke
@@ -3968,20 +4099,13 @@ function wsDecode(socket, onData, onClose) {
       socket.destroy();
       return onClose && onClose();
     }
+    // §457: karz farsh tak rakho, mitao mat —
+    // pause karz ke hisaab se (pauseForGlobalBytes,
+    // §456 wajah-set waisa hi).
+    globalByteTokens =
+      Math.max(-48_000_000, globalByteTokens);
     if (globalByteTokens < 0) {
-      globalByteTokens = 0;
-      // §456: timer sirf ek — wajah pehle se ho toh
-      // naya timer nahi (jama hote the), aur chhoot
-      // sirf apni wajah ki, drain wali pause bachi
-      // rehti hai.
-      if (!socket._pauseWhy ||
-          !socket._pauseWhy.has("global")) {
-        acquirePause(socket, "global");
-        const t = setTimeout(() => {
-          releasePause(socket, "global");
-        }, 200);
-        if (t.unref) t.unref();
-      }
+      pauseForGlobalBytes(socket);
     }
     chunks.push(chunk); total += chunk.length;
     // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati

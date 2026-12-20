@@ -253,32 +253,39 @@ class SettingsStore(context: Context) {
         }
         val plain = prefs.getString(plainKey, "") ?: ""
         if (plain.isNotBlank()) {
-            vault.put(plain, slot)
-            if (vault.get(slot) == plain) {
+            // §457: put() ka natija hi pakka saboot hai —
+            // sirf wapas-padhai memory se bhi mil sakti
+            // thi (commit fail par bhi), aur saadi copy
+            // mit jati thi jabki disk par token tha hi
+            // nahi; restart par token kho jata tha.
+            if (vault.put(plain, slot)) {
                 prefs.edit().remove(plainKey).commit()
             }
             return plain
         }
         val fresh = make()
-        vault.put(fresh, slot)
-        // §386: likhai pakki na ho toh fresh mat
+        // §386/§457: likhai pakki na ho toh fresh mat
         // lautaao — cache use pakad lega aur restart
         // par token chup-chaap badal jayega. Khaali
         // milega, bulane wala phir koshish karega.
-        return if (vault.get(slot) == fresh) fresh else ""
+        // Faisla put() ke natije par, wapas-padhai par
+        // nahi — woh memory se jhooth bol sakti thi.
+        return if (vault.put(fresh, slot)) fresh else ""
     }
 
     private fun rotateVaultToken(slot: String, plainKey: String, make: () -> String): String {
         val fresh = make()
-        vault.put(fresh, slot)
+        val putOk = vault.put(fresh, slot)
         // Commit: apply kho jaye toh purana saadi token
         // prefs me hamesha bacha rehta tha.
         prefs.edit().remove(plainKey).commit()
-        // §386: likhai fail ho toh purana hi lautaao —
-        // fresh cache me chala jata aur restart par
-        // purana (leak/istamal-shuda) wapas zinda hota.
-        val stored = vault.get(slot)
-        return if (stored == fresh) fresh else stored
+        // §386/§457: likhai fail ho toh purana hi
+        // lautaao — fresh cache me chala jata aur
+        // restart par purana (leak/istamal-shuda) wapas
+        // zinda hota. Faisla put() ke natije par;
+        // wapas-padhai commit-fail wali memory se bhi
+        // fresh dikha sakti thi.
+        return if (putOk) fresh else vault.get(slot)
     }
 
     /** Pairing code surakshit andaz se (SecureRandom), aam random nahi. */

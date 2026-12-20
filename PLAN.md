@@ -24365,3 +24365,84 @@ share-draft, same-URL DOM pin), widget phone jaanch.
 Jenna brain key/Google login, LAN door faisla,
 §426 background-music phone proof. 'Sab chalta
 hai' proof se pehle nahi.
+
+## §457 Do-agent audit jaal 9 (2026-12-20 dopahar, 15:33 run)
+
+Android 5 + relay 4 jaal band, design/boli/persona achhuta:
+- **KeyVault commit-fail:** SharedPreferences commit
+  disk fail par bhi memory badal deta tha — put fail
+  bolta par get nayi chaabi deta, rotation read-back
+  memory par pass, restart par purani (leak wali)
+  chaabi wapas; clear ka ulta bhi. Ab snapshot/
+  restore dono raaston par, vaultToken/rotate put
+  ke natije par faisla (sirf read-back nahi).
+- **ChatGPT loopback kachra callback:** ?state=%zz
+  jaisa junk Uri parse par login gira deta tha;
+  valid code ke baad browser band ho toh success
+  page write fail = login fail. Ab Google wala jaal:
+  parse fail = continue, page write fail par bhi
+  token exchange jaari.
+- **Login executeJson kata jawab:** 64KB silent cap
+  + parse fail = khaali object = mara-login faisla,
+  proxy HTML 200 par cache saaf / rotated token
+  kho jata tha. Ab textWithTruncation; kata/apadha
+  2xx = Network galti (retryable), mara faisla
+  sirf asal padhe jawab par.
+- **Cap-phir-scrub rahasya:** VoiceEngine 6000 cap
+  ke baad scrub — seema par phansa key aadha awaaz
+  me bol sakta tha. Ab badi khidki scrub, phir cap;
+  FeedEngine ke dono cap (120/180) bhi wahi.
+- **WakeWord pause race:** onWake/stopLocked
+  pauseLock ke bahar deadline badalte the —
+  recompute aadha reh kar TTS/mic ke beech
+  recognizer jag sakta tha (apni awaaz sunna).
+  Ab teeno deadline kaam taale ke andar (reentrant).
+- **Relay lookup/replay kul-bucket gate:** charge
+  hota tha, jaanch nahi — kai-IP 800KB replay kul
+  bucket -48MB par pin karke established reserve
+  hara deta tha. Ab lookup + door replay par wahi
+  gate (established -8MB reserve, baaki 0 par 429).
+- **Relay upstream chhoot:** so kar lauti
+  established Jenna (tombstone/>90s) poll/door
+  rate par, command-only reply flood me 429 kha
+  sakte the — reserve tak pahunchte hi nahi the.
+  Ab pollEstablishedPeek chhoot teeno par; door
+  unpolled cap bhi established ke liye skip.
+- **Termux kul bucket karz:** globalByteTokens=0
+  karz mita deta tha, fixed 200ms pause — 24MB/s
+  seema ~40MB/s tak phat sakti thi. Ab karz retain
+  (farsh -48MB), pause karz ke hisaab se recheck
+  ke saath; §456 drain pause surakshit.
+- **healthz bucket alag:** healthz/status/404 ek
+  misc bucket — 404 flood Render health check ko
+  429 deta tha. Ab healthz sirf per-IP, status
+  apna bucket, misc sirf 404.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub jar, -Xmx3g) exit 0, 1495
+class, sirf purani warning. Relay node --check
+saaf; smoke pass (700x404 ke baad healthz 200,
+kai-IP lookup replay gate par 429, refill par
+200, door replay gate). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§457 agle ek-saath build me jayenge.
+Bache jaal: ackCapable waiter-snapshot (relay
+audit §457), plugin/MCP enqueue DNS raasta (phone
+test), backpressure me ping bhookh, kul writable
+budget, UpdateCheck kata-jawab, UsageStore
+self-quarantine, CaptureProvider truncate-pehle,
+Google project error scrub; asal-aakar kai-IP
+farm, poll-credit 15s phone jaanch, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

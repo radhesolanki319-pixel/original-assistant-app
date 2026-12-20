@@ -1375,7 +1375,10 @@ object GoogleLogin {
                         "Server ne khaali jawab diya " +
                             "(HTTP ${response.code})"
                     )
-                val text = BoundedRead.text(body, 65_536)
+                val (text, truncated) =
+                    BoundedRead.textWithTruncation(
+                        body, 65_536
+                    )
                 if (!response.isSuccessful) {
                     // Extract/decode ke BAAD bhi scrub
                     // (ChatGptLogin wala jaal).
@@ -1392,11 +1395,41 @@ object GoogleLogin {
                         )
                     )
                 }
+                // §457: kata hua ya na-padha 2xx jawab
+                // khaali JsonObject bankar "login mara"
+                // wala faisla de deta tha aur sahi cache
+                // bhi ud jata tha — beech wala proxy HTML
+                // 200 de de toh bhi. Ab yeh asthaayi
+                // network galti hai ("Network galti"
+                // nishan: retry wala jaal pehchanta hai,
+                // login-mara wala nahi); mara login sirf
+                // asal padhe hue jawab par hoga jisme
+                // token sach me na ho.
+                if (truncated) {
+                    throw ModelCallException(
+                        "Network galti: server ka jawab " +
+                            "kata hua aaya (HTTP " +
+                            "${response.code}), phir " +
+                            "koshish hogi"
+                    )
+                }
                 try {
                     json.parseToJsonElement(text) as? JsonObject
-                        ?: JsonObject(emptyMap())
+                        ?: throw ModelCallException(
+                            "Network galti: server ka " +
+                                "jawab padha nahi gaya " +
+                                "(HTTP ${response.code}), " +
+                                "phir koshish hogi"
+                        )
+                } catch (error: ModelCallException) {
+                    throw error
                 } catch (ignored: Throwable) {
-                    JsonObject(emptyMap())
+                    throw ModelCallException(
+                        "Network galti: server ka jawab " +
+                            "padha nahi gaya (HTTP " +
+                            "${response.code}), phir " +
+                            "koshish hogi"
+                    )
                 }
             }
         } catch (error: CancellationException) {

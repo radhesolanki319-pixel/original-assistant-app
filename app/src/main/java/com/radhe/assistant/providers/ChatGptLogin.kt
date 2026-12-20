@@ -881,7 +881,35 @@ object ChatGptLogin {
                 }
                 val parts = requestLine.split(' ')
                 val target = parts.getOrNull(1).orEmpty()
-                val uri = Uri.parse("http://127.0.0.1$target")
+                // §457: kachra target par Uri.parse/
+                // getQueryParameters phenk sakta hai
+                // (jaise ?state=%zz) — woh bhi kachra
+                // judav hi hai, asal callback ka
+                // intezaar jaari rakho (GoogleLogin wala
+                // jaal). Pehle yahi galti poora login
+                // maar deti thi.
+                val uri: Uri
+                val states: List<String>
+                val codes: List<String>
+                val clients: List<String>
+                val errors: List<String>
+                val error: String
+                try {
+                    uri = Uri.parse("http://127.0.0.1$target")
+                    // Ek hi state/code/client_id aana
+                    // chahiye; dohre khane wala callback
+                    // bharosemand nahi, woh bhi kachra
+                    // hi maano.
+                    states = uri.getQueryParameters("state")
+                    codes = uri.getQueryParameters("code")
+                    clients =
+                        uri.getQueryParameters("client_id")
+                    errors = uri.getQueryParameters("error")
+                    error = uri.getQueryParameter("error")
+                        .orEmpty()
+                } catch (ignored: Throwable) {
+                    continue
+                }
                 if (parts.getOrNull(0) != "GET" ||
                     uri.path != "/auth/callback"
                 ) {
@@ -889,13 +917,6 @@ object ChatGptLogin {
                     // ka intezaar jaari rakho.
                     continue
                 }
-                // Ek hi state/code/client_id aana chahiye;
-                // dohre khane wala callback bharosemand
-                // nahi, woh bhi kachra hi maano.
-                val states = uri.getQueryParameters("state")
-                val codes = uri.getQueryParameters("code")
-                val clients = uri.getQueryParameters("client_id")
-                val errors = uri.getQueryParameters("error")
                 val state = states.firstOrNull().orEmpty()
                 if (states.size != 1 ||
                     !MessageDigest.isEqual(
@@ -909,8 +930,6 @@ object ChatGptLogin {
                 ) {
                     continue
                 }
-                val error = uri.getQueryParameter("error")
-                    .orEmpty()
                 val code = codes.firstOrNull().orEmpty()
                 val ok = error.isEmpty() && code.isNotBlank()
                 val page = if (ok) {
@@ -925,18 +944,26 @@ object ChatGptLogin {
                         "wapas jaakar phir try karo.</p></body></html>"
                 }
                 val bytes = page.toByteArray(Charsets.UTF_8)
-                val out = socket.getOutputStream()
-                out.write(
-                    ("HTTP/1.1 200 OK\r\nContent-Type: " +
-                        "text/html; charset=utf-8\r\n" +
-                        "Content-Length: ${bytes.size}\r\n" +
-                        "Cache-Control: no-store\r\n" +
-                        "Referrer-Policy: no-referrer\r\n" +
-                        "Connection: close\r\n\r\n")
-                        .toByteArray(Charsets.UTF_8)
-                )
-                out.write(bytes)
-                out.flush()
+                try {
+                    val out = socket.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 200 OK\r\nContent-Type: " +
+                            "text/html; charset=utf-8\r\n" +
+                            "Content-Length: ${bytes.size}\r\n" +
+                            "Cache-Control: no-store\r\n" +
+                            "Referrer-Policy: no-referrer\r\n" +
+                            "Connection: close\r\n\r\n")
+                            .toByteArray(Charsets.UTF_8)
+                    )
+                    out.write(bytes)
+                    out.flush()
+                } catch (ignored: java.io.IOException) {
+                    // §457: browser page liye bina band ho
+                    // gaya ho toh bhi mila code asal hai —
+                    // page na dikhna login nahi marega,
+                    // token-badli aage chalegi (GoogleLogin
+                    // wala jaal).
+                }
                 if (error == "access_denied") {
                     throw LoginDeniedException()
                 }
@@ -1889,7 +1916,10 @@ object ChatGptLogin {
                         "Server ne khaali jawab diya " +
                             "(HTTP ${response.code})"
                     )
-                val text = BoundedRead.text(body, maxBytes)
+                val (text, truncated) =
+                    BoundedRead.textWithTruncation(
+                        body, maxBytes
+                    )
                 if (!response.isSuccessful) {
                     // Extract/decode ke BAAD bhi scrub:
                     // JSON-escaped roop pehli khoj se
@@ -1908,11 +1938,41 @@ object ChatGptLogin {
                         )
                     )
                 }
+                // §457: kata hua ya na-padha 2xx jawab
+                // khaali JsonObject bankar "login sahi
+                // nahi/mara" wala faisla de deta tha —
+                // beech wala proxy HTML 200 de de toh
+                // bhi. Ab yeh asthaayi network galti hai
+                // ("Network galti" nishan: retry wala
+                // jaal pehchanta hai, login-mara wala
+                // nahi); mara login sirf asal padhe hue
+                // jawab par hoga jisme token sach me
+                // na ho.
+                if (truncated) {
+                    throw ModelCallException(
+                        "Network galti: server ka jawab " +
+                            "kata hua aaya (HTTP " +
+                            "${response.code}), phir " +
+                            "koshish hogi"
+                    )
+                }
                 try {
                     json.parseToJsonElement(text) as? JsonObject
-                        ?: JsonObject(emptyMap())
+                        ?: throw ModelCallException(
+                            "Network galti: server ka " +
+                                "jawab padha nahi gaya " +
+                                "(HTTP ${response.code}), " +
+                                "phir koshish hogi"
+                        )
+                } catch (error: ModelCallException) {
+                    throw error
                 } catch (ignored: Throwable) {
-                    JsonObject(emptyMap())
+                    throw ModelCallException(
+                        "Network galti: server ka jawab " +
+                            "padha nahi gaya (HTTP " +
+                            "${response.code}), phir " +
+                            "koshish hogi"
+                    )
                 }
             }
         } catch (error: CancellationException) {
