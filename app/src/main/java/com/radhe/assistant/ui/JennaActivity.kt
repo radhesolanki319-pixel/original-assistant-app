@@ -4620,8 +4620,20 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun setFeedTopics(text: String?): Boolean =
             if (locked()) false else try {
-            val clean = text.orEmpty().trim().take(160)
-            if (com.radhe.assistant.core.SecretGuard
+            val clean = text.orEmpty().trim()
+            // §441: 160 paar kata vishay, 2 se zyada
+            // ya 2..60 se bahar wala vishay engine
+            // chup-chaap gira deta tha par save
+            // safal bolta tha — seema paar saaf mana,
+            // purane vishay waise hi.
+            val topicList = clean.split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (clean.length > 160 ||
+                topicList.distinctBy { it.lowercase() }
+                    .size > 2 ||
+                topicList.any { it.length !in 2..60 } ||
+                com.radhe.assistant.core.SecretGuard
                     .looksSecret(clean)
             ) {
                 false

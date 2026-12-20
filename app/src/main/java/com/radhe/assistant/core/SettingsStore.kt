@@ -1133,9 +1133,17 @@ class SettingsStore(context: Context) {
         get() = vault.get(KeyVault.SLOT_BACKUP)
         set(value) {
             val clean = SecretClean.cleanPool(value)
-            if (clean.isNotBlank()) synchronized(SHARED_LOCK) {
-                vault.put(clean, KeyVault.SLOT_BACKUP)
-            }
+            // §441: 5 se zyada key par reader chup-chaap
+            // 6vi+ gira deta tha — user ko lagta sab
+            // bachi hain. Seema paar par purana pool
+            // waisa hi; Settings wapas padhkar na-bacha
+            // bol deta hai (cleanPool != stored jaanch).
+            val count = if (clean.isBlank()) 0 else
+                clean.split(',').size
+            if (clean.isNotBlank() && count <= 5)
+                synchronized(SHARED_LOCK) {
+                    vault.put(clean, KeyVault.SLOT_BACKUP)
+                }
         }
 
     /**
@@ -1406,7 +1414,10 @@ class SettingsStore(context: Context) {
             // channel badal kar purane channel ki
             // pairing naye par nahi chadhegi.
             synchronized(SHARED_LOCK) {
-                val clean = value.trim().take(64)
+                // §441: kata channel id galat channel
+                // ban sakta tha — seema paar purana waisa.
+                val clean = value.trim()
+                if (clean.length > 64) return@synchronized
                 val old = discordChannelId
                 prefs.edit()
                     .putString(KEY_DISCORD_CHANNEL, clean).apply()
@@ -1601,7 +1612,9 @@ class SettingsStore(context: Context) {
             // channel badal kar purane channel ki
             // pairing naye par nahi chadhegi.
             synchronized(SHARED_LOCK) {
-                val clean = value.trim().take(64)
+                // §441: Discord wala hi niyam.
+                val clean = value.trim()
+                if (clean.length > 64) return@synchronized
                 val old = slackChannelId
                 prefs.edit()
                     .putString(KEY_SLACK_CHANNEL, clean).apply()
@@ -1784,9 +1797,14 @@ class SettingsStore(context: Context) {
     var feedTopics: String
         get() = prefs.getString(KEY_FEED_TOPICS, "") ?: ""
         set(value) {
-            prefs.edit().putString(
-                KEY_FEED_TOPICS, value.trim().take(160)
-            ).apply()
+            // §441: kata vishay aadha naam bankar
+            // khabar lata tha — seema paar purana waisa.
+            val clean = value.trim()
+            if (clean.length <= 160) {
+                prefs.edit().putString(
+                    KEY_FEED_TOPICS, clean
+                ).apply()
+            }
         }
 
     /** Feed sawal-dabba band kiya gaya — restart par wapas nahi. */
@@ -2158,9 +2176,18 @@ class SettingsStore(context: Context) {
             // pata nahi banega — purana waisa hi
             // (providerUrl/model wala §439 niyam).
             val clean = value.trim()
-            if (clean.length <= 1024) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_MOA_MODELS, clean).apply()
-            }
+            // §441: 4 se zyada model par moaModelList
+            // chup-chaap 5va+ gira deta tha — seema
+            // paar par purani suchi waisi hi.
+            val count = clean.split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct().size
+            if (clean.length <= 1024 && count <= 4)
+                synchronized(SHARED_LOCK) {
+                    prefs.edit()
+                        .putString(KEY_MOA_MODELS, clean).apply()
+                }
         }
 
     /**
@@ -2250,7 +2277,16 @@ class SettingsStore(context: Context) {
     /** Jagane wala shabd; khaali ho toh asal "hey jenna". */
     var wakePhrase: String
         get() = prefs.getString(KEY_WAKE_PHRASE, "") ?: ""
-        set(value) { prefs.edit().putString(KEY_WAKE_PHRASE, value.trim().take(64)).apply() }
+        set(value) {
+            // §441: kata shabd kabhi bola hi nahi
+            // jata — wake chup-chaap band jaisa.
+            // Seema paar par purana shabd waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 64) {
+                prefs.edit()
+                    .putString(KEY_WAKE_PHRASE, clean).apply()
+            }
+        }
 
     fun wakePhraseOrDefault(): String =
         wakePhrase.ifBlank { "hey jenna" }
@@ -2281,16 +2317,29 @@ class SettingsStore(context: Context) {
     var whatsappPhoneNumberId: String
         get() = prefs.getString(KEY_WHATSAPP_PHONE_ID, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_WHATSAPP_PHONE_ID, value.trim().take(64)).apply()
+            // §441: kata id galat number ki pehchan
+            // ban sakta tha — seema paar purana waisa.
+            val clean = value.trim()
+            if (clean.length <= 64) {
+                prefs.edit().putString(
+                    KEY_WHATSAPP_PHONE_ID, clean
+                ).apply()
+            }
         }
 
     /** Malik ka number (sirf ank, desh code ke saath); khaali = sab ignore. */
     var whatsappOwnerNumber: String
         get() = prefs.getString(KEY_WHATSAPP_OWNER, "") ?: ""
         set(value) {
-            prefs.edit().putString(
-                KEY_WHATSAPP_OWNER, value.filter { it.isDigit() }.take(20)
-            ).apply()
+            // §441: kate ank kisi aur ka number ban
+            // sakte the (malik pehchan!) — seema paar
+            // par purana number waisa hi.
+            val digits = value.filter { it.isDigit() }
+            if (digits.length <= 20) {
+                prefs.edit().putString(
+                    KEY_WHATSAPP_OWNER, digits
+                ).apply()
+            }
         }
 
     /**
@@ -2348,9 +2397,15 @@ class SettingsStore(context: Context) {
     var personaInstruction: String
         get() = prefs.getString(KEY_PERSONA, "") ?: ""
         set(value) {
-            prefs.edit().putString(
-                KEY_PERSONA, value.trim().take(2000)
-            ).apply()
+            // §441: kati hidayat aadhi baat sikha
+            // deti thi aur user ko pata bhi nahi —
+            // seema paar par purani hidayat waisi hi.
+            val clean = value.trim()
+            if (clean.length <= 2000) {
+                prefs.edit().putString(
+                    KEY_PERSONA, clean
+                ).apply()
+            }
         }
 
     // ---- Jenna (saari Jenna repos ka sangam) ----

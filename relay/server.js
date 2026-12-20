@@ -175,7 +175,18 @@ function httpByteBucket(ip) {
   return b;
 }
 function chargeHttpBytes(ip, n) {
-  httpByteBucket(ip).tokens -= n;
+  const b = httpByteBucket(ip);
+  b.tokens -= n;
+  // §441: sajha bucket karz-zahar — map bhara ho
+  // toh naye IP sajha bucket paate hain; hamlaawar
+  // use gehara negative karke begunah naye IP
+  // (phone ka badla pata) ko lambe samay 429
+  // deta tha. Karz ki hadd 256KB: bharav 512KB/s
+  // par aadhe second me saaf, rate phir bhi bandha.
+  if (b === sharedHttpByteBucket &&
+      b.tokens < -262_144) {
+    b.tokens = -262_144;
+  }
 }
 // §426: per-IP + kul rate seema ek jagah. times
 // samay-kram me rehti hai; seema paar wali koshish
@@ -274,6 +285,57 @@ function rateAllow(times, ip, perIp, globalCap,
 // hash -> { hash, poller, pollerTimer, queue, waiting,
 //           pending, lastTouch }
 const rooms = new Map();
+// §441: sthapit pehchan ka tombstone. Kamra neend/
+// evict par mit jata tha aur firstPollAt ke saath
+// 30-minute pehchan bhi — lauti asal Jenna phir
+// aam kataar me. Sirf sthapit kamra tombstone
+// payega, umar aakhri poll se 24 ghante, kul 512
+// aur per-IP 8 (usi IP ke purane pehle mitein,
+// taaki ek IP bhar kar asal ka tombstone na
+// udaye; kai-IP bheed par sabse purana jayega —
+// svikaar kinara, pehchan phir kamani padegi).
+const pollTombstones = new Map();
+function pollHistoryEstablished(room, now) {
+  // §441: sirf umar kaafi nahi thi — ek poll, 9-9
+  // minute par chaar poll, aur nakli kamra sthapit.
+  // Ab coverage bhi: minute me adhiktam ek gina
+  // poll, kul 30, pehle poll se 30 minute paar,
+  // aur aakhri poll 24 ghante ke andar (pin hue
+  // kamre me pehchan hamesha nahi tikegi). Asal
+  // Jenna 25s hold par lagatar poll karti hai,
+  // uske liye yeh aaram se pura hota hai.
+  return !!(room.firstPollAt &&
+    (room.pollCount || 0) >= 30 &&
+    now - room.firstPollAt > 1_800_000 &&
+    room.lastPollAt &&
+    now - room.lastPollAt < 86_400_000);
+}
+function notePollTombstone(room) {
+  const now = Date.now();
+  if (!pollHistoryEstablished(room, now)) return;
+  const expiresAt = room.lastPollAt + 86_400_000;
+  if (expiresAt <= now) return;
+  const ip = room.lastPollIp || room.creatorIp || "?";
+  pollTombstones.delete(room.hash);
+  const mine = [];
+  for (const [h, t] of pollTombstones) {
+    if (t.ip === ip) mine.push(h);
+  }
+  while (mine.length >= 8) {
+    pollTombstones.delete(mine.shift());
+  }
+  while (pollTombstones.size >= 512) {
+    pollTombstones.delete(
+      pollTombstones.keys().next().value);
+  }
+  pollTombstones.set(room.hash, {
+    firstPollAt: room.firstPollAt,
+    pollCount: room.pollCount,
+    lastCountedPollAt: room.lastCountedPollAt,
+    lastPollAt: room.lastPollAt,
+    ip, expiresAt,
+  });
+}
 // §426: poller ginati counter/map me — pehle har
 // poll par saare kamre (2048 tak) do baar scan hote
 // the. Poller sirf setPoller/clearPoller se badlega,
@@ -506,6 +568,10 @@ function evictRoom() {
     }
   }
   if (!victim) return false;
+  // §441: sthapit pehchan tombstone me bache —
+  // evict par firstPollAt mitne se lauti asal
+  // Jenna phir 30 minute kataar me rehti thi.
+  notePollTombstone(victim);
   for (const waiter of victim.waiting.values()) {
     clearTimeout(waiter.timer);
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
@@ -566,8 +632,32 @@ function roomFor(auth, ip) {
       // le lega, kaam dohra nahi hoga.
       commands: new Map(),
       ackCapable: false, lastPollAt: 0, firstPollAt: 0,
+      // §441: poll-coverage ginati (minute me ek
+      // gina poll) + aakhri poll wala pata
+      // (tombstone ki per-IP seema ke liye).
+      pollCount: 0, lastCountedPollAt: 0,
+      lastPollIp: null,
       ackReplyReaders: 0, creatorIp: ip || null,
     };
+    // §441: tombstone se sthapit pehchan wapas —
+    // chaabi wala hi yeh kamra bana sakta hai,
+    // isliye pehchan usi ki hai. Tombstone ek
+    // baar kharch hota hai; kamra phir mare toh
+    // notePollTombstone use phir likhega (umar
+    // aakhri poll se bandhi hai, door-chhune se
+    // nahi badhegi).
+    const tomb = pollTombstones.get(hash);
+    if (tomb) {
+      pollTombstones.delete(hash);
+      if (tomb.expiresAt > Date.now()) {
+        room.firstPollAt = tomb.firstPollAt;
+        room.pollCount = tomb.pollCount;
+        room.lastCountedPollAt =
+          tomb.lastCountedPollAt;
+        room.lastPollAt = tomb.lastPollAt;
+        room.lastPollIp = tomb.ip;
+      }
+    }
     rooms.set(hash, room);
   }
   room.lastTouch = Date.now();
@@ -639,6 +729,7 @@ function cleanupRoom(room) {
       room.cancelled.size === 0 && !room.cancelSent &&
       room.commands.size === 0 && !pollFresh &&
       rooms.get(room.hash) === room) {
+    notePollTombstone(room);
     rooms.delete(room.hash);
   }
 }
@@ -1192,11 +1283,17 @@ function roomPolled(room) {
 // bhar dete the aur asal Jenna ke hote hue bhi
 // har nayi maang 429 khati thi.
 function roomEstablished(room) {
-  return roomPolled(room) && room.firstPollAt &&
-    Date.now() - room.firstPollAt > 1_800_000;
+  return roomPolled(room) &&
+    pollHistoryEstablished(room, Date.now());
 }
 function waitingTotalCap(room) {
-  return roomEstablished(room)
+  // §441: intezaar reserve ke liye taaza poll
+  // shart nahi — Muse ki maang Jenna ke sone par
+  // bhi aati hai aur woh WAIT_MS me laut sakti
+  // hai. Pehchan (coverage + 24h taazgi) hi
+  // shart hai; nakli sthapit ko bhi poll karke
+  // yahi milta tha, koi nayi kamzori nahi.
+  return pollHistoryEstablished(room, Date.now())
     ? MAX_WAITING_TOTAL : MAX_WAITING_TOTAL - 16;
 }
 function waitingCounts(ip, needUnpolled) {
@@ -1271,7 +1368,13 @@ async function handlePoll(req, res) {
   // Relay restart ke baad pehle 30 min asal bhi
   // 56 wali kataar me hai (aaj ke 64-bharne se
   // behtar, jaan-bujh kar svikaar kinara).
-  const pollerCap = roomEstablished(room) ? 64 : 56;
+  // §441: yeh poll khud haaziri ka saboot hai —
+  // tombstone se lauti Jenna ka lastPollAt purana
+  // hota hai, roomPolled shart use pehle hi poll
+  // par reserve se bahar kar deti thi.
+  const pollerCap =
+    pollHistoryEstablished(room, Date.now())
+      ? 64 : 56;
   if (!room.poller && totalPollers >= pollerCap) {
     cleanupRoom(room);
     return sendJson(res, 429, {
@@ -1362,11 +1465,28 @@ async function handlePoll(req, res) {
   // zyada gap ho toh ghadi taaza shuru (waiting
   // reserve ke liye; nakli kamra taaza poll se
   // turant purana nahi banta).
+  // §441: sthapit pehchan gap par nahi mitegi
+  // (neend se lauti Jenna, tombstone wala kamra)
+  // — uski umar pollHistoryEstablished ki 24h
+  // taazgi bandhti hai. Coverage ginati minute
+  // me ek: tez poll ghuma kar ginati nahi
+  // badhegi, 30 ginati matlab asal 30 minute
+  // ki haaziri.
+  const nowPoll = Date.now();
   if (!room.firstPollAt ||
-      Date.now() - room.lastPollAt > 600_000) {
-    room.firstPollAt = Date.now();
+      (nowPoll - room.lastPollAt > 600_000 &&
+        !pollHistoryEstablished(room, nowPoll))) {
+    room.firstPollAt = nowPoll;
+    room.pollCount = 0;
+    room.lastCountedPollAt = 0;
   }
-  room.lastPollAt = Date.now();
+  if (nowPoll - (room.lastCountedPollAt || 0) >=
+      60_000) {
+    room.pollCount = (room.pollCount || 0) + 1;
+    room.lastCountedPollAt = nowPoll;
+  }
+  room.lastPollAt = nowPoll;
+  room.lastPollIp = ip;
   // Naya poll = pichli cancel khabar pahunch gayi.
   room.cancelSent = null;
   room.pollerTimer = setTimeout(() => {
@@ -2246,18 +2366,42 @@ function bridgeDeleteRoom(hash, room) {
   bridgeRooms.delete(hash);
 }
 function bridgeEnforceCap() {
+  if (bridgeBytes <= BRIDGE_MAX_BYTES) return;
+  // §441: kul seema par sabse purana bina IP-jaanch
+  // udta tha — nakli kamro me 64MB bhar kar asal
+  // bina-padha message (sabse purana) pehle ud
+  // jata tha (§437 command wala hi jaal, bridge
+  // par bacha tha). Ab jis IP ka hissa 8MB se
+  // zyada hai usi ka purana pehle; asal kamra
+  // adhiktam ~1.6MB ka hai, kabhi us kataar me
+  // nahi. Kai IP har ek 8MB ke neeche rahein toh
+  // purana niyam hi chalega — svikaar kinara.
+  const byIp = new Map();
+  for (const room of bridgeRooms.values()) {
+    const ip = room.creatorIp || "?";
+    byIp.set(ip, (byIp.get(ip) || 0) +
+      (room.bytes || 0));
+  }
   while (bridgeBytes > BRIDGE_MAX_BYTES) {
-    let victim = null;
+    let victim = null, victimRank = 2;
     for (const room of bridgeRooms.values()) {
       const m = room.msgs[0];
       if (!m) continue;
-      if (!victim ||
-          m.storedAt < victim.msgs[0].storedAt) {
+      const rank =
+        (byIp.get(room.creatorIp || "?") || 0) >
+          8_000_000 ? 0 : 1;
+      if (!victim || rank < victimRank ||
+          (rank === victimRank &&
+            m.storedAt < victim.msgs[0].storedAt)) {
         victim = room;
+        victimRank = rank;
       }
     }
     if (!victim) break;
-    bridgeRemoveFront(victim);
+    const removed = bridgeRemoveFront(victim);
+    const ip = victim.creatorIp || "?";
+    byIp.set(ip, (byIp.get(ip) || 0) -
+      ((removed && removed.bytes) || 0));
   }
 }
 function bridgeSweep() {
@@ -2306,6 +2450,15 @@ function bridgeRoomProtected(room, now) {
 // §436: bridge ka sthapit kamra (kabhi asal
 // message gaya ho) bina chhue pehchano — rate
 // jaanch me kul bucket se chhoot ke liye.
+// §441: ek message bhejhte hi hamesha ki chhoot
+// mil jati thi, aur inbox chhu-chhu kar kamra
+// bina message ke bhi zinda rakha ja sakta tha.
+// Ab pehla message 30 minute purana ho aur
+// aakhri message 24 ghante ke andar (message
+// TTL bhi 24h hai) tabhi sthapit. Lambe sannate
+// ke baad pehla message aam kataar me jayega —
+// woh store hote hi pehchan wapas (svikaar
+// kinara, poll wale jaisa).
 function bridgeRoomEstablished(req) {
   const m = /^Bearer\s+(.+)$/i.exec(
     req.headers.authorization || "");
@@ -2314,7 +2467,12 @@ function bridgeRoomEstablished(req) {
   const hash = crypto.createHash("sha256")
     .update(m[1].trim()).digest("hex");
   const room = bridgeRooms.get(hash);
-  return !!(room && room.everMsg);
+  const now = Date.now();
+  return !!(room && room.everMsg &&
+    room.firstMsgAt &&
+    now - room.firstMsgAt > 1_800_000 &&
+    room.lastMsgAt &&
+    now - room.lastMsgAt < 86_400_000);
 }
 function bridgeRoom(req, create) {
   const m = /^Bearer\s+(.+)$/i.exec(
@@ -2381,7 +2539,8 @@ function bridgeRoom(req, create) {
     // client ke after_seq ke peeche ke naye
     // message hamesha chhup jate the.
     room = { msgs: [], byId: new Map(),
-      seq: Date.now(), everMsg: false, inFlight: 0,
+      seq: Date.now(), everMsg: false,
+      firstMsgAt: 0, lastMsgAt: 0, inFlight: 0,
       lastTouch: Date.now(), bytes: 0,
       creatorIp: clientIp(req),
       readUpTo: { anti: 0, kiwi: 0 } };
@@ -2506,6 +2665,8 @@ async function handleBridgeSendInner(req, res, room) {
     msg.msg_id.length;
   room.msgs.push(msg);
   room.everMsg = true;
+  if (!room.firstMsgAt) room.firstMsgAt = msg.storedAt;
+  room.lastMsgAt = msg.storedAt;
   room.byId.set(key, msg);
   room.bytes = (room.bytes || 0) + msg.bytes;
   bridgeBytes += msg.bytes;
@@ -2711,6 +2872,30 @@ const server = http.createServer(async (req, res) => {
 // hai, relay dono ke beech SSH bytes bhejta hai. Token ka
 // sirf hash kamra chunta hai, token log nahi hota.
 const termuxRooms = new Map();
+// §441: Termux sthapit pehchan ka tombstone —
+// phone ke saare idle socket katte hi kamra mit
+// jata tha, firstSeen/everPaired ke saath 30-min
+// pehchan bhi; lauta phone phir idle/paired
+// reserve se bahar. Sirf pair-hua 30-min purana
+// kamra tombstone payega, umar katne se 24
+// ghante, kul 256 (sabse purana pehle mitega).
+const termuxTombstones = new Map();
+function noteTermuxTombstone(room) {
+  const now = Date.now();
+  if (!room.everPaired ||
+      now - (room.firstSeen || 0) <= 1_800_000) {
+    return;
+  }
+  termuxTombstones.delete(room.hash);
+  while (termuxTombstones.size >= 256) {
+    termuxTombstones.delete(
+      termuxTombstones.keys().next().value);
+  }
+  termuxTombstones.set(room.hash, {
+    firstSeen: room.firstSeen,
+    expiresAt: now + 86_400_000,
+  });
+}
 function termuxRoomPeek(token) {
   const h = crypto.createHash("sha256").update(token).digest("hex");
   return termuxRooms.get(h) || null;
@@ -2723,12 +2908,21 @@ function termuxRoom(token) {
     // judai se ho, mari khaali entryon se nahi.
     for (const [k, v] of termuxRooms) {
       if (!v.idle.length && !v.waiting.length && !v.paired) {
+        noteTermuxTombstone(v);
         termuxRooms.delete(k);
       }
     }
     if (termuxRooms.size >= 512) return null;
     r = { idle: [], waiting: [], paired: 0, hash: h,
       firstSeen: Date.now(), everPaired: false };
+    const tomb = termuxTombstones.get(h);
+    if (tomb) {
+      termuxTombstones.delete(h);
+      if (tomb.expiresAt > Date.now()) {
+        r.firstSeen = tomb.firstSeen;
+        r.everPaired = true;
+      }
+    }
     termuxRooms.set(h, r);
   }
   return r;
@@ -2740,8 +2934,10 @@ function termuxCleanup(room) {
   // ssh ko "No Phone" milta tha. Paired socket wala
   // kamra bhi zinda hai, khaali nahi.
   if (!room.idle.length && !room.waiting.length &&
-      !room.paired && termuxRooms.get(room.hash) === room)
+      !room.paired && termuxRooms.get(room.hash) === room) {
+    noteTermuxTombstone(room);
     termuxRooms.delete(room.hash);
+  }
 }
 // Paired socket ginati (§388): pair hote hi socket
 // idle/waiting suchi se nikal jata tha, isliye per-IP
@@ -2911,6 +3107,15 @@ function wsDecode(socket, onData, onClose) {
       ipBucket.tokens + (nowB - ipBucket.at) * 6_000);
     ipBucket.at = nowB;
     ipBucket.tokens -= chunk.length;
+    // §441: sajha bucket karz-zahar (HTTP wala hi
+    // jaal) — gehara negative sajha bucket naye
+    // IP ke asal SSH socket ko pehle chunk par
+    // kaat deta tha. Hadd 256KB, bharav 6MB/s par
+    // pal bhar me saaf.
+    if (ipBucket === sharedIpBucket &&
+        ipBucket.tokens < -262_144) {
+      ipBucket.tokens = -262_144;
+    }
     globalByteTokens = Math.min(48_000_000,
       globalByteTokens +
         (nowB - globalByteAt) * 24_000);

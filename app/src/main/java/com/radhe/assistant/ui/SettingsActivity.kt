@@ -2151,6 +2151,94 @@ class SettingsActivity : Activity() {
                         bridgeSecretField.text?.toString().orEmpty(),
                         settings.bridgeSecret
                     )
+                    // §441: seema-paar plain field setter
+                    // purana rakhta hai (§440/§441) — wapas
+                    // padhkar milao, warna "Saved" bolkar
+                    // kata/na-bacha badlav chup jata tha.
+                    fun checkPlain(
+                        name: String, typed: String,
+                        stored: String
+                    ) {
+                        if (typed.trim() != stored) {
+                            notSaved.add(name)
+                        }
+                    }
+                    checkPlain(
+                        "aux model",
+                        auxModelField.text?.toString().orEmpty(),
+                        settings.auxModel
+                    )
+                    checkPlain(
+                        "MoA models",
+                        moaField.text?.toString().orEmpty(),
+                        settings.moaModels
+                    )
+                    checkPlain(
+                        "image model",
+                        imageModelField.text?.toString()
+                            .orEmpty(),
+                        settings.imageModel
+                    )
+                    checkPlain(
+                        "transcription model",
+                        transcriptionModelField.text
+                            ?.toString().orEmpty(),
+                        settings.transcriptionModel
+                    )
+                    checkPlain(
+                        "video model",
+                        videoModelField.text?.toString()
+                            .orEmpty(),
+                        settings.videoModel
+                    )
+                    checkPlain(
+                        "persona",
+                        personaField.text?.toString().orEmpty(),
+                        settings.personaInstruction
+                    )
+                    checkPlain(
+                        "Discord channel",
+                        discordChannelField.text?.toString()
+                            .orEmpty(),
+                        settings.discordChannelId
+                    )
+                    checkPlain(
+                        "Slack channel",
+                        slackChannelField.text?.toString()
+                            .orEmpty(),
+                        settings.slackChannelId
+                    )
+                    checkPlain(
+                        "WhatsApp phone id",
+                        whatsappPhoneIdField.text?.toString()
+                            .orEmpty(),
+                        settings.whatsappPhoneNumberId
+                    )
+                    if (whatsappOwnerField.text?.toString()
+                            .orEmpty()
+                            .filter { it.isDigit() } !=
+                        settings.whatsappOwnerNumber
+                    ) {
+                        notSaved.add("WhatsApp owner")
+                    }
+                    checkPlain(
+                        "bridge repo",
+                        bridgeRepoField.text?.toString()
+                            .orEmpty(),
+                        settings.bridgeRepo
+                    )
+                    if (cloudUrlField.text?.toString()
+                            .orEmpty().trim().trimEnd('/') !=
+                        settings.cloudWorkerUrl
+                    ) {
+                        notSaved.add("cloud worker URL")
+                    }
+                    checkPlain(
+                        "wake phrase",
+                        wakePhraseField.text?.toString()
+                            .orEmpty(),
+                        settings.wakePhrase
+                    )
                     if (wakeSaveFailed) {
                         notSaved.add("wake word")
                     }

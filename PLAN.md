@@ -23226,3 +23226,102 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §441 Do-agent audit jaal 12 (2026-12-20 subah, 07:03 run)
+
+Relay (6) + Android (6) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Poll-coverage sthapit pehchan:** ek poll +
+  9-9 minute par chaar poll se nakli kamra
+  30-min sthapit ban jata tha (sirf umar).
+  Ab minute me adhiktam ek gina poll, kul
+  ≥30, pehle poll se 30 min paar, aakhri
+  poll 24h ke andar. Gap-reset pehchan nahi
+  mitata; 24h taazgi bandhti hai.
+- **firstPollAt tombstone:** kamra neend/
+  evict par mitne se pehchan bhi mit jati
+  thi, lauti asal Jenna 30 min aam kataar
+  me. Ab sirf sthapit kamra 24h tombstone
+  chhodta hai (kul 512, per-IP 8), naya
+  kamra pehchan ke saath; poller/waiting
+  cap pehle poll/maang par hi mante hain.
+- **Bridge everMsg umar:** ek message se
+  hamesha ki rate-chhoot, inbox chhu-chhu
+  kar kamra zinda. Ab pehla message 30 min
+  purana + aakhri 24h ke andar tabhi
+  sthapit; lambe sannate baad pehla aam
+  kataar me, store hote hi pehchan wapas.
+- **Shared byte-bucket karz-zahar:** bucket
+  map bhara ho toh sajha bucket gehara
+  negative karke begunah naye IP ko lambe
+  samay 429/SSH-kat. HTTP+WS sajha karz
+  hadd −256KB, rate phir bhi bandha.
+- **Bridge eviction IP-jaanch:** 64MB paar
+  sabse purana bina IP-jaanch udta tha,
+  nakli bharav asal bina-padha message
+  uda deta (§437 command wala jaal bridge
+  par bacha tha). Ab 8MB se zyada hisse
+  wale IP ka purana pehle.
+- **Termux pehchan tombstone:** saare idle
+  socket katte hi kamra+pehchan mit jati
+  thi, lauta phone reserve se bahar. Ab
+  pair-hua 30-min purana kamra 24h
+  tombstone (kul 256) chhodta hai.
+
+Android:
+- **Backup-key 5 / MoA 4 kataav:** 6+ key
+  ya 5+ model save par reader chup-chaap
+  zyada wale gira deta tha. Ab setter
+  seema-paar purana pool/suchi rakhta hai.
+- **Persona/wake setter kataav:** persona
+  take(2000) aadhi hidayat, wake take(64)
+  kata shabd kabhi bola hi nahi jata. Ab
+  seema-paar purana mulya.
+- **Channel/WhatsApp pehchan kataav:**
+  Discord/Slack channel, WhatsApp phone-id
+  take(64), malik number ank take(20) —
+  kata number kisi aur ka ban sakta tha.
+  Ab seema-paar purana; save ruke toh
+  cursor/pair-code reset bhi nahi.
+- **Feed vishay kataav:** bridge take(160)
+  karke safal bolta, engine zyada/lambe
+  vishay chup-chaap girata. Ab seema-paar
+  saaf mana, setter bhi purana rakhta hai.
+- **Na-bacha jaanch plain fieldon par:**
+  reject-setter wale field Save par wapas
+  padhkar notSaved suchi me naam jodte
+  hain — "Saved" bolkar ruka badlav chup
+  nahi jata. Naya UI text/layout nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0,
+0 error, 885 class. Relay node --check
+saaf; local smoke healthz 200,
+door→poll→ack→reply→lookup 200, bridge
+send→inbox 200, 404 pass (relay agent).
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§441 agle ek-saath
+build me jayenge.
+Bache jaal: kai-IP har-IP-8MB-neeche
+bridge/command eviction, poll-coverage
+round-robin (per-IP cap asal bandh),
+tombstone bheed, Discord/Slack malik-id/
+cursor take(128), library Space naam/
+feed-like key kataav, Jobs HATAO confirm
+(UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
