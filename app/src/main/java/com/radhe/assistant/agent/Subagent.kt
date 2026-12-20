@@ -396,8 +396,14 @@ class DelegateTaskTool(
                 // pehle woh safal natija bankar jata
                 // tha aur main model "ho gaya" bol
                 // deta tha. Kata = adhura.
+                // Natija dikhane ki seema (8000) par
+                // kata saaf jawab bhi adhura hai —
+                // pehle woh pura natija bankar jata
+                // tha aur main model aakhri hissa
+                // dekhe bina "ho gaya" bol sakta tha.
                 val cut = builderCapped ||
-                    result.isAbnormalFinish()
+                    result.isAbnormalFinish() ||
+                    answer.length > MAX_RESULT_CHARS
                 val adhura = result.toolCalls.isNotEmpty() ||
                     cut
                 // Round-seema par adhura ruke toh bhi

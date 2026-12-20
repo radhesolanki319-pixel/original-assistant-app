@@ -2242,6 +2242,28 @@ class SettingsActivity : Activity() {
                     if (wakeSaveFailed) {
                         notSaved.add("wake word")
                     }
+                    // Pakki-likhai wale toggle/skin fail
+                    // par purani haalat wapas aati hai —
+                    // wapas padhkar milao, warna "Saved"
+                    // bolkar na-bacha badlav chup jata
+                    // tha (wake/permissions wala hi jaal,
+                    // in teen par bacha tha).
+                    if (settings.voiceReply != voiceOn) {
+                        notSaved.add("Voice replies")
+                    }
+                    if (settings.backgroundReview != reviewOn) {
+                        notSaved.add("Background learning")
+                    }
+                    // Skin sirf badla ho tabhi milao:
+                    // khaali stored skin par pehla index
+                    // dikhta hai, bina badlav woh milan
+                    // har Save ko jhootha na-bacha bolta.
+                    if (skinIndex != initialSkinIndex &&
+                        settings.skinId !=
+                        Theme.skins[skinIndex].id
+                    ) {
+                        notSaved.add("Skin")
+                    }
                     if (approvalSaveFailed) {
                         notSaved.add("permissions")
                     }
@@ -2305,15 +2327,19 @@ class SettingsActivity : Activity() {
                         } else {
                             wakeOn
                         }
-                        initialVoiceOn = voiceOn
-                        initialReviewOn = reviewOn
+                        initialVoiceOn = settings.voiceReply
+                        initialReviewOn =
+                            settings.backgroundReview
                         initialApprovalOnce =
                             if (approvalSaveFailed) {
                                 settings.approvalOncePerSession
                             } else {
                                 approvalOnce
                             }
-                        initialSkinIndex = skinIndex
+                        initialSkinIndex =
+                            Theme.skins.indexOfFirst {
+                                it.id == settings.skinId
+                            }.takeIf { it >= 0 } ?: 0
                         Toast.makeText(
                             this@SettingsActivity,
                             "Baaki save ho gaya, par yeh nahi " +

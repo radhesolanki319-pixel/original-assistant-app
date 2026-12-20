@@ -2371,6 +2371,30 @@ object SmartMemoryBackup {
             else -> value is String
         }
         if (!typeOk) return false
+        // Power switch sirf jaane-pehchane naam ka:
+        // ajnabi power_on_ key restore se prefs me
+        // bekaar entry aur anumati dabbe me nayi
+        // line (naam me line-break) bana sakti thi,
+        // jabki asal switch aath hi hain.
+        if (key.startsWith("power_on_") &&
+            key.removePrefix("power_on_") !in setOf(
+                "file", "web", "memory", "cron",
+                "photo", "voice", "terminal", "skills"
+            )
+        ) {
+            return false
+        }
+        // Raftaar setter 0.5..1.5 me bandhta hai —
+        // restore 100/Infinity lagakar purana chunav
+        // mita deta tha (reader use 1.5/1.0 padhta).
+        if (key == "voice_speed" && value is Number) {
+            val speed = value.toDouble()
+            if (speed.isNaN() || speed.isInfinite() ||
+                speed < 0.5 || speed > 1.5
+            ) {
+                return false
+            }
+        }
         if (value is String) {
             // Restore SettingsStore setters ko bypass
             // karta hai — unke niyam yahi lagao: khaali
@@ -2402,9 +2426,116 @@ object SmartMemoryBackup {
                 "provider_kind", "jenna_theme",
                 "jenna_mood", "avatar_look",
                 "voice_style" -> 32
+                // Feed dil: likhai 200 kunji x 600
+                // akshar tak ja sakti hai (JSON escape
+                // samet aur bhi) — 32768 wali aam seema
+                // asal badi suchi ko backup se chup-
+                // chaap gira deti thi. Library Space
+                // 50 x (40 naam + rang) seema me hai.
+                "feed_likes" -> 730_000
+                "library_spaces" -> 16_384
                 else -> 32768
             }
             if (value.length > cap) return false
+            // Setter har value trim karke rakhta hai;
+            // restore bina-trim value lagakar model/
+            // pata kharab kar deta tha. Model par
+            // chipke quote wala saaf roop bhi wahi
+            // jo setter rakhta hai.
+            if (value != value.trim()) return false
+            if (key == "model" &&
+                value != com.radhe.assistant.providers
+                    .cleanModelName(value)
+            ) {
+                return false
+            }
+            // Ginati/aakar wale setter-niyam restore
+            // par bhi: MoA 4 se zyada par reader 5va+
+            // chup-chaap girata tha, feed vishay 2 se
+            // zyada ya 2..60 se bahar engine girata
+            // tha — restore wahi kataav wapas lata tha
+            // jo §441 me setter par band hua tha.
+            if (key == "moa_models" &&
+                value.split(',').map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct().size > 4
+            ) {
+                return false
+            }
+            if (key == "feed_topics") {
+                val topics = value.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                if (topics.distinctBy { it.lowercase() }
+                        .size > 2 ||
+                    topics.any { it.length !in 2..60 }
+                ) {
+                    return false
+                }
+            }
+            // Ajnabi andaaz/look restore purana chunav
+            // mitakar default par gira deta tha —
+            // setter ajnabi naam leta hi nahi.
+            if (key == "avatar_look" && value !in setOf(
+                    "classic", "pink", "cool", "warm"
+                )
+            ) {
+                return false
+            }
+            if (key == "voice_style" && value !in setOf(
+                    "warm", "bright", "calm"
+                )
+            ) {
+                return false
+            }
+            // JSON suchi ka aakar likhai wala hi:
+            // kharab/ajnabi aakar restore achhi suchi
+            // kuchal deta tha aur reader use khaali
+            // padhta tha (dil/Space chup-chaap gayab).
+            if (key == "feed_likes" ||
+                key == "library_spaces"
+            ) {
+                val arr = try {
+                    JSONArray(value)
+                } catch (ignored: Throwable) {
+                    return false
+                }
+                if (key == "feed_likes") {
+                    if (arr.length() > 200) return false
+                    val seen = HashSet<String>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.opt(i) as? String
+                            ?: return false
+                        if (item.isBlank() ||
+                            item != item.trim() ||
+                            item.length > 600 ||
+                            !seen.add(item)
+                        ) {
+                            return false
+                        }
+                    }
+                } else {
+                    if (arr.length() > 50) return false
+                    val seen = HashSet<String>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i)
+                            ?: return false
+                        val name = obj.optString("name")
+                        val colour = obj.optString("colour")
+                        if (name.isBlank() ||
+                            name != name.trim() ||
+                            name.length > 40 ||
+                            colour !in setOf(
+                                "", "pvblue", "pvgreen",
+                                "pvwarm", "pvpurple"
+                            ) ||
+                            !seen.add(name.lowercase())
+                        ) {
+                            return false
+                        }
+                    }
+                }
+            }
             // Sirf URL wali key nahi: persona/feed
             // jaisi khuli likhai me chipki key bhi
             // backup (Drive + Downloads) me seedhi

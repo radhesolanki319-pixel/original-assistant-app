@@ -158,7 +158,14 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             return "Sirf ek model (${PromptFence.strip(good[0].first)}) " +
                 "ka jawab aaya:\n" +
                 BoundedRead.takeSafe(good[0].second, MAX_ANSWER_CHARS) +
-                if (good[0].third) {
+                // Dikhane ki seema par kata pura jawab
+                // bhi adhura dikhega — pehle sirf
+                // abnormal-finish par note lagta tha,
+                // 6000 se lamba saaf jawab chup-chaap
+                // kat kar pura lagta tha.
+                if (good[0].third ||
+                    good[0].second.length > MAX_ANSWER_CHARS
+                ) {
                     "\n\n(Yeh jawab beech me kat gaya tha — adhura hai.)"
                 } else {
                     ""
@@ -179,12 +186,18 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             // §440: kata jawab tolne wale ko bhi
             // adhura dikhe — header me nishan,
             // warna kata-note seema par kat jata tha.
+            // Per-model seema par kata saaf jawab bhi
+            // wahi nishan payega, warna tolne wala
+            // aadhi rai ko poori rai samajhta tha.
+            val scrubbed = SecretGuard.scrub(text)
             "--- Model: ${PromptFence.strip(model)}" +
-                (if (cut) " (adhura jawab)" else "") +
+                (if (cut || scrubbed.length > perModelCap) {
+                    " (adhura jawab)"
+                } else {
+                    ""
+                }) +
                 " ---\n" +
-                BoundedRead.takeSafe(
-                    SecretGuard.scrub(text), perModelCap
-                )
+                BoundedRead.takeSafe(scrubbed, perModelCap)
         }
         // Synthesis quota/auth-mare pehle dimag se
         // shuru nahi hogi: collect me woh atka tha,
@@ -232,7 +245,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                         "modelon ki hai.)"
                 )
             }
-            val cutCount = good.count { it.third }
+            val cutCount = good.count {
+                it.third ||
+                    SecretGuard.scrub(it.second).length >
+                    perModelCap
+            }
             if (cutCount > 0) {
                 append(
                     "\n\n($cutCount model ka jawab beech " +
@@ -257,10 +274,20 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             "Modelon ke jawab (antim jod nahi ban paya, kachche jawab " +
                 "hi de rahi hu):\n\n" +
                 BoundedRead.takeSafe(joined, MAX_JOINED_CHARS) +
-                partialNote
+                partialNote +
+                if (joined.length > MAX_JOINED_CHARS) {
+                    "\n\n(Yeh jawab beech me kat gaya tha — adhura hai.)"
+                } else {
+                    ""
+                }
         } else {
             BoundedRead.takeSafe(synthesis, MAX_ANSWER_CHARS) +
-                partialNote
+                partialNote +
+                if (synthesis.length > MAX_ANSWER_CHARS) {
+                    "\n\n(Yeh jawab beech me kat gaya tha — adhura hai.)"
+                } else {
+                    ""
+                }
         }
     }
 

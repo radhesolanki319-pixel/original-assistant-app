@@ -23463,3 +23463,79 @@ build me jayenge.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §444 Do-agent audit jaal 10 (2026-12-20 subah, 09:03 run)
+
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Rate-mana maang kamra taaza:** rate
+  jaanch se pehle peek lastTouch badha
+  deta tha — 429 khaati nakli maang apna
+  kamra eviction se bachati thi. Ab rate
+  se pehle wali peek chhuti nahi; ack/reply
+  rate paar hone par hi touch.
+- **Evict-scan cap tombstone:** nakli kamre
+  120 scan/min kha lete the, lauti sthapit
+  Jenna 429 khati thi. Valid tombstone
+  wala kamra scan-seema se bahar.
+- **Sthapit reply reserve:** reply sub-cap
+  nakli trickle bhar de toh sthapit jawab
+  429 khata tha. Ab sthapit reply sub-cap
+  paar; kul 28, aakhri 4 ack ke hi.
+- **Bridge protected-farm:** kai IP surakshit
+  kamre bhar dein toh lauta sthapit kamra
+  429. Ab tombstone wale ke liye sabse
+  purana bina-sthapit surakshit evict
+  (inFlight kabhi nahi, sthapit bache).
+- **Termux waiting reserve:** nakli waiting
+  socket 64 jagah bhar kar asal SSH ko 503.
+  Bina-sthapit 56, sthapit 64.
+
+Android:
+- **museRelayUrl seema:** akela bina-seema
+  URL setter/reader — ab 2048 paar purana
+  pata, reader asal relay pate par.
+- **Chunav apply() par kho jata tha:**
+  voice/review/proactive/battery/voiceStyle/
+  speed/theme/skin ab pakki likhai par,
+  commit fail toh memory bhi purani.
+- **Settings na-bacha jaanch:** voice/review/
+  skin bhi wapas padhkar milan, maujooda
+  label notSaved me; snapshot stored se.
+- **Backup restore seema setter wali:**
+  moa 4/feed 2 vishay, ajnabi avatar/voice/
+  speed/power-naam restore purana chunav
+  nahi mitayega; feed_likes asal aakar
+  (730k) backup se nahi girega; JSON aakar
+  jaanch; bina-trim/chipka-quote mana.
+- **Display-kata saaf jawab:** MoA/subagent
+  seema par kata jawab ab adhura-note ke
+  saath, pura nahi lagta.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1482 class.
+Relay node --check saaf; local smoke
+healthz/bridge/door-ack-reply/lookup 200
+(relay agent). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§444 agle ek-saath
+build me jayenge.
+Bache jaal: asal-aakar kai-IP farm (fair
+kram hi bachta hai), poll-credit 15s phone
+jaanch, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

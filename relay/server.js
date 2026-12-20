@@ -499,7 +499,7 @@ function clearWaiting(room) {
 // intezaar walo ko turant 503, 280s latke nahi rahenge.
 let evictScans = 0;
 let evictScanWindowAt = 0;
-function evictRoom() {
+function evictRoom(priority) {
   const now = Date.now();
   // §438: kamre bhare hon toh har naya kamra
   // 2048 kamro ka teen-daur scan karata tha —
@@ -510,7 +510,14 @@ function evictRoom() {
     evictScanWindowAt = now;
     evictScans = 0;
   }
-  if (++evictScans > 120) return false;
+  // §444: tombstone wali (sthapit, so kar lauti)
+  // Jenna ka kamra scan-seema se bahar — kai IP
+  // nakli kamra bana-bana kar 120 scan/min kha
+  // lete the, phir asal kamra victim hote hue
+  // bhi 429 khata tha (create-rate chhoot §442
+  // me thi, scan cap me nahi). Tombstone sirf
+  // asal chaabi + sthapit itihaas par milta hai.
+  if (!priority && ++evictScans > 120) return false;
   let victim = null;
   for (const room of rooms.values()) {
     // Waiting/queue wala kamra bhi nahi hat-ta: Jenna
@@ -676,7 +683,9 @@ function roomFor(auth, ip) {
         !!(tomb0 && tomb0.expiresAt > Date.now()))) {
       return { code: 429, error: "Relay bhara hai, thodi der ruko." };
     }
-    if (rooms.size >= MAX_ROOMS && !evictRoom()) {
+    if (rooms.size >= MAX_ROOMS &&
+        !evictRoom(!!(tomb0 &&
+          tomb0.expiresAt > Date.now()))) {
       return { code: 429, error: "Relay bhara hai, thodi der ruko." };
     }
     room = {
@@ -737,7 +746,7 @@ function roomFor(auth, ip) {
 // darwaza band ho sakta tha. Kamra na ho matlab
 // intezaar bacha hi nahi, imaandar 410 wahi hai
 // jo waiter na milne par milta hai.
-function roomPeek(auth) {
+function roomPeek(auth, pure) {
   const m = /^Bearer\s+(.+)$/i.exec(auth || "");
   if (!m || m[1].trim().length < 16 ||
       m[1].trim().length > 256) {
@@ -749,7 +758,14 @@ function roomPeek(auth) {
   if (!room) {
     return { code: 410, error: "Intezaar khatam ho gaya." };
   }
-  room.lastTouch = Date.now();
+  // §444: rate jaanch se pehle wali peek chhuega
+  // nahi — warna 429 khaati nakli maang bhi
+  // kamre ko eviction ke liye taaza rakhti thi
+  // aur purana asal kamra pehle victim banta
+  // tha (§436 wala jaal lookup par band tha,
+  // poll/door/ack/reply par bacha tha). Rate
+  // paar hone par handler khud chhuta hai.
+  if (!pure) room.lastTouch = Date.now();
   return { room };
 }
 
@@ -1145,8 +1161,16 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // ack ke liye bachein. Pehle ack par koi sub-cap
   // nahi tha: 11 IP x 3 trickle saare 32 slot bhar
   // kar asal ack ko 429 dete the.
+  // §444: reply sub-cap (10) nakli trickle bhar
+  // de toh sthapit Jenna ka jawab reserved pool
+  // se bahar reh jata tha (aam pool bhara ho toh
+  // 429, jabki 28 tak jagah ack-reserve ke
+  // hisaab se khaali thi). Sthapit reply sub-cap
+  // paar karega; kul cap phir bhi 28 hai, aakhri
+  // 4 slot ack ke hi rahenge (§440).
   const useReserved = reserved &&
-    (kind !== "reply" || replyReservedReaders < 10) &&
+    (kind !== "reply" || established ||
+      replyReservedReaders < 10) &&
     (established || reservedReaders < 28) &&
     (reservedReadersByIp.get(ip) || 0) <
       MAX_RESERVED_READERS_PER_IP;
@@ -1406,7 +1430,7 @@ function hasBodyFraming(req) {
 
 async function handlePoll(req, res) {
   const ip = clientIp(req);
-  const peeked = roomPeek(req.headers.authorization);
+  const peeked = roomPeek(req.headers.authorization, true);
   const established = !!(peeked.room &&
     (peeked.room.waiting.size > 0 ||
       Date.now() - peeked.room.lastPollAt <
@@ -1605,7 +1629,7 @@ async function handlePoll(req, res) {
 }
 
 async function handleAck(req, res) {
-  const found = roomPeek(req.headers.authorization);
+  const found = roomPeek(req.headers.authorization, true);
   if (!rateAllow(ackTimes, clientIp(req), 600, 6000,
       !!(found.room && found.room.waiting.size > 0))) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -1613,6 +1637,7 @@ async function handleAck(req, res) {
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
+  found.room.lastTouch = Date.now();
   const room = found.room;
   // §399: intezaar hi na ho toh body padhe bina 410 —
   // nakli kamre reserved reader pool slow-body se
@@ -1702,7 +1727,7 @@ async function handleAck(req, res) {
 }
 
 async function handleReply(req, res) {
-  const found = roomPeek(req.headers.authorization);
+  const found = roomPeek(req.headers.authorization, true);
   // Ack aur reply alag bucket: sasta ack flood
   // asal reply ki jagah nahi khayega (§435).
   if (!rateAllow(replyTimes, clientIp(req), 600, 6000,
@@ -1712,6 +1737,7 @@ async function handleReply(req, res) {
   if (!found.room) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
+  found.room.lastTouch = Date.now();
   const room = found.room;
   if (room.waiting.size === 0 &&
       (!room.commands || room.commands.size === 0)) {
@@ -1920,7 +1946,7 @@ function handleCommandLookup(req, res, key) {
 
 async function handleDoor(req, res, url) {
   const ip = clientIp(req);
-  const peeked = roomPeek(req.headers.authorization);
+  const peeked = roomPeek(req.headers.authorization, true);
   if (!rateAllow(doorTimes, ip, 180, 6000,
       !!(peeked.room && roomPolled(peeked.room)))) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -2793,6 +2819,28 @@ function bridgeRoom(req, create) {
                 cand[1].lastTouch <
                   victim[1].lastTouch) {
               victim = cand;
+            }
+          }
+        }
+      }
+      if (!victim) {
+        // §444: tombstone wala (sthapit, evict ho
+        // kar lauta) asal bridge kamra bhi band
+        // ho jata tha jab kai IP har ek 8 ke
+        // neeche surakshit kamre bhar dein —
+        // per-IP wala daur kisi ko chhuta hi nahi
+        // tha. Aise me sabse purana bina-sthapit
+        // surakshit kamra jayega (chalta send
+        // kabhi nahi, §443); sthapit kamre aur
+        // aam naye kamre ka bartav waisa hi.
+        const tombIn = bridgeTombstones.get(hash);
+        if (tombIn && tombIn.expiresAt > now) {
+          const estSet = bridgeEstablishedSet(now);
+          for (const [h, r] of bridgeRooms) {
+            if (r.inFlight || estSet.has(r)) continue;
+            if (!victim ||
+                r.lastTouch < victim[1].lastTouch) {
+              victim = [h, r];
             }
           }
         }
@@ -3802,10 +3850,23 @@ server.on("upgrade", (req, socket, head) => {
         if (!c.destroyed && Date.now() - (c._pongAt || 0) < 45000) { idle = c; break; }
         c.destroy();
       }
+      // §444: waiting kul 64 me aakhri 8 jagah
+      // sthapit kamre ki — nakli SSH waiting
+      // socket (25s latke, churn rate ke andar)
+      // saari 64 jagah bhar kar asal SSH ko phone
+      // offline hote hi 503 de dete the (idle
+      // §437 / paired §439 reserve tha, waiting
+      // par nahi). Predicate wahi: pair hua +
+      // 30 minute purana (tombstone se lauta
+      // phone bhi yahi pehchan rakhta hai).
+      const waitingCap = (room.everPaired &&
+        Date.now() - (room.firstSeen || 0) >
+          1_800_000) ? 64 : 56;
       if (idle) { send101(); pair(idle, socket); }
       else if (room.waiting.length >= 4 ||
         [...termuxRooms.values()].reduce(
-          (n, r) => n + r.waiting.length, 0) >= 64) {
+          (n, r) => n + r.waiting.length, 0) >=
+          waitingCap) {
         // Waiting socket bina seema latkaye ja sakte
         // the — FD/memory bharne par poora relay
         // (pairing+door+tunnel ek hi) gir sakta tha.

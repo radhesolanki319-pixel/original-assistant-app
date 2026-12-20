@@ -198,6 +198,24 @@ class SettingsStore(context: Context) {
         ok
     }
 
+    /** Chunav wali Float setting (awaaz raftaar)
+     *  pakki likhai se — wahi niyam jo upar hai:
+     *  commit fail par memory purani haalat par,
+     *  warna readback safal bolta aur restart par
+     *  purana chunav chup-chaap wapas aata tha. */
+    private fun commitChoiceFloat(
+        key: String, value: Float
+    ): Boolean = synchronized(SHARED_LOCK) {
+        val snap = snapshotPrefs(listOf(key))
+        val ok = try {
+            prefs.edit().putFloat(key, value).commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!ok) restorePrefs(listOf(key), snap)
+        ok
+    }
+
     // Lambe token yaad me bhi — har gateway request par tijori
     // kholna mehnga hai, aur tijori fail ho toh bhi ek hi token
     // is process me chale (Jobs me dikha = gateway wala).
@@ -1075,15 +1093,26 @@ class SettingsStore(context: Context) {
      * toh yahi badlega, stored pata apne aap reset nahi.
      */
     var museRelayUrl: String
+        // Seema paar stored pata (purana bina-seema
+        // save) kata/ajnabi endpoint bankar relay
+        // client tak nahi jayega — asal pata chalega.
         get() = prefs.getString(KEY_MUSE_RELAY_URL, null)
             ?.trim()?.trimEnd('/')
-            ?.takeIf { it.isNotBlank() }
+            ?.takeIf { it.isNotBlank() && it.length <= 2048 }
             ?: "https://jenna-relay.onrender.com"
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit()
-                    .putString(KEY_MUSE_RELAY_URL, value.trim())
-                    .commit()
+            // Baaki URL setteron wali hi seema (2048):
+            // pehle yahi ek bina-seema tha — hadd-bada
+            // pata prefs phula deta tha aur har relay
+            // koshish usi ajnabi pate par jaati thi.
+            // Seema paar par purana pata waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 2048) {
+                synchronized(SHARED_LOCK) {
+                    prefs.edit()
+                        .putString(KEY_MUSE_RELAY_URL, clean)
+                        .commit()
+                }
             }
         }
 
@@ -1768,7 +1797,13 @@ class SettingsStore(context: Context) {
     /** Jawab awaaz me bhi sunao (Phase 9). Default band. */
     var voiceReply: Boolean
         get() = prefs.getBoolean(KEY_VOICE_REPLY, false)
-        set(value) { prefs.edit().putBoolean(KEY_VOICE_REPLY, value).apply() }
+        set(value) {
+            // Pakki likhai: apply() par process turant
+            // mare toh badlav disk tak nahi pahunchta
+            // tha, par screen/Save safal bol chuka
+            // hota tha (avatar/power wala hi niyam).
+            commitSensitiveBoolean(KEY_VOICE_REPLY, value)
+        }
 
     /**
      * Jenna ki awaaz ka andaaz (Voice page): warm/bright/calm.
@@ -1783,7 +1818,10 @@ class SettingsStore(context: Context) {
         set(value) {
             val clean = value.trim().lowercase()
             if (clean in VOICE_STYLES) {
-                prefs.edit().putString(KEY_VOICE_STYLE, clean).apply()
+                // Pakki likhai — readback (page tick)
+                // apply() ki memory par safal bolta tha,
+                // restart par purana andaaz wapas.
+                commitOwnerString(KEY_VOICE_STYLE, clean)
             }
         }
 
@@ -2135,9 +2173,9 @@ class SettingsStore(context: Context) {
         }
         set(value) {
             if (value.isNaN() || value.isInfinite()) return
-            prefs.edit()
-                .putFloat(KEY_VOICE_SPEED, value.coerceIn(0.5f, 1.5f))
-                .apply()
+            commitChoiceFloat(
+                KEY_VOICE_SPEED, value.coerceIn(0.5f, 1.5f)
+            )
         }
 
     /**
@@ -2159,9 +2197,7 @@ class SettingsStore(context: Context) {
             // purana theme waisa hi (§439 niyam).
             val clean = value.trim()
             if (clean.length <= 32) {
-                prefs.edit()
-                    .putString(KEY_JENNA_THEME, clean)
-                    .apply()
+                commitOwnerString(KEY_JENNA_THEME, clean)
             }
         }
 
@@ -2169,7 +2205,7 @@ class SettingsStore(context: Context) {
     var batterySaver: Boolean
         get() = prefs.getBoolean(KEY_BATTERY_SAVER, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_BATTERY_SAVER, value).apply()
+            commitSensitiveBoolean(KEY_BATTERY_SAVER, value)
         }
 
     /**
@@ -2203,7 +2239,7 @@ class SettingsStore(context: Context) {
     var backgroundReview: Boolean
         get() = prefs.getBoolean(KEY_BACKGROUND_REVIEW, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_BACKGROUND_REVIEW, value).apply()
+            commitSensitiveBoolean(KEY_BACKGROUND_REVIEW, value)
         }
 
     /**
@@ -2501,7 +2537,10 @@ class SettingsStore(context: Context) {
     var proactiveMessagesEnabled: Boolean
         get() = prefs.getBoolean(KEY_PROACTIVE_ENABLED, true)
         set(value) {
-            prefs.edit().putBoolean(KEY_PROACTIVE_ENABLED, value).apply()
+            // Band kiya pehle-message apply() kho jaye
+            // toh restart par phir chalu milta tha —
+            // pakki likhai, fail par purani haalat.
+            commitSensitiveBoolean(KEY_PROACTIVE_ENABLED, value)
         }
 
     /** Aakhri baar user ne kab message bheja (pehle-message jaanch). */
@@ -2672,8 +2711,7 @@ class SettingsStore(context: Context) {
             // purani skin waisi hi (§439 niyam).
             val clean = value.trim()
             if (clean.length <= 64) {
-                prefs.edit()
-                    .putString(KEY_SKIN, clean).apply()
+                commitOwnerString(KEY_SKIN, clean)
             }
         }
 
