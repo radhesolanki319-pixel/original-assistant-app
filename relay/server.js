@@ -2791,6 +2791,7 @@ async function handlePairRegister(req, res) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
     }
+    countClaimPerIp();
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   const hash = data && pairCodeHash(data.code);
@@ -2949,9 +2950,33 @@ async function handlePairClaim(req, res) {
   // trickle-reader raasta nahi khulega.
   let claimCounted = rateAllow(claimTimes, ip,
     10, 6000, pairClaimIpEstablished(ip));
-  if (!claimCounted &&
-      ((claimTimes._counts &&
-        claimTimes._counts.get(ip)) || 0) >= 10) {
+  // §466: kul-bhare par ginati sirf asal claim
+  // par lagti thi — nakli/mara code, galat
+  // nonce aur kharab JSON bina per-IP ginati
+  // nikal jate the: ek IP aseemit code-andaaza
+  // + reader-slot kharch kar sakta tha. Ab har
+  // jaanchi hui terminal koshish exempt ginati
+  // me aayegi (kul bucket aage nahi badhega,
+  // §440 wala niyam); reader-cap 429 par nahi
+  // (koshish jaanchi hi nahi gayi).
+  const countClaimPerIp = () => {
+    if (!claimCounted) {
+      rateAllow(claimTimes, ip, 10, 6000, true);
+      claimCounted = true;
+    }
+  };
+  // §466: overflow ginati bhi — suchi 12000
+  // paar ho toh per-IP bhara hone par bhi
+  // body padha jata tha.
+  const claimIpLive =
+    ((claimTimes._counts &&
+      claimTimes._counts.get(ip)) || 0) +
+    (claimTimes._overflow &&
+      claimTimes._overflow.get(ip)
+      ? overflowLive(
+          claimTimes._overflow.get(ip), Date.now())
+      : 0);
+  if (!claimCounted && claimIpLive >= 10) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
   // §451: claim ki pehchan (code) body ke andar
@@ -2964,6 +2989,7 @@ async function handlePairClaim(req, res) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
     }
+    countClaimPerIp();
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
   // Expiry jaanch body ke baad ke samay se — dheere
@@ -2977,6 +3003,7 @@ async function handlePairClaim(req, res) {
     // nakli/mara hai — 429 hi milega, sahi-
     // galat code ka alag sanket nahi banega.
     if (!claimCounted) {
+      countClaimPerIp();
       return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
     }
     return sendJson(res, 404, {
@@ -3012,8 +3039,11 @@ async function handlePairClaim(req, res) {
         (entry.claimNonceHash &&
           entry.claimNonceHash === nonceHash &&
           now - entry.claimedAt < 120_000));
-    if (!asalClaim ||
-        !rateAllow(claimTimes, ip, 10, 6000, true)) {
+    if (!asalClaim) {
+      countClaimPerIp();
+      return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
+    }
+    if (!rateAllow(claimTimes, ip, 10, 6000, true)) {
       return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
     }
     claimCounted = true;
@@ -4158,10 +4188,14 @@ function releasePause(sock, why) {
 // aage badhegi, tokens >= 0 par hi chhootegi.
 // Chhoot sirf "global" wajah ki hai (§456):
 // drain wali pause bachi rehti hai.
-function pauseForGlobalBytes(sock) {
+function pauseForGlobalBytes(sock, releaseAt) {
   if (sock._pauseWhy &&
       sock._pauseWhy.has("global")) return;
   acquirePause(sock, "global");
+  // §466: chhoot seema sthapit ke hisaab se —
+  // bina-sthapit +8MB par chhootta hai,
+  // sthapit -8MB karz tak (neeche wsDecode).
+  const floor = releaseAt || 0;
   const recheck = () => {
     if (sock.destroyed) {
       releasePause(sock, "global");
@@ -4172,19 +4206,21 @@ function pauseForGlobalBytes(sock) {
       globalByteTokens +
         (now - globalByteAt) * 24_000);
     globalByteAt = now;
-    if (globalByteTokens < 0) {
+    if (globalByteTokens < floor) {
       const t = setTimeout(recheck,
-        Math.ceil(-globalByteTokens / 24_000));
+        Math.ceil((floor - globalByteTokens) /
+          24_000));
       if (t.unref) t.unref();
       return;
     }
     releasePause(sock, "global");
   };
   const t = setTimeout(recheck,
-    Math.ceil(-globalByteTokens / 24_000));
+    Math.max(1, Math.ceil(
+      (floor - globalByteTokens) / 24_000)));
   if (t.unref) t.unref();
 }
-function wsDecode(socket, onData, onClose) {
+function wsDecode(socket, onData, onClose, room) {
   // Offset wala khapat (§388): pehle har frame ke
   // baad bacha hissa copy hota tha — ek chunk me
   // 32768 khaali frame quadratic CPU khate the.
@@ -4323,10 +4359,26 @@ function wsDecode(socket, onData, onClose) {
     // §457: karz farsh tak rakho, mitao mat —
     // pause karz ke hisaab se (pauseForGlobalBytes,
     // §456 wajah-set waisa hi).
+    // §466: byte plane par sthapit reserve nahi
+    // tha — nakli self-pair farm (4+ IP, per-IP
+    // 6MB/s) 24MB/s bharav kha kar bucket
+    // -48MB farsh par bandh deta tha, sthapit
+    // SSH ka chhota chunk bhi pause khata tha.
+    // HTTP reserve (§454/§465) wala hi aakar:
+    // bina-sthapit aakhri +8MB chhoo nahi
+    // payega, sthapit -8MB karz tak chalega,
+    // farsh bhi -8MB. Charge-then-pause hai,
+    // isliye seema paar wala chunk aage badhta
+    // hai — 118 socket ek saath reserve me
+    // ~7.5MB tak ghus sakte hain, reserve
+    // isiliye 8MB rakha hai (svikaar kinara).
     globalByteTokens =
-      Math.max(-48_000_000, globalByteTokens);
-    if (globalByteTokens < 0) {
-      pauseForGlobalBytes(socket);
+      Math.max(-8_000_000, globalByteTokens);
+    const byteFloor = room &&
+        termuxEstablished(room)
+      ? -8_000_000 : 8_000_000;
+    if (globalByteTokens < byteFloor) {
+      pauseForGlobalBytes(socket, byteFloor);
     }
     chunks.push(chunk); total += chunk.length;
     // Chhote tukdo ki lambi suchi bhi yaad/CPU khaati
@@ -4818,9 +4870,16 @@ server.on("upgrade", (req, socket, head) => {
             // termuxWritableTotal) — dabav par hi
             // gin-te hain taaki aam behte SSH par
             // kharch na pade.
+            // §466: kul writable budget par bhi
+            // sthapit reserve — slow-reader farm
+            // 40MB bhar de toh sthapit pair band
+            // ho jata tha (pause nahi, kat).
             if (dst.writableLength > 262144 &&
                 termuxWritableTotal() >
-                  TERMUX_WRITABLE_BUDGET) {
+                  (termuxEstablished(room)
+                    ? TERMUX_WRITABLE_BUDGET
+                    : TERMUX_WRITABLE_BUDGET -
+                      8 * 1024 * 1024)) {
               src.destroy(); dst.destroy(); return;
             }
             // §459: pause sirf asal bharav par —
@@ -4846,8 +4905,8 @@ server.on("upgrade", (req, socket, head) => {
           } catch (e) { src.destroy(); dst.destroy(); }
         };
       };
-      wsDecode(a, forward(a, b), () => b.destroy());
-      wsDecode(b, forward(b, a), () => a.destroy());
+      wsDecode(a, forward(a, b), () => b.destroy(), room);
+      wsDecode(b, forward(b, a), () => a.destroy(), room);
       // §459: paired keepalive — drain-pause me
       // phone ka ping padha hi nahi jata tha, isliye
       // server khud har 20s ping bhejta hai; phone

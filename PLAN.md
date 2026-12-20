@@ -24923,3 +24923,77 @@ share-draft, same-URL DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §466 Do-agent audit jaal 5 (2026-12-20 shaam, 20:03 run)
+
+Android 2 + relay 3 jaal band, design/boli/persona achhuta:
+- **exactReplace walk:** recursion + listFiles
+  bina seema ke tha — chauda folder poora array
+  memory me, gehra folder stack overflow, aur
+  listFiles-null (apadhya folder) chup-chaap
+  adhura exact-replace safal bol deta tha, bachi
+  purani file agle backup me wapas chadh jati.
+  Ab heap stack + DirectoryStream ek-ek, scan
+  20k / gehraai 64; seema/apadhya par kataav
+  nahi, fail-closed rukna — collect-pehle kram
+  hai, isliye rukne par us hisse me kuch mitne
+  se pehle rollback hoga. Khaali-folder jaanch
+  bhi stream se (pehla baccha hi kaafi).
+- **VideoTools kata-jawab id-scan:** 2MB se bada
+  create-jawab katkar parse fail hota tha, paisa
+  kata kaam ki id kho jati thi, resume_id dene
+  ko kuch bachta hi nahi tha. Ab textWithTruncation
+  kata-nishan ke saath; create par anchored scan
+  se sirf upar-wali "id" bacha lete hain (nested
+  error.id/model.id nahi uthegi), pending/poll
+  rasta waisa hi. Na mile toh kata-note imaandar
+  wajah, keyRefused jhooth hi — agli key par
+  dohra create nahi. Poll par salvage nahi
+  ({id}-only status khaali dekar ghumata).
+- **Relay pair-claim per-IP ginati:** kul-bhare
+  par ginati sirf asal claim par lagti thi —
+  nakli/mara code, galat nonce, kharab JSON
+  bina per-IP ginati nikal jate the, ek IP
+  aseemit code-andaaza + reader-slot kharch
+  kar sakta tha. Ab har jaanchi terminal
+  koshish exempt ginati me (kul bucket aage
+  nahi badhta); reader-cap 429 par ginati
+  nahi. Early jaanch me overflow ginati bhi.
+- **Relay termux byte-plane sthapit reserve:**
+  nakli self-pair farm 24MB/s bharav kha kar
+  bucket -48MB farsh par bandh deta tha,
+  sthapit SSH ka chhota chunk bhi pause khata
+  tha. Ab HTTP reserve wala hi aakar:
+  bina-sthapit aakhri +8MB chhoo nahi payega,
+  sthapit -8MB karz tak, farsh -8MB.
+  Charge-then-pause kinara svikaar (118 socket
+  ek saath reserve me ~7.5MB tak ghus sakte
+  hain, reserve isiliye 8MB).
+- **Relay kul writable budget reserve:**
+  slow-reader farm 40MB bhar de toh sthapit
+  pair band ho jata tha; ab bina-sthapit
+  seema 32MB, sthapit ko poora 40MB.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1503
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200, nakli claim 10 baar
+404 fir 429 (per-IP ginati kaam karti hai).
+git diff --check saaf. Local commit sirf is kaam
+ki fileon ka, push/APK nahi — §381–§466 agle
+ek-saath build me jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta (phone
+test), acked waiter-global, pong data-kataar
+peeche, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

@@ -4993,30 +4993,113 @@ object SmartMemoryBackup {
                     } else {
                         val doomed = mutableListOf<String>()
                         val dirs = mutableListOf<File>()
-                        fun walk(dir: File, prefix: String) {
-                            val children =
-                                dir.listFiles() ?: return
-                            for (child in children) {
-                                val rel = prefix + "/" +
-                                    child.name
-                                if (java.nio.file.Files
-                                        .isSymbolicLink(
-                                            child.toPath()
-                                        ) || child.isFile
-                                ) {
-                                    if (rel !in keepRels &&
-                                        !isSecretRelPath(rel) &&
-                                        !isBlockedRestoreRel(rel)
-                                    ) {
-                                        doomed.add(rel)
+                        // §466: recursion + listFiles()
+                        // bina seema ke tha — chauda
+                        // folder poora array memory me,
+                        // gehra folder stack overflow,
+                        // aur listFiles-null (apadhya
+                        // folder) chup-chaap adhura
+                        // exact-replace safal bol deta
+                        // tha. Ab heap stack + stream
+                        // ek-ek; seema/apadhya par
+                        // kataav NAHI, fail-closed rukna
+                        // (aadhi filein mitakar "poora"
+                        // bolna galat hoga) — collect-
+                        // pehle kram hai, isliye rukne
+                        // par is hisse me kuch mitne se
+                        // pehle rollback hoga.
+                        var scanned = 0
+                        val stack = ArrayDeque<
+                            Triple<File, String, Int>>()
+                        stack.addLast(
+                            Triple(root, section, 0)
+                        )
+                        while (stack.isNotEmpty()) {
+                            val (dir, prefix, depth) =
+                                stack.removeLast()
+                            if (depth > 64) {
+                                throw IllegalStateException(
+                                    "restore roka gaya — " +
+                                        section +
+                                        " folder hadd se " +
+                                        "gehra hai"
+                                )
+                            }
+                            try {
+                                java.nio.file.Files
+                                    .newDirectoryStream(
+                                        dir.toPath()
+                                    ).use { entries ->
+                                        for (entryPath in
+                                            entries) {
+                                            if (++scanned >
+                                                20_000) {
+                                                throw IllegalStateException(
+                                                    "restore " +
+                                                        "roka " +
+                                                        "gaya — " +
+                                                        section +
+                                                        " me " +
+                                                        "hadd se " +
+                                                        "zyada " +
+                                                        "filein " +
+                                                        "hain"
+                                                )
+                                            }
+                                            val child =
+                                                entryPath
+                                                    .toFile()
+                                            val rel =
+                                                prefix + "/" +
+                                                    child.name
+                                            if (java.nio.file
+                                                    .Files
+                                                    .isSymbolicLink(
+                                                        child
+                                                            .toPath()
+                                                    ) ||
+                                                child.isFile
+                                            ) {
+                                                if (rel !in
+                                                    keepRels &&
+                                                    !isSecretRelPath(
+                                                        rel
+                                                    ) &&
+                                                    !isBlockedRestoreRel(
+                                                        rel
+                                                    )
+                                                ) {
+                                                    doomed.add(
+                                                        rel
+                                                    )
+                                                }
+                                            } else if (child
+                                                    .isDirectory
+                                            ) {
+                                                dirs.add(child)
+                                                stack.addLast(
+                                                    Triple(
+                                                        child,
+                                                        rel,
+                                                        depth + 1
+                                                    )
+                                                )
+                                            }
+                                        }
                                     }
-                                } else if (child.isDirectory) {
-                                    dirs.add(child)
-                                    walk(child, rel)
-                                }
+                            } catch (error:
+                                IllegalStateException) {
+                                throw error
+                            } catch (error: Throwable) {
+                                throw IllegalStateException(
+                                    "restore roka gaya — " +
+                                        section +
+                                        " ka folder padha " +
+                                        "nahi gaya",
+                                    error
+                                )
                             }
                         }
-                        walk(root, section)
                         var count = 0
                         for (rel in doomed) {
                             val target =
@@ -5053,9 +5136,19 @@ object SmartMemoryBackup {
                             it.path.length
                         }) {
                             try {
-                                if (dir.listFiles()
-                                        ?.isEmpty() == true
-                                ) {
+                                // §466: khaali-jaanch ke
+                                // liye poora listFiles
+                                // array nahi — pehla
+                                // baccha hi kaafi hai.
+                                val empty = java.nio.file
+                                    .Files
+                                    .newDirectoryStream(
+                                        dir.toPath()
+                                    ).use { entries ->
+                                        !entries.iterator()
+                                            .hasNext()
+                                    }
+                                if (empty) {
                                     dir.delete()
                                 }
                             } catch (ignored: Throwable) {

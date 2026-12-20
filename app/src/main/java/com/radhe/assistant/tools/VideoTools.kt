@@ -356,8 +356,10 @@ class VideoGenerateTool(
                             .toRequestBody(
                                 "application/json".toMediaType()
                             )
-                        val outcome =
-                            call(base, key, "/videos", body)
+                        val outcome = call(
+                            base, key, "/videos", body,
+                            salvageIdOnTruncation = true
+                        )
                         createdOutcome = outcome
                         jobKey = key
                         if (outcome.json != null ||
@@ -603,7 +605,11 @@ class VideoGenerateTool(
         // ke shabd) — sirf create par isse agli backup
         // key aazmayi jati hai; poll par iska koi istemal
         // nahi, waha key badalna mana hai.
-        val keyRefused: Boolean = false
+        val keyRefused: Boolean = false,
+        // §466: jawab 2MB seema par kata tha —
+        // parse-fail kataav se hai ya kharab
+        // JSON se, yahi farq batata hai.
+        val truncated: Boolean = false
     )
 
     private class DownloadOutcome(
@@ -629,7 +635,13 @@ class VideoGenerateTool(
         apiKey: String,
         path: String,
         body: okhttp3.RequestBody?,
-        timeoutMs: Long? = null
+        timeoutMs: Long? = null,
+        // §466: sirf create par — kata jawab me
+        // id shuru me ho toh bacha lo (neeche).
+        // Poll par nahi: waha id pata hai aur
+        // {id}-only jawab status khaali dekar
+        // deadline tak ghumayega.
+        salvageIdOnTruncation: Boolean = false
     ): CallOutcome {
         // Raasta query se pehle judega, poora
         // endpoint chipka ho toh dohra nahi
@@ -656,7 +668,16 @@ class VideoGenerateTool(
             }
         return try {
             val outcome = httpCall.execute().use { response ->
-                val text = BoundedRead.text(response.body, 2_000_000)
+                // §466: kata-nishan bhi (Transcribe
+                // §460 wala hi jaal) — 2MB se bada
+                // create-jawab katkar parse fail
+                // hota tha, paisa kata kaam ki id
+                // kho jati thi, resume_id dene ko
+                // kuch bachta hi nahi tha.
+                val (text, bodyTruncated) =
+                    BoundedRead.textWithTruncation(
+                        response.body, 2_000_000
+                    )
                 if (!response.isSuccessful) {
                     // Server galti me key ghuma kar aa sakti
                     // hai — rahasya-saaf jaal (tasveer wala hi).
@@ -672,10 +693,86 @@ class VideoGenerateTool(
                             ),
                         keyRefused = isKeyQuotaRefusal(
                             response.code, text
-                        )
+                        ),
+                        truncated = bodyTruncated
                     )
                 } else {
-                    CallOutcome(JSONObject(text))
+                    try {
+                        CallOutcome(
+                            JSONObject(text),
+                            truncated = bodyTruncated
+                        )
+                    } catch (error: Throwable) {
+                        // §466: kata jawab parse nahi
+                        // hoga. Create par id aam
+                        // taur par JSON ke shuru me
+                        // hoti hai — anchored scan
+                        // se sirf upar-wali "id"
+                        // bacha lo (nested error.id/
+                        // model.id galti se nahi
+                        // uthegi); aage ka pending/
+                        // poll/download rasta waisa
+                        // hi chalega. Na mile toh
+                        // kata-note imaandar wajah —
+                        // keyRefused jhooth hi
+                        // rahega, agli key par dohra
+                        // create nahi jayega.
+                        val salvaged = if (
+                            bodyTruncated &&
+                            salvageIdOnTruncation
+                        ) {
+                            Regex(
+                                "^\\s*\\{\\s*\"id\"" +
+                                    "\\s*:\\s*\"" +
+                                    "([A-Za-z0-9]" +
+                                    "[A-Za-z0-9._-]" +
+                                    "{0,127})\""
+                            ).find(text)
+                                ?.groupValues?.get(1)
+                                ?.takeIf { ".." !in it }
+                        } else {
+                            null
+                        }
+                        if (salvaged != null) {
+                            CallOutcome(
+                                JSONObject().put(
+                                    "id", salvaged
+                                ),
+                                truncated = true
+                            )
+                        } else {
+                            CallOutcome(
+                                null,
+                                if (bodyTruncated) {
+                                    "Server ka jawab " +
+                                        "2MB par kata, " +
+                                        "poora nahi " +
+                                        "aaya — kaam " +
+                                        "shuru ho chuka " +
+                                        "ho sakta hai, " +
+                                        "id nahi mili, " +
+                                        "bina jaanche " +
+                                        "dobara video " +
+                                        "mat banao."
+                                } else {
+                                    PromptFence.strip(
+                                        CrashRecorder
+                                            .cleanMessage(
+                                                scrubKey(
+                                                    error
+                                                        .message,
+                                                    apiKey
+                                                )
+                                            )
+                                    ).ifBlank {
+                                        error.javaClass
+                                            .simpleName
+                                    }
+                                },
+                                truncated = bodyTruncated
+                            )
+                        }
+                    }
                 }
             }
             // Jawab aa gaya par turn ruk chuka hai toh
