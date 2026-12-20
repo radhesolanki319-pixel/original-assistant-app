@@ -154,7 +154,8 @@ internal fun secretLike(name: String): Boolean {
     // backup zip me chale jate the.
     val word = Regex(
         "(^|[-_.])(env|secret|secrets|credential|credentials|" +
-            "password|passwd|token|apikey|api_key|private_key|" +
+            "password|passwd|passphrase|passcode|token|apikey|api_key|private_key|" +
+            "seed[-_.]phrase|seedphrase|recovery[-_.]phrase|mnemonic|" +
             "privatekey|keystore|ssh|gnupg|netrc|npmrc|auth|" +
             "cookie|cookies|bearer|jwt|oauth|" +
             "serviceaccount|service-account|" +
@@ -167,19 +168,22 @@ internal fun secretLike(name: String): Boolean {
     // ho toh roko. tokenizer/monkey nahi rukenge
     // (shabd ke baad separator ya naam-ant lazmi).
     val compound = Regex(
-        "(token|secret|password|passwd|credentials|" +
+        "(token|secret|password|passwd|passphrase|mnemonic|credentials|" +
             "apikey|privatekey|masterkey|signingkey|" +
             "encryptionkey)([-_.]|$)"
     )
+    // §483: chaabi-extension ke peeche backup
+    // pratyay (release.jks.bak, upload.p12.old)
+    // endsWith se nikal jata tha — wahi asal
+    // keystore copy backup/Drive par jati thi.
+    val keyExt = Regex(
+        "\\.(key|pem|p12|keystore|ppk|kdbx|jks|p8|" +
+            "pfx|cer|asc|gpg|age)" +
+            "(\\.(bak|old|orig|tmp|copy|save|swp)|~)?$"
+    )
     return word.containsMatchIn(lower) ||
         compound.containsMatchIn(lower) ||
-        lower.endsWith(".key") || lower.endsWith(".pem") ||
-        lower.endsWith(".p12") || lower.endsWith(".keystore") ||
-        lower.endsWith(".ppk") || lower.endsWith(".kdbx") ||
-        // Signing keystore / Apple key: aam naam
-        // (app.jks, signing.p8) pehle nikal jate the.
-        lower.endsWith(".jks") || lower.endsWith(".p8") ||
-        lower.endsWith(".pfx") || lower.endsWith(".cer")
+        keyExt.containsMatchIn(lower)
 }
 
 private const val BACKUP_DIR_REFUSAL =

@@ -26098,3 +26098,65 @@ draft, same-URL DOM pin), widget phone jaanch.
 Jenna brain key/Google login, LAN door faisla, §426
 background-music + §470 file darwaza phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §483 Do-agent audit jaal 7 (2026-12-21 raat, 04:33 run)
+
+Android 4 + relay 3 jaal band, design/boli/persona achhuta:
+- **Secret-naam teeno suchi:** passphrase/seed-phrase/
+  mnemonic MuseDoor darwaze se khule the (list/download/
+  delete), aur release.jks.bak jaisi backup-pratyay wali
+  chaabi copy teeno suchi (MuseDoor, BackupTools,
+  SmartMemoryBackup) se nikal jati thi. Ab teeno me
+  passphrase/passcode/seed-phrase/recovery-phrase/
+  mnemonic + chaabi-extension ke peeche backup pratyay
+  (.bak/.old/.orig/.tmp/.copy/.save/.swp/~) band.
+- **ScreenControl childCount:** chaaro walk me node
+  seema sirf asal node gin-ti thi — null bachon wala
+  vishaal childCount arabon getChild IPC tak loop
+  phasa deta tha. Ab koshish bhi gin-ti hai
+  (seema x4), read me kata nishan waisa hi.
+- **MCP http token:** bahar ke http pate par token/args
+  saaf text me jate — aaj Android cleartext rokta tha
+  (gupt galti), kal cleartext chhoot aayi toh chup-chaap
+  khul jata. isPlainHttpPublic UrlGuard me aaya
+  (JennaTools wahi use karta hai), McpClient.post par
+  mana + mcp_add/remote-tool dabbe me chetaavni.
+  Local http (localhost/.local/private IP) waisa hi.
+- **Relay scan budget:** door evict scan 120/min aur
+  bridge 60/min kul budget nakli-kamra flood (5/2 IP)
+  se bhar kar pehli-baar asal kamra victim hote hue
+  bhi 429 khata tha. Ab 1200/600 per minute (scan
+  <=2048/256 kamre, CPU halka).
+- **Bridge readUpTo saboot:** padha-nishan jawab flush
+  (finish) par lagta tha — client crash/disconnect par
+  bhi message padha gin kar eviction pehle uda sakta
+  tha. Ab saboot client ka agla after_seq (ya ack_seq)
+  hai; aakhri page agle poll tak bina-padha (surakshit
+  taraf), filtering readUpTo use nahi karti isliye
+  client ko farak nahi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 1513 class, sirf purani warning.
+Relay node --check saaf; smoke healthz 200, bina-chaabi
+bridge 401. git diff --check saaf. Local commit sirf is
+kaam ki fileon ka, push/APK nahi — §381–§483 agle
+ek-saath build me jayenge.
+Bache jaal: enrich scan poori-chat String OOM (chunked
+scan lagega, chat badhne par cliff), Drive backup
+orphan tmp, sasta-chhoot aggregate bucket (tier baant
+lagega), chhote jawab writable-stock (socket-dar
+ginati), bridge pehli-baar kamra fair-share eviction
+(sab surakshit hon toh), subagent cancel ensureActive,
+JSON teh bache site, SessionStore poora-content load,
+Anthropic cache-write premium, Jobs HATAO confirm
+(UI, user-guide), ScreenControl do-exact-label (phone
+proof), update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle), user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426
+background-music + §470 file darwaza phone proof.
+'Sab chalta hai' proof se pehle nahi.

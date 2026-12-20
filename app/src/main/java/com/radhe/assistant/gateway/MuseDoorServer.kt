@@ -3444,13 +3444,21 @@ object MuseDoorServer {
     )
     private val SECRET_NAME = Regex(
         "(?i)(key|token|secret|password|passwd|credential" +
-            "|\\.env|keystore|\\.pem|\\.key$|auth\\." +
+            // §483: passphrase/seed-phrase/mnemonic
+            // pehle darwaze se khule the — seed shabd
+            // saade shabd hain, content-scrub bhi
+            // nahi pakadta. BackupTools wali suchi.
+            "|passphrase|passcode|mnemonic" +
+            "|seed[-_ ]?phrase|recovery[-_ ]?phrase" +
+            "|\\.env|keystore|auth\\." +
             // §473: asal keystore file ke aam naam
             // (release.jks, upload.p12...) "keystore"
             // shabd bina aate hain — BackupTools wali
             // hi suchi, warna chaabi download/delete
-            // ho jati thi.
-            "|\\.(jks|p12|pfx|p8|ppk|kdbx|keystore)$" +
+            // ho jati thi. §483: peeche backup
+            // pratyay (release.jks.bak) bhi band.
+            "|\\.(jks|p12|pfx|p8|ppk|kdbx|keystore|pem|key|cer|asc|gpg|age)" +
+            "(\\.(bak|old|orig|tmp|copy|save|swp)|~)?$" +
             "|cookie|session\\.|id_rsa|id_ed25519" +
             "|^pass\\.|^env\\.)"
     )

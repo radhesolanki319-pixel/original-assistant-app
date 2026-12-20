@@ -2313,12 +2313,14 @@ object SmartMemoryBackup {
         ) {
             return true
         }
-        if (name.endsWith(".key") || name.endsWith(".pem") ||
-            name.endsWith(".p12") ||
-            name.endsWith(".keystore") ||
-            name.endsWith(".ppk") || name.endsWith(".kdbx") ||
-            name.endsWith(".jks") || name.endsWith(".p8") ||
-            name.endsWith(".pfx")
+        // §483: backup pratyay wali chaabi copy
+        // (release.jks.bak) endsWith se nikal
+        // jati thi — BackupTools wala hi jaal.
+        if (Regex(
+                "\\.(key|pem|p12|keystore|ppk|kdbx|" +
+                    "jks|p8|pfx|cer|asc|gpg|age)" +
+                    "(\\.(bak|old|orig|tmp|copy|save|swp)|~)?$"
+            ).containsMatchIn(name)
         ) {
             return true
         }
@@ -2342,7 +2344,10 @@ object SmartMemoryBackup {
             "keystore", "service-account",
             "service_account", "serviceaccount", "oauth",
             "auth.", "cookie", "session.", ".netrc",
-            "passphrase", "bearer", "authorization",
+            "passphrase", "passcode", "bearer", "authorization",
+            "seed-phrase", "seed_phrase", "seedphrase",
+            "seed phrase", "recovery-phrase",
+            "recovery_phrase", "recoveryphrase",
             "mnemonic", ".gnupg", "wallet", "signing",
             "refresh_token", "refresh-token"
         ).any { it in lower } ||

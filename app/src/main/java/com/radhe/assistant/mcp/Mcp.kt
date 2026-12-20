@@ -1085,6 +1085,21 @@ class McpClient(
 
     private fun post(body: String): String {
         checkActive()
+        // §483: bahar ka http pata — token/args saaf
+        // text me jate. Aaj Android cleartext rokta
+        // hai (gupt galti milti thi), par kal local-
+        // provider ke liye cleartext chhoot aayi toh
+        // yeh chup-chaap khul jata. Cloud worker
+        // wala hi niyam: http sirf local pate par.
+        if (UrlGuard.isPlainHttpPublic(url)) {
+            throw IllegalStateException(
+                "MCP server ka pata http hai aur bahar " +
+                    "ka hai — token aur args saaf text " +
+                    "me jayenge, isliye nahi bheja. " +
+                    "https wala pata dalo (ghar ke " +
+                    "local pate par http chal sakta hai)."
+            )
+        }
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/event-stream")
@@ -1459,6 +1474,13 @@ class McpRemoteTool(
             "Server ke anusaar yeh tool: " +
             mcpDialogLine(spec.description.take(500))
                 .ifBlank { "(varnan nahi diya)" } +
+            (if (UrlGuard.isPlainHttpPublic(server.url)) {
+                "\nDhyaan: server ka pata http hai aur " +
+                    "bahar ka hai — token/args saaf text " +
+                    "me jayenge, isliye tool nahi chalega."
+            } else {
+                ""
+            }) +
             "\n\nArgs bahar jayenge (decode karke, " +
             "asal mulya):\n\n" +
             mcpArgsDisplay(argsJson).first
@@ -1636,11 +1658,19 @@ class McpAddTool(context: Context) : Tool {
         } else {
             ""
         }
+        val httpNote = if (UrlGuard.isPlainHttpPublic(url)) {
+            " Dhyaan: yeh pata http hai aur bahar ka " +
+                "hai — token/args saaf text me jayenge, " +
+                "isliye server nahi judega. https wala " +
+                "pata dalo (local pate par http chalega)."
+        } else {
+            ""
+        }
         return corruptNote +
             "MCP server '${mcpDialogLine(name)}' " +
             "(${mcpDialogLine(url)}) jodu? Uske tools " +
             "agent chala sakega (har call par anumati lagegi)." +
-            tokenNote
+            tokenNote + httpNote
     }
 
     /** Scheme + host + asal port ek hai kya (token ka ghar). */

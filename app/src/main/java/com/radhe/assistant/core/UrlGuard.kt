@@ -37,6 +37,44 @@ object UrlGuard {
     }
 
     /**
+     * Pata http hai aur host bahar ka hai kya (§483,
+     * JennaTools se yaha aaya taaki MCP bhi wahi
+     * jaal use kare). http sirf asal local pate par
+     * chalega: localhost, .local naam, ya private
+     * IP ka seedha number wala roop. Naam resolve
+     * karke nahi jaanchte — bahar ka naam kal ko
+     * private pate par ghum sakta hai (rebinding).
+     * Samajh na aaye toh bahar ka maano.
+     */
+    fun isPlainHttpPublic(base: String): Boolean {
+        val parsed = try {
+            URI(base.trim())
+        } catch (ignored: Throwable) {
+            return false
+        }
+        if (!parsed.scheme.equals("http", ignoreCase = true)) {
+            return false
+        }
+        val host = parsed.host?.lowercase(Locale.US)
+            ?.trimEnd('.').orEmpty()
+        if (host.isBlank()) return true
+        if (host == "localhost" || host.endsWith(".local")) {
+            return false
+        }
+        val isIpLiteral = host.matches(
+            Regex("[0-9]+(\\.[0-9]+){3}")
+        ) || host.contains(":")
+        if (!isIpLiteral) return true
+        return try {
+            !isPrivateAddress(
+                InetAddress.getByName(host)
+            )
+        } catch (ignored: Throwable) {
+            true
+        }
+    }
+
+    /**
      * Host ghar/local network ka hai kya — naam resolve karke.
      * Resolve hi na ho toh surakshit taraf: private maano.
      */

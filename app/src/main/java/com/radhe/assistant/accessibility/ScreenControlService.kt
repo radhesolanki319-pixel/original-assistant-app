@@ -406,6 +406,11 @@ class ScreenControlService : AccessibilityService() {
             .append(rootBounds.right).append(',')
             .append(rootBounds.bottom).append(';')
         var seen = 0
+        // §483: getChild koshish bhi gino — null
+        // bachon wala vishaal childCount seen
+        // badhata hi nahi tha, loop arabon IPC
+        // tak phasa rehta tha.
+        var attempts = 0
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (seen >= MAX_SEARCH_NODES ||
                 depth > MAX_DEPTH
@@ -422,7 +427,9 @@ class ScreenControlService : AccessibilityService() {
                     .append(';')
             }
             for (i in 0 until node.childCount) {
-                if (seen >= MAX_SEARCH_NODES) break
+                if (seen >= MAX_SEARCH_NODES ||
+                    ++attempts > MAX_SEARCH_NODES * 4
+                ) break
                 val child = try {
                     node.getChild(i)
                 } catch (ignored: Throwable) {
@@ -544,6 +551,7 @@ class ScreenControlService : AccessibilityService() {
             // kuch chhoota ho: seema theek ant par puri
             // ho aur aage kuch bacha hi na ho toh nahi.
             var kata = false
+            var attempts = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 if (seen >= MAX_NODES || lines.size >= MAX_LINES ||
                     depth > MAX_DEPTH
@@ -655,7 +663,8 @@ class ScreenControlService : AccessibilityService() {
                     // chalta rehta tha (lakhon bache =
                     // thread phasa, seema bekaar).
                     if (seen >= MAX_NODES ||
-                        lines.size >= MAX_LINES
+                        lines.size >= MAX_LINES ||
+                        ++attempts > MAX_NODES * 4
                     ) {
                         // Bache hue bhai-behen bina padhe
                         // chhoote — kata nishan lagega.
@@ -861,6 +870,7 @@ class ScreenControlService : AccessibilityService() {
             val idOnlyFound =
                 mutableListOf<AccessibilityNodeInfo>()
             var seen = 0
+            var attempts = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 // Badi/gehri screen par bina seema khoj thread
                 // phasa sakti thi — node + gehraai seema-band.
@@ -965,7 +975,9 @@ class ScreenControlService : AccessibilityService() {
                     }
                 }
                 for (i in 0 until node.childCount) {
-                    if (seen >= MAX_SEARCH_NODES) break
+                    if (seen >= MAX_SEARCH_NODES ||
+                        ++attempts > MAX_SEARCH_NODES * 4
+                    ) break
                     val child = try {
                         node.getChild(i)
                     } catch (ignored: Throwable) {
@@ -1521,6 +1533,7 @@ class ScreenControlService : AccessibilityService() {
             }
             var scrollable: AccessibilityNodeInfo? = null
             var seen = 0
+            var attempts = 0
             fun walk(node: AccessibilityNodeInfo, depth: Int) {
                 if (scrollable != null || seen >= MAX_SEARCH_NODES ||
                     depth > MAX_DEPTH
@@ -1540,7 +1553,8 @@ class ScreenControlService : AccessibilityService() {
                 }
                 for (i in 0 until node.childCount) {
                     if (scrollable != null ||
-                        seen >= MAX_SEARCH_NODES
+                        seen >= MAX_SEARCH_NODES ||
+                        ++attempts > MAX_SEARCH_NODES * 4
                     ) break
                     val child = try {
                         node.getChild(i)

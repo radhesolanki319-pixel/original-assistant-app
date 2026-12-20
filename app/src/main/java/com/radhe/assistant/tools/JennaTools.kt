@@ -845,33 +845,9 @@ class JennaTools(context: Context) {
      * private pate par ghum sakta hai (rebinding), aur
      * ulta bhi. Samajh na aaye toh bahar ka maano.
      */
-    private fun isPlainHttpPublic(base: String): Boolean {
-        val parsed = try {
-            java.net.URI(base.trim())
-        } catch (ignored: Throwable) {
-            return false
-        }
-        if (!parsed.scheme.equals("http", ignoreCase = true)) {
-            return false
-        }
-        val host = parsed.host?.lowercase(Locale.US)
-            ?.trimEnd('.').orEmpty()
-        if (host.isBlank()) return true
-        if (host == "localhost" || host.endsWith(".local")) {
-            return false
-        }
-        val isIpLiteral = host.matches(
-            Regex("[0-9]+(\\.[0-9]+){3}")
-        ) || host.contains(":")
-        if (!isIpLiteral) return true
-        return try {
-            !com.radhe.assistant.core.UrlGuard.isPrivateAddress(
-                java.net.InetAddress.getByName(host)
-            )
-        } catch (ignored: Throwable) {
-            true
-        }
-    }
+    private fun isPlainHttpPublic(base: String): Boolean =
+        com.radhe.assistant.core.UrlGuard
+            .isPlainHttpPublic(base)
 
     private fun hmacHex(secret: String, data: String): String {
         val mac = Mac.getInstance("HmacSHA256")

@@ -831,7 +831,12 @@ function evictRoom(priority) {
   // bhi 429 khata tha (create-rate chhoot §442
   // me thi, scan cap me nahi). Tombstone sirf
   // asal chaabi + sthapit itihaas par milta hai.
-  if (!priority && ++evictScans > 120) return false;
+  // §483: 120/min kul budget 5 IP ke nakli
+  // kamra-flood se bhar jata tha aur pehli-baar
+  // asal Jenna victim hote hue bhi 429 khati
+  // thi. Scan <=2048 kamre, 1200/min bhi CPU
+  // me halka hai.
+  if (!priority && ++evictScans > 1200) return false;
   let victim = null;
   for (const room of rooms.values()) {
     // Waiting/queue wala kamra bhi nahi hat-ta: Jenna
@@ -4134,8 +4139,12 @@ function bridgeRoom(req, create) {
         const tombScan = bridgeTombstones.get(hash);
         const tombLive = tombScan &&
           tombScan.expiresAt > scanNow;
+        // §483: 60/min kul budget 2 IP ke flood
+        // se bhar kar pehli-baar kamra band kar
+        // deta tha; scan <=256 kamre, 600/min
+        // bhi halka hai.
         if (!tombLive &&
-            ++bridgeEvictScans > 60) {
+            ++bridgeEvictScans > 600) {
           return { code: 429,
             error: "Bridge bhara hai, thodi der ruko." };
         }
@@ -4560,27 +4569,27 @@ function handleBridgeInbox(req, res, url) {
   // tha. Nishan tabhi badhe jab after_seq
   // nishan ke peeche/barabar ho (aam paging:
   // pehla page 0 se, agla pichhle top se).
-  let markTop = 0;
-  if (found.room && msgs.length && since === 0 &&
-      afterSeq <= (found.room.readUpTo[to] || 0)) {
-    markTop = Math.max(...msgs.map((m) => m.seq));
+  // §483: padha-nishan ka saboot client ka agla
+  // after_seq (ya ack_seq) hai — jawab flush
+  // hona (finish) sirf kernel/CF tak pahunchna
+  // tha, client crash/disconnect par bhi
+  // message padha gin kar eviction pehle use
+  // uda sakta tha. Aakhri page agle poll tak
+  // bina-padha rahega (surakshit taraf);
+  // filtering readUpTo use hi nahi karti,
+  // client ko koi farak nahi dikhega.
+  if (found.room && since === 0) {
+    const ackSeq = Math.max(0,
+      Number(url.searchParams.get("ack_seq")) || 0);
+    const proof = Math.max(afterSeq, ackSeq);
+    if (proof > (found.room.readUpTo[to] || 0)) {
+      found.room.readUpTo[to] =
+        Math.min(proof, found.room.seq);
+    }
   }
   sendJson(res, 200, { ok: true,
     messages: msgs.map(
       ({ storedAt, bytes, truncated, fullHash, ...m }) => m) });
-  // §445: padha-nishan jawab flush hone ke baad
-  // hi lagega — pehle jawab raaste me kat jaye
-  // toh bhi message padha gin liya jata tha aur
-  // eviction use kho sakta tha.
-  if (found.room &&
-      markTop > (found.room.readUpTo[to] || 0)) {
-    const room = found.room;
-    res.once("finish", () => {
-      if (markTop > (room.readUpTo[to] || 0)) {
-        room.readUpTo[to] = markTop;
-      }
-    });
-  }
   return;
 }
 function handleBridgeMessage(req, res, msgId) {
