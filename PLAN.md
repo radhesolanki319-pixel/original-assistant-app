@@ -23325,3 +23325,89 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §442 Do-agent audit jaal 11 (2026-12-20 subah, 07:33 run)
+
+Relay (5) + Android (6) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Kai-IP eviction fair kram:** 9 IP x
+  7.9MB asal bina-padha message/done natija
+  uda sakte the (8MB threshold ke neeche).
+  Ab command: bina-sthapit kamra, sabse
+  bada IP-hissa, purani expiry; bridge:
+  padha, bina-padha bina-sthapit, bina-padha
+  sthapit tier, har tier me bada hissa
+  pehle. Sweeper ka oldest-only bypass hata,
+  settled-room eviction par bhi wahi kram.
+- **Poll-coverage round-robin:** per-IP cap
+  sirf ek-saath bandhta tha; poll kat-kat
+  kar ek IP sainkadon sthapit kamre bana
+  sakta tha. Ab credit tabhi jab poll 15s
+  tika rahe (asal 25s hold); ek IP ke
+  adhiktam ~12 kamre sthapit.
+- **Tombstone bheed:** dono tombstone par
+  fair kram, per-IP 4, mari entry pehle;
+  tombstone wala kamra/phone kul rate se
+  bahar (per-IP waisa hi) — flood lauti
+  asal Jenna ko 429 nahi dega.
+- **Sajha bucket sustained-zahar:** bucket
+  map bhara ho toh purani entry hata kar
+  naye IP ko apna bucket (HTTP+WS, rate
+  overflow map bhi) — badla pata lagatar
+  429/SSH-kat nahi khayega.
+- **Pairing pool bheed:** kul bhara ho toh
+  sabse zyada pairing wale IP ki 60s-purani
+  bina-claim entry hata kar jagah; claimed
+  grace kabhi nahi.
+
+Android:
+- **Discord/Slack malik-id/cursor:** take(128)
+  hata — seema-paar kata malik/cursor save
+  nahi, purana waisa hi, pairing safal nahi.
+- **Library Space naam / feed-like key:**
+  writer seema-paar false/null, reader kata
+  naam/kunji padhta hi nahi; ajnabi rang
+  page tak nahi.
+- **ChatGPT login pehchan:** client/host/
+  subject/model kata save band, seema-paar
+  poora save tijori se pehle rukta hai;
+  email seema 254.
+- **Google login pehchan:** kata email aur
+  seedha putString provider/model seema
+  bypass band; seema-paar/khaali par save
+  rukta hai, purana login achhuta.
+- **Proactive nishan:** take(64) se tarah
+  gir kar dohra pehla-message band; setter
+  purana, mark seema-paar false, reader
+  4096 bandhi seema me poora padhta hai.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1482 class.
+Relay node --check saaf; local smoke
+healthz 200, door-poll-ack-reply-lookup
+200, bridge send-inbox 200 pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§442 agle ek-saath
+build me jayenge.
+Bache jaal: asal-aakar kai-IP farm (fair
+kram hi bachta hai), bridge sthapit sirf
+firstMsg-umar, poll-credit 15s phone
+jaanch, jennaTheme/mood/skin setter take,
+Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone
+proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

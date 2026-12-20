@@ -114,7 +114,10 @@ object ProactiveMessages {
     private val KNOWN_KINDS = setOf("subah", "yaad", "raat")
 
     internal fun parseKinds(raw: String): Set<String> =
-        raw.take(64).split(",")
+        // 64 par kata nishan aage wala tarah gira
+        // deta tha (dohra pehle-message) — bandhi
+        // par badi seema me poora nishan padho.
+        raw.take(4096).split(",")
             .map { it.trim() }
             .filter { it in KNOWN_KINDS }
             .toSet()

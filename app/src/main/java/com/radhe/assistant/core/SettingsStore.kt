@@ -1438,9 +1438,13 @@ class SettingsStore(context: Context) {
     var discordOwnerId: String
         get() = prefs.getString(KEY_DISCORD_OWNER, "") ?: ""
         set(value) {
-            commitOwnerString(
-                KEY_DISCORD_OWNER, value.trim().take(128)
-            )
+            // Kata malik-id kisi aur ka ban sakta tha
+            // (§441 channel wala niyam) — seema paar
+            // purana malik waisa hi, kata save nahi.
+            val clean = value.trim()
+            if (clean.length <= 128) {
+                commitOwnerString(KEY_DISCORD_OWNER, clean)
+            }
         }
 
     /** Aakhri padha message id — dohra jawab na jaye. */
@@ -1450,7 +1454,14 @@ class SettingsStore(context: Context) {
             // commit, apply nahi: cursor turn se pehle
             // started-nishan hai; process mare toh bhi
             // wahi message dohra turn nahi chalega.
-            prefs.edit().putString(KEY_DISCORD_LAST, value.trim().take(128)).commit()
+            // Kata cursor galat message ka nishan hai —
+            // seema paar purana cursor waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 128) {
+                prefs.edit()
+                    .putString(KEY_DISCORD_LAST, clean)
+                    .commit()
+            }
         }
 
     /**
@@ -1510,10 +1521,11 @@ class SettingsStore(context: Context) {
         code: String, ownerId: String
     ): Boolean = synchronized(SHARED_LOCK) {
         try {
-            val cleanOwner = ownerId.trim().take(128)
+            val cleanOwner = ownerId.trim()
             when {
                 token.isBlank() || code.isBlank() ||
-                    cleanOwner.isBlank() -> false
+                    cleanOwner.isBlank() ||
+                    cleanOwner.length > 128 -> false
                 vault.get(KeyVault.SLOT_DISCORD) !=
                     token -> false
                 discordChannelId != channel -> false
@@ -1634,17 +1646,26 @@ class SettingsStore(context: Context) {
     var slackOwnerId: String
         get() = prefs.getString(KEY_SLACK_OWNER, "") ?: ""
         set(value) {
-            commitOwnerString(
-                KEY_SLACK_OWNER, value.trim().take(128)
-            )
+            // Discord wala hi niyam: kata malik-id
+            // save nahi, seema paar purana waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 128) {
+                commitOwnerString(KEY_SLACK_OWNER, clean)
+            }
         }
 
     /** Aakhri padhe message ka ts — dohra jawab na jaye. */
     var slackLastTs: String
         get() = prefs.getString(KEY_SLACK_LAST, "") ?: ""
         set(value) {
-            // Discord wala hi niyam: commit, apply nahi.
-            prefs.edit().putString(KEY_SLACK_LAST, value.trim().take(128)).commit()
+            // Discord wala hi niyam: commit, apply nahi;
+            // kata ts save nahi, purana cursor waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 128) {
+                prefs.edit()
+                    .putString(KEY_SLACK_LAST, clean)
+                    .commit()
+            }
         }
 
     /** Discord wala hi nishan — khaali channel ka pehla
@@ -1695,10 +1716,11 @@ class SettingsStore(context: Context) {
         code: String, ownerId: String
     ): Boolean = synchronized(SHARED_LOCK) {
         try {
-            val cleanOwner = ownerId.trim().take(128)
+            val cleanOwner = ownerId.trim()
             when {
                 token.isBlank() || code.isBlank() ||
-                    cleanOwner.isBlank() -> false
+                    cleanOwner.isBlank() ||
+                    cleanOwner.length > 128 -> false
                 vault.get(KeyVault.SLOT_SLACK) !=
                     token -> false
                 slackChannelId != channel -> false
@@ -1910,10 +1932,15 @@ class SettingsStore(context: Context) {
             val kept = ArrayDeque<String>()
             var i = arr.length() - 1
             while (i >= 0 && kept.size < 200) {
-                val item = BoundedRead.takeSafe(
-                    arr.optString(i).trim(), 600
-                )
-                if (item.isNotBlank()) kept.addFirst(item)
+                // Kata kunji dusre card se takra sakti
+                // thi (sajha aage-ka hissa) — seema paar
+                // wali kunji padho hi mat, kaato mat.
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank() &&
+                    item.length <= 600
+                ) {
+                    kept.addFirst(item)
+                }
                 i--
             }
             kept.toList()
@@ -1943,8 +1970,8 @@ class SettingsStore(context: Context) {
         key: String
     ): List<String>? {
         return try {
-        val clean = key.trim().take(600)
-        if (clean.isBlank() ||
+        val clean = key.trim()
+        if (clean.isBlank() || clean.length > 600 ||
             SecretGuard.looksSecret(clean)
         ) {
             null
@@ -2001,13 +2028,19 @@ class SettingsStore(context: Context) {
             (0 until minOf(arr.length(), 500)).mapNotNull { i ->
                 val obj = arr.optJSONObject(i)
                     ?: return@mapNotNull null
-                val name = BoundedRead.takeSafe(
-                    obj.optString("name").trim(), 40
-                )
-                val colour = BoundedRead.takeSafe(
-                    obj.optString("colour").trim(), 32
-                )
-                if (name.isBlank()) null else name to colour
+                // Kata naam dusre Space se takra sakta
+                // tha — seema paar wala Space padho hi
+                // mat. Ajnabi/kata rang bhi page tak
+                // nahi jayega, khaali rang chalega.
+                val name = obj.optString("name").trim()
+                val colour = obj.optString("colour")
+                    .trim().takeIf { it in SPACE_COLOURS }
+                    .orEmpty()
+                if (name.isBlank() || name.length > 40) {
+                    null
+                } else {
+                    name to colour
+                }
             }.take(50)
         }
     } catch (ignored: Throwable) {
@@ -2037,7 +2070,7 @@ class SettingsStore(context: Context) {
     ): Boolean {
         return try {
             val clean = name.replace(Regex("\\s+"), " ")
-                .trim().take(40)
+                .trim()
             val cleanColour = colour.trim()
             val loaded = librarySpacesOrNull()
             if (loaded == null &&
@@ -2058,7 +2091,7 @@ class SettingsStore(context: Context) {
                 )
             }
             val existing = loaded ?: emptyList()
-            if (clean.isBlank() ||
+            if (clean.isBlank() || clean.length > 40 ||
                 cleanColour !in SPACE_COLOURS ||
                 SecretGuard.looksSecret(clean) ||
                 existing.any {
@@ -2478,9 +2511,14 @@ class SettingsStore(context: Context) {
     var proactiveKindsToday: String
         get() = prefs.getString(KEY_PROACTIVE_KINDS, "") ?: ""
         set(value) {
-            prefs.edit().putString(
-                KEY_PROACTIVE_KINDS, value.take(64)
-            ).apply()
+            // Kata nishan ek tarah gira deta tha —
+            // wahi pehle-message dohra ja sakta tha.
+            // Seema paar purana nishan waisa hi.
+            if (value.length <= 64) {
+                prefs.edit().putString(
+                    KEY_PROACTIVE_KINDS, value
+                ).apply()
+            }
         }
 
     var proactiveLastAt: Long
@@ -2499,12 +2537,16 @@ class SettingsStore(context: Context) {
     fun markProactiveSent(
         day: Int, kinds: String, lastAt: Long
     ): Boolean = synchronized(SHARED_LOCK) {
+        // Kata nishan safal bolkar ek tarah gira
+        // deta tha (dohra pehle-message) — seema
+        // paar aadha nishan hi nahi lagega.
+        if (kinds.length > 64) {
+            return@synchronized false
+        }
         try {
             prefs.edit()
                 .putInt(KEY_PROACTIVE_DAY, day)
-                .putString(
-                    KEY_PROACTIVE_KINDS, kinds.take(64)
-                )
+                .putString(KEY_PROACTIVE_KINDS, kinds)
                 .putLong(KEY_PROACTIVE_LAST_AT, lastAt)
                 .commit()
         } catch (ignored: Throwable) {
@@ -2895,7 +2937,22 @@ class SettingsStore(context: Context) {
         var vaultChanged = false
         try {
             val clean = refreshToken.trim()
-            if (clean.isBlank()) return@synchronized false
+            val cleanEmail = email.trim()
+            val cleanBase = baseUrl.trim()
+            val cleanDefault = defaultModel.trim()
+            // Kata email galat account dikhata tha aur
+            // seedha putString provider/model ki §439
+            // seema bypass karta tha — seema paar poora
+            // save ruke, purana login waisa hi.
+            if (clean.isBlank() ||
+                cleanEmail.length > 254 ||
+                cleanBase.isBlank() ||
+                cleanBase.length > 2048 ||
+                cleanDefault.isBlank() ||
+                cleanDefault.length > 256
+            ) {
+                return@synchronized false
+            }
             val oldToken = vault.get(KeyVault.SLOT_GOOGLE_LOGIN)
             vaultOldToken = oldToken
             vaultChanged = true
@@ -2917,20 +2974,19 @@ class SettingsStore(context: Context) {
             // badal jata tha.
             val currentModel = cleanGeminiModelName(model)
             val editor = prefs.edit()
-                .putString(KEY_PROVIDER_URL, baseUrl)
+                .putString(KEY_PROVIDER_URL, cleanBase)
                 .putString(
                     KEY_PROVIDER_KIND,
                     ProviderKind.GOOGLE_LOGIN.id
                 )
                 .putString(
-                    KEY_GOOGLE_LOGIN_EMAIL,
-                    email.trim().take(128)
+                    KEY_GOOGLE_LOGIN_EMAIL, cleanEmail
                 )
             if (!currentModel.startsWith(
                     "gemini", ignoreCase = true
                 ) || currentModel.any { it.isWhitespace() }
             ) {
-                editor.putString(KEY_MODEL, defaultModel)
+                editor.putString(KEY_MODEL, cleanDefault)
             } else if (currentModel != model) {
                 editor.putString(KEY_MODEL, currentModel)
             }
@@ -3058,7 +3114,23 @@ class SettingsStore(context: Context) {
         try {
             val clean = refreshToken.trim()
             val cleanClient = clientId.trim()
-            if (clean.isBlank() || cleanClient.isBlank()) {
+            val cleanHost = hostId.trim()
+            val cleanEmail = email.trim()
+            val cleanSubject = subject.trim()
+            val cleanModelEarly = com.radhe.assistant
+                .providers.cleanModelName(model)
+            // Kata client/host/subject/model pehchan
+            // tod deta tha (refresh par account-milan
+            // fail, ya galat model) aur kata email
+            // galat account dikhata tha — seema paar
+            // poora save ruke, purana login waisa hi.
+            if (clean.isBlank() || cleanClient.isBlank() ||
+                cleanClient.length > 256 ||
+                cleanHost.length > 128 ||
+                cleanEmail.length > 254 ||
+                cleanSubject.length > 256 ||
+                cleanModelEarly.length > 256
+            ) {
                 return@synchronized false
             }
             val nothingStored = providerUrl.isBlank() &&
@@ -3080,25 +3152,19 @@ class SettingsStore(context: Context) {
                 }
                 return@synchronized false
             }
-            val cleanModel = com.radhe.assistant.providers
-                .cleanModelName(model)
+            val cleanModel = cleanModelEarly
             val editor = prefs.edit()
                 .putString(
-                    KEY_CHATGPT_CLIENT_ID,
-                    cleanClient.take(256)
+                    KEY_CHATGPT_CLIENT_ID, cleanClient
                 )
+                .putString(KEY_CHATGPT_HOST_ID, cleanHost)
+                .putString(KEY_CHATGPT_EMAIL, cleanEmail)
                 .putString(
-                    KEY_CHATGPT_HOST_ID, hostId.trim().take(128)
-                )
-                .putString(
-                    KEY_CHATGPT_EMAIL, email.trim().take(128)
-                )
-                .putString(
-                    KEY_CHATGPT_SUBJECT, subject.trim().take(256)
+                    KEY_CHATGPT_SUBJECT, cleanSubject
                 )
             if (cleanModel.isNotBlank()) {
                 editor.putString(
-                    KEY_CHATGPT_MODEL, cleanModel.take(256)
+                    KEY_CHATGPT_MODEL, cleanModel
                 )
             }
             if (nothingStored) {
