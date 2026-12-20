@@ -3618,6 +3618,24 @@ function termuxIpCount(ip, kind) {
   }
   return n;
 }
+// §452: reserve-band per-IP sub-cap ke sahayak.
+// Reserve sirf 8 socket ka hai aur per-IP cap bhi
+// 8 — sthapit pehchan kama kar ek hi IP poora
+// reserve le sakta tha (reader pool §451 wala hi
+// jaal). Sub-cap sirf reserve-band me lagta hai:
+// idle 4 (asal phone 4), waiting 2 (asal 1),
+// paired 4 socket (asal jodi 1+1, NAT margin).
+function termuxEstablished(room) {
+  return !!(room.everPaired &&
+    Date.now() - (room.firstSeen || 0) > 1_800_000);
+}
+function termuxTotalCount(kind) {
+  let n = 0;
+  for (const r of termuxRooms.values())
+    n += kind === "idle" ? r.idle.length
+      : r.waiting.length;
+  return n;
+}
 // WebSocket frame padho -> saaf bytes; bytes -> frame.
 // Chunks ki suchi rakho (§384): har data event par
 // poora buffer concat karne se chhote tukdo me aaya
@@ -3939,64 +3957,149 @@ server.on("upgrade", (req, socket, head) => {
         // Koi bhi data = zinda. Idle haalat me aaya
         // asal data phenka nahi jayega: pair hote
         // hi wsDecode ko wapas milega (§397).
-        // §445: pong frame yahi phenko — pehle har
-        // pong (15s ping ka jawab) _idleChunks me
-        // jama hota tha: ~45 ghante idle par 65536
-        // seema paar karke sehatmand phone socket
-        // khud mar jata tha, aur pair par hazaaron
-        // pong wsDecode me ek saath ghuste the.
-        // Chhota frame-parser: poora frame bane
-        // tabhi faisla, aadha frame _idleBuf me
-        // ruke (pair par woh bhi wapas jata hai);
-        // pong ke alawa har frame asal roop me
-        // (mask samet) _idleChunks me.
+        // §452: parts-list parser (wsDecode §384
+        // wala) — pehle har tukde par poora aadha
+        // frame concat hota tha: bada len ghoshit
+        // karke 1-byte tukde bhejne se ek socket
+        // ~2.1GB memcpy khata tha (quadratic).
+        // Ab copy sirf poore frame ki. Pong (§445)
+        // aur ping yahi nipat-te hain: phone client
+        // har 25s ping bhejta hai — pehle woh jama
+        // hokar ~75 ghante me sehatmand socket
+        // marta tha, aur pair par jama ping
+        // wsDecode ke frame cap se SSH band karta
+        // tha. Ab ping ka pong jawab, frame phenko;
+        // close (op 8) par socket band.
+        // Rate budget bhi (pehle bina rate tha):
+        // pong/ping token bucket burst 100, bharav
+        // 10/s (sehatmand 15s/25s me ek); baaki
+        // frame 2000/s window (wsDecode wala).
         sock._pongAt = Date.now();
         sock._idleChunks = sock._idleChunks || [];
-        sock._idleBuf = sock._idleBuf ||
-          Buffer.alloc(0);
+        sock._idleParts = sock._idleParts || [];
+        sock._idlePartsLen = sock._idlePartsLen || 0;
         // Seema waisi hi 65536: rakha data +
-        // aadha frame + naya tukda. Pong phenkne
-        // se sehatmand idle kabhi seema nahi
-        // chhuega; asal data ki baadh wahi maregi.
+        // aadha frame + naya tukda.
         if ((sock._idleBytes || 0) +
-            sock._idleBuf.length + chunk.length >
+            sock._idlePartsLen + chunk.length >
             65536) {
           sock.destroy(); return;
         }
-        sock._idleBuf = sock._idleBuf.length
-          ? Buffer.concat([sock._idleBuf, chunk])
-          : chunk;
+        sock._idleParts.push(chunk);
+        sock._idlePartsLen += chunk.length;
+        // Chhote tukdo ki suchi bandho: 1024 par
+        // ek kar do (kul <=64KB, copy seema-band).
+        if (sock._idleParts.length >= 1024) {
+          sock._idleParts = [
+            Buffer.concat(sock._idleParts)];
+        }
+        const peekIdle = (n) => {
+          const head = Buffer.alloc(
+            Math.min(sock._idlePartsLen, n));
+          let filled = 0;
+          for (const c of sock._idleParts) {
+            const take = Math.min(c.length,
+              head.length - filled);
+            c.copy(head, filled, 0, take);
+            filled += take;
+            if (filled >= head.length) break;
+          }
+          return head;
+        };
+        const takeIdle = (n) => {
+          const out = [];
+          let left = n;
+          while (left > 0) {
+            const c = sock._idleParts[0];
+            if (c.length <= left) {
+              out.push(c); left -= c.length;
+              sock._idleParts.shift();
+            } else {
+              out.push(c.subarray(0, left));
+              sock._idleParts[0] =
+                c.subarray(left);
+              left = 0;
+            }
+          }
+          sock._idlePartsLen -= n;
+          return out.length === 1 ? out[0]
+            : Buffer.concat(out);
+        };
         for (;;) {
-          const buf = sock._idleBuf;
-          if (buf.length < 2) break;
+          if (sock._idlePartsLen < 2) break;
+          const buf = peekIdle(14);
           const op = buf[0] & 0x0f;
+          const masked = (buf[1] & 0x80) !== 0;
           let len = buf[1] & 0x7f, off = 2;
           if (len === 126) {
-            if (buf.length < 4) break;
+            if (sock._idlePartsLen < 4) break;
             len = buf.readUInt16BE(2); off = 4;
           } else if (len === 127) {
-            if (buf.length < 10) break;
+            if (sock._idlePartsLen < 10) break;
             len = Number(buf.readBigUInt64BE(2));
             off = 10;
           }
-          if (buf[1] & 0x80) off += 4;
-          if (buf.length < off + len) break;
-          const frame = buf.subarray(0, off + len);
-          sock._idleBuf = buf.subarray(off + len);
-          if (op === 10) continue; // pong phenko
+          // Ghoshit len seema se bada = turant
+          // band, socket latka nahi rahega.
+          if (len > 65536) {
+            sock.destroy(); return;
+          }
+          const maskOff = off;
+          if (masked) off += 4;
+          if (sock._idlePartsLen < off + len) break;
+          const frame = takeIdle(off + len);
+          if (op === 10 || op === 9) {
+            const nowP = Date.now();
+            sock._idlePingTokens = Math.min(100,
+              (sock._idlePingTokens === undefined
+                ? 100 : sock._idlePingTokens) +
+              (nowP - (sock._idlePingAt || nowP)) *
+                0.01);
+            sock._idlePingAt = nowP;
+            if (--sock._idlePingTokens < 0) {
+              sock.destroy(); return;
+            }
+            if (op === 9) {
+              if (sock.writableLength >
+                  1_048_576) {
+                sock.destroy(); return;
+              }
+              let payload = frame.subarray(
+                off, off + len);
+              if (masked) {
+                const m = frame.subarray(
+                  maskOff, maskOff + 4);
+                payload = Buffer.from(payload);
+                for (let i = 0;
+                     i < payload.length; i++)
+                  payload[i] ^= m[i % 4];
+              }
+              try {
+                sock.write(wsFrame(payload, 10));
+              } catch (e) {
+                sock.destroy(); return;
+              }
+            }
+            continue;
+          }
+          if (op === 8) {
+            sock.destroy(); return;
+          }
+          const nowMs = Date.now();
+          if (nowMs -
+              (sock._idleFrameWindow || 0) >=
+              1000) {
+            sock._idleFrameWindow = nowMs;
+            sock._idleFrameCount = 0;
+          }
+          if (++sock._idleFrameCount > 2000) {
+            sock.destroy(); return;
+          }
           sock._idleBytes = (sock._idleBytes || 0) +
             frame.length;
           sock._idleChunks.push(
             Buffer.from(frame));
         }
-        // Tukdo ki ginati bhi bandho: byte seema
-        // 64KB hai, par 1-byte tukde 65536 alag
-        // Buffer bankar unka overhead asal data
-        // se kahin zyada yaad khata tha (64 idle
-        // socket par yehi jaal bada ho jata tha;
-        // readBody/wsDecode me yahi sudhaar pehle
-        // se hai, idle raasta chhoota tha). 1024
-        // tukde par ek kar do — kul copy seema-band.
         if (sock._idleChunks.length >= 1024) {
           sock._idleChunks = [
             Buffer.concat(sock._idleChunks)];
@@ -4039,7 +4142,7 @@ server.on("upgrade", (req, socket, head) => {
       }
     };
     // a = phone (idle) taraf, b = SSH taraf.
-    const pair = (a, b) => {
+    const pair = (a, b, aWasPooled) => {
       // Sakht seema pair ke pal bhi (§388): idle se
       // aaya socket upgrade-jaanch ke baad pair hota
       // hai, ginati wahi pakki ho. Seema bhari ho toh
@@ -4053,14 +4156,30 @@ server.on("upgrade", (req, socket, head) => {
       // asal SSH hamesha band rehta tha (idle par
       // reserve tha, paired par nahi). Per-room
       // 2 jodi seema bhi (asal ek SSH, margin ek).
-      const pairCap = (room.everPaired &&
-        Date.now() - (room.firstSeen || 0) >
-          1_800_000) ? 126 : 118;
+      const pairCap = termuxEstablished(room)
+        ? 126 : 118;
+      // §452: reserve-band (118+) me per-IP
+      // sub-cap 4 socket — warna sthapit pehchan
+      // wala ek IP 4 jodi se poora reserve le
+      // leta tha. Pair-fail re-arm par taaza
+      // socket kul idle cap bhi jaanchega: pehle
+      // waiting maujud hone par kul jaanch
+      // chhoot jati thi aur fail-pair chakkar
+      // cap 64 ke paar idle bhar deta tha.
+      // Pool se aaya socket apni jagah par hi
+      // wapas jata hai, use cap nahi rokega.
       if (termuxPaired.size >= pairCap ||
           room.paired >= 2 ||
           termuxPairedIpCount(a._termuxIp) >= 8 ||
-          termuxPairedIpCount(b._termuxIp) >= 8) {
-        if (!a.destroyed && room.idle.length < 8) {
+          termuxPairedIpCount(b._termuxIp) >= 8 ||
+          (termuxPaired.size >= 118 &&
+            (termuxPairedIpCount(a._termuxIp) >= 4 ||
+             termuxPairedIpCount(b._termuxIp) >= 4))) {
+        const idleCapNow = termuxEstablished(room)
+          ? 64 : 56;
+        if (!a.destroyed && room.idle.length < 8 &&
+            (aWasPooled ||
+             termuxTotalCount("idle") < idleCapNow)) {
           armIdle(a);
         } else {
           a.destroy();
@@ -4124,16 +4243,15 @@ server.on("upgrade", (req, socket, head) => {
         } catch (e) {}
       }
       for (const s of [a, b]) {
-        // §445: aadha frame (_idleBuf) bhi wapas —
-        // rakhe poore frame pehle, aadha aakhir me.
-        const parts = [...(s._idleChunks || [])];
-        if (s._idleBuf && s._idleBuf.length) {
-          parts.push(s._idleBuf);
-        }
+        // §445: aadha frame bhi wapas — rakhe
+        // poore frame pehle, aadha aakhir me.
+        // §452: aadha frame ab parts-list me hai.
+        const parts = [...(s._idleChunks || []),
+          ...(s._idleParts || [])];
         if (parts.length) {
           s.unshift(Buffer.concat(parts));
           s._idleChunks = []; s._idleBytes = 0;
-          s._idleBuf = Buffer.alloc(0);
+          s._idleParts = []; s._idlePartsLen = 0;
         }
       }
       const kill = () => { a.destroy(); b.destroy(); };
@@ -4151,10 +4269,7 @@ server.on("upgrade", (req, socket, head) => {
       // Waiting wala SSH ho toh socket idle banta hi
       // nahi, use roka nahi jayega.
       if (room.waiting.length === 0) {
-        let totalIdle = 0;
-        for (const r of termuxRooms.values()) {
-          totalIdle += r.idle.length;
-        }
+        const totalIdle = termuxTotalCount("idle");
         // §437: aakhri 8 idle jagah sthapit kamre
         // ke liye — 8 IP x 8 nakli idle kul 64 bhar
         // kar asal phone ka judna band kar dete the.
@@ -4163,10 +4278,14 @@ server.on("upgrade", (req, socket, head) => {
         // se nakli kamra turant aakhri jagah le leta
         // tha. Restart ke pehle 30 min cap 56 wala
         // svikaar kinara waisa hi.
-        const idleCap = (room.everPaired &&
-          Date.now() - (room.firstSeen || 0) >
-            1_800_000) ? 64 : 56;
-        if (totalIdle >= idleCap) {
+        const idleCap = termuxEstablished(room)
+          ? 64 : 56;
+        // §452: reserve-band (56+) me per-IP
+        // sub-cap 4 idle (asal phone 4 rakhta
+        // hai) — ek IP poora reserve nahi lega.
+        if (totalIdle >= idleCap ||
+            (totalIdle >= 56 &&
+             termuxIpCount(ip, "idle") >= 4)) {
           return socket.destroy();
         }
       }
@@ -4187,7 +4306,9 @@ server.on("upgrade", (req, socket, head) => {
         c.socket.destroy();
       }
       send101();
-      if (w) { w.send101(); pair(socket, w.socket); }
+      if (w) {
+        w.send101(); pair(socket, w.socket, false);
+      }
       else {
         armIdle(socket);
       }
@@ -4208,9 +4329,8 @@ server.on("upgrade", (req, socket, head) => {
       // par nahi). Predicate wahi: pair hua +
       // 30 minute purana (tombstone se lauta
       // phone bhi yahi pehchan rakhta hai).
-      const waitingCap = (room.everPaired &&
-        Date.now() - (room.firstSeen || 0) >
-          1_800_000) ? 64 : 56;
+      const waitingCap = termuxEstablished(room)
+        ? 64 : 56;
       // §445: SSH taraf mara ho toh sehatmand
       // phone pair me bekaar na mare — pool me
       // wapas (upar waiting wala hi niyam).
@@ -4219,11 +4339,13 @@ server.on("upgrade", (req, socket, head) => {
         else idle.destroy();
         return socket.destroy();
       }
-      if (idle) { send101(); pair(idle, socket); }
+      if (idle) { send101(); pair(idle, socket, true); }
+      // §452: reserve-band (56+) me per-IP
+      // sub-cap 2 waiting (asal Muse 1).
       else if (room.waiting.length >= 4 ||
-        [...termuxRooms.values()].reduce(
-          (n, r) => n + r.waiting.length, 0) >=
-          waitingCap) {
+        termuxTotalCount("waiting") >= waitingCap ||
+        (termuxTotalCount("waiting") >= 56 &&
+         termuxIpCount(ip, "waiting") >= 2)) {
         // Waiting socket bina seema latkaye ja sakte
         // the — FD/memory bharne par poora relay
         // (pairing+door+tunnel ek hi) gir sakta tha.

@@ -28,6 +28,21 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+// §452: sajha base client — pehle har plugin call
+// naya OkHttpClient banata tha aur pool/dispatcher
+// kabhi band nahi hota tha: baar-baar call par
+// cleanup thread + idle socket jama hote the.
+// newBuilder pool/dispatcher sajha rakhta hai,
+// timeout har raaste ka apna rehta hai.
+private val pluginHttpBase: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .dns(UrlGuard.pluginDns)
+        .build()
+}
+
 /**
  * Plugins (Phase 8 ka bacha hissa) — bahari kaam jodne ka
  * saada, surakshit tareeka.
@@ -928,17 +943,11 @@ class PluginRemoteTool(
             return "Plugin ka pata surakshit nahi hai, nahi chalaya."
         }
         return try {
-            val http = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
+            val http = pluginHttpBase.newBuilder()
                 .readTimeout(60, TimeUnit.SECONDS)
                 // Kul seema: slow-drip server har tukde par
                 // readTimeout taaza karke call phansa nahi sakta.
                 .callTimeout(90, TimeUnit.SECONDS)
-                // Redirect band: anumati jis pate par mili,
-                // args wahi jayenge, ghuma kar kahin aur nahi.
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .dns(UrlGuard.pluginDns)
                 .build()
             val body = JSONObject()
                 .put("plugin", spec.plugin)
@@ -1127,15 +1136,11 @@ class PluginInstallTool(context: Context) : Tool {
             return "Sirf https pata chalega."
         }
         val raw = try {
-            val http = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
+            val http = pluginHttpBase.newBuilder()
                 .readTimeout(30, TimeUnit.SECONDS)
                 // Kul seema: slow-drip server har tukde par
                 // readTimeout taaza karke call phansa nahi sakta.
                 .callTimeout(45, TimeUnit.SECONDS)
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .dns(UrlGuard.pluginDns)
                 .build()
             val request = Request.Builder().url(url).get().build()
             currentCoroutineContext().ensureActive()
@@ -1286,8 +1291,20 @@ class PluginInstallTool(context: Context) : Tool {
             return "Plugin nahi joda — asal roop par anumati " +
                 "nahi mili."
         }
+        // §452: anumati ke baad / taala intezaar ke
+        // beech turn kata ho toh plugin phir bhi
+        // likh jata tha — ensureActive anumati se
+        // pehle tha aur synchronized intezaar
+        // cancel nahi hota. Taale ke andar, likhne
+        // se thik pehle dobara jaancho.
+        currentCoroutineContext().ensureActive()
+        val turnJob = currentCoroutineContext()[Job]
         return try {
             synchronized(PluginStore.LOCK) {
+                if (turnJob?.isCancelled == true) {
+                    return@synchronized "Plugin nahi " +
+                        "joda — kaam rok diya gaya tha."
+                }
                 // Dabba khula rehne ke beech haalat badal
                 // gayi ho (dusra install/remove) toh purani
                 // anumati par overwrite nahi — jo dikha tha,

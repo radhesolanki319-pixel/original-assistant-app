@@ -645,23 +645,18 @@ class McpClient(
     }
 
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            // Kul seema: slow-drip server har tukde par
-            // readTimeout taaza karke call phansa nahi sakta.
-            .callTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            // Redirect band: anumati jis pate par mili,
-            // token/args wahi jayenge, ghuma kar kahin aur nahi.
-            .followRedirects(false)
-            .followSslRedirects(false)
-            // DNS jaal: public lagne wala naam private pate
-            // par ghum jaye toh token wahan nahi jayega;
-            // dabbe me dikha asal local pata chalega.
+        // §452: sajha base (pool/dispatcher) —
+        // har tool call par naya client cleanup
+        // thread + idle socket jama karta tha.
+        // DNS jaal har server ka apna rehta hai:
+        // public lagne wala naam private pate par
+        // ghum jaye toh token wahan nahi jayega;
+        // dabbe me dikha asal local pata chalega.
+        baseHttp.newBuilder()
             .dns(UrlGuard.dnsForApprovedUrl(url))
             .build()
     }
+
 
     /** Server ke tools ki suchi. Galti par imaandar wajah wala exception. */
     fun discoverTools(): List<McpToolSpec> {
@@ -1015,6 +1010,22 @@ class McpClient(
     }
 
     companion object {
+        // §452: sajha base client (upar http dekho).
+        private val baseHttp: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                // Kul seema: slow-drip server har
+                // tukde par readTimeout taaza karke
+                // call phansa nahi sakta.
+                .callTimeout(120, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                // Redirect band: anumati jis pate
+                // par mili, token/args wahi jayenge.
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
         private const val PROTOCOL_VERSION = "2025-03-26"
 
         // Jo version yeh client imaandari se bol sakta hai:
@@ -1652,6 +1663,8 @@ class McpAddTool(context: Context) : Tool {
                     // ke baad koi kataav-jaanch thi hi
                     // nahi). Likhne se pehle jaancho.
                     ensureActive()
+                    val turnJob =
+                        currentCoroutineContext()[Job]
                     // Suchi + token kadam ek hi taale me:
                     // taale ke bahar token rakhne/saaf karne
                     // par beech me hatana/jodna token ko
@@ -1663,6 +1676,17 @@ class McpAddTool(context: Context) : Tool {
                     // token naye se badal chuka hota tha aur
                     // purana token wapas milta hi nahi tha.
                     val commitError = McpStore.locked {
+                        // §452: taala intezaar cancel
+                        // nahi hota — ensureActive ke
+                        // baad kata turn bhi server/
+                        // token jod deta tha. Taale ke
+                        // andar dobara jaancho.
+                        if (turnJob?.isCancelled == true) {
+                            return@locked "MCP server " +
+                                "'$serverName' nahi juda: " +
+                                "kaam rok diya gaya tha, " +
+                                "token bhi nahi chhua."
+                        }
                         when (McpStore.addServer(
                             appContext,
                             McpServer(serverName, url, tools),
@@ -2123,13 +2147,30 @@ class McpRefreshTool(context: Context) : Tool {
                 // McpAdd wala hi niyam: kata turn suchi
                 // nahi badlega.
                 ensureActive()
+                val turnJob = currentCoroutineContext()[Job]
                 // Likhai taaza suchi par merge se — jaanch
                 // ke beech restore se suchi/pata badal gaya
                 // ho toh purani suchi wapas nahi chadhegi.
-                if (!McpStore.refreshTools(
-                        appContext, serverName, server.url, tools
-                    )
-                ) {
+                // §452: taale ke andar cancel dobara
+                // jaancho (taala intezaar cancel nahi
+                // hota); null = kata turn, kuch nahi
+                // likha.
+                val refreshed = McpStore.locked {
+                    if (turnJob?.isCancelled == true) {
+                        null
+                    } else {
+                        McpStore.refreshTools(
+                            appContext, serverName,
+                            server.url, tools
+                        )
+                    }
+                }
+                if (refreshed == null) {
+                    return@withContext "Kaam rok diya " +
+                        "gaya tha — taaza suchi nahi " +
+                        "lagayi, purani suchi hi chalegi."
+                }
+                if (!refreshed) {
                     return@withContext "Taaza suchi mili par file me " +
                         "nahi likhi gayi — purani suchi hi chalegi."
                 }

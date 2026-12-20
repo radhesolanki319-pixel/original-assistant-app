@@ -24008,3 +24008,76 @@ phone jaanch.
 brain key/Google login, LAN door faisla, §426
 background-music phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §452 Do-agent audit jaal 7 (2026-12-20 dopahar, 13:03 run)
+
+Relay 4 + Android 3 jaal band (§451 ke bache
+jaal + unke kinare), design/boli/persona achhuta:
+- **Termux idle parser quadratic + bina rate:**
+  har tukde par poora aadha frame concat hota
+  tha — bada len ghoshit karke 1-byte tukde
+  bhejne se ek socket ~2.1GB memcpy khata tha.
+  Ab parts-list parser (wsDecode wala), copy
+  sirf poore frame ki; ghoshit len 64KB se
+  bada turant band. Rate budget bhi: ping/
+  pong token bucket (burst 100, 10/s bharav),
+  baaki frame 2000/s — pehle 2-byte pong ki
+  aseemit baadh chal sakti thi.
+- **Idle ping jama hona:** phone client har
+  25s ping bhejta hai, woh jama hokar ~75
+  ghante me sehatmand socket marta tha aur
+  pair par wsDecode frame-cap se SSH band
+  karta tha. Ab ping ka pong jawab, frame
+  phenko; close frame par socket band.
+- **Termux reserve per-IP sub-cap:** reserve
+  8 socket, per-IP cap bhi 8 — sthapit pehchan
+  kama kar ek IP poora reserve le sakta tha.
+  Reserve-band me sub-cap: idle 4, waiting 2,
+  paired 4 socket (asal phone/SSH se margin).
+- **Pair-fail re-arm cap bypass:** waiting
+  maujud ho toh kul-idle jaanch chhoot jati
+  thi aur fail-pair chakkar cap 64 ke paar
+  idle bhar deta tha. Taaza socket re-arm
+  par kul cap jaanchega; pool wala apni
+  jagah wapas.
+- **Plugin/MCP commit-after-cancel:** taala
+  intezaar cancel nahi hota — ensureActive
+  ke baad kata turn bhi MCP server/token,
+  refresh suchi, ya plugin likh deta tha.
+  Ab teeno taale ke andar, likhne se thik
+  pehle cancel dobara jaanchta hai.
+- **Sajha OkHttp base:** har plugin/MCP call
+  naya client banata tha, pool/dispatcher
+  kabhi band nahi — thread/idle socket jama.
+  Ab sajha base, newBuilder se timeout/DNS
+  har raaste ka apna.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1490 class, sirf purani
+warning. Relay node --check saaf; smoke
+5/5 pass (ping-pong jawab, pong flood band,
+tukdo wala frame pair replay, bada len
+band, close band). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§452 agle ek-saath
+build me jayenge.
+Bache jaal: plugin/MCP DNS phase cancel
+(enqueue raasta — bada badlav, phone test
+ke baad), MCP notifications/cancelled
+(server-side rok); asal-aakar kai-IP farm,
+poll-credit 15s phone jaanch, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN
+door faisla, §426 background-music phone
+proof. 'Sab chalta hai' proof se pehle nahi.
