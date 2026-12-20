@@ -141,6 +141,26 @@ let replyReservedReaders = 0;
 // mil hi nahi sakta) band kar deti thi. Bache 8
 // slot unhi chhoti body ke liye.
 let commonDoorBridgeReaders = 0;
+// §474: reply reader byte-stock — ginati cap thi,
+// byte cap nahi: 26-32 trickle reply x 3MB =
+// ~96MB buffer + concat/parse spike, 512MB box
+// par OOM/restart (pairing + waiter sab gaya).
+// Ghoshit lambai (chunked ho toh poori seema)
+// pehle reserve; bina-sthapit 24MB, sthapit
+// 32MB tak (aakhri 8MB usi ke liye). Mana 429
+// par Jenna jawab 2 minute tak dobara bhejti
+// hai, isliye ho chuka kaam nahi khota.
+let replyReaderBytes = 0;
+// §474: pair register/claim alag ginati — dono
+// bina-kind aam pool me the, register trickle
+// farm saare 24 slot bhar kar pehla claim code
+// khatam hone tak 429 deta tha (aur ulta bhi).
+// Har ek bina-sthapit 4 par bandha: door/bridge
+// sub-cap 16 + ek pair 4 = 20, dusre pair ke
+// 4 slot hamesha bache. Asal pairing ek-ek
+// karke hoti hai, 4 kahin zyada hai.
+let pairRegisterReaders = 0;
+let pairClaimReaders = 0;
 function readerCapError() {
   const e = new Error("body-readers-bhare");
   e.code = "TOO_MANY_READERS";
@@ -558,6 +578,10 @@ function pollerIpAdd(ip, delta) {
   else pollersByIp.set(ip, n);
 }
 function clearPoller(room) {
+  if (room.pumpRetryTimer) {
+    clearTimeout(room.pumpRetryTimer);
+    room.pumpRetryTimer = null;
+  }
   if (room.pollCreditTimer) {
     clearTimeout(room.pollCreditTimer);
     room.pollCreditTimer = null;
@@ -1644,18 +1668,42 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // Ab kind wala har bina-sthapit path 16 par;
   // pair (bina kind) ke 8 slot bache rehte hain.
   const commonDoorBridge = !useReserved &&
-    !established && kind !== undefined;
+    !established && kind !== undefined &&
+    kind !== "pair-register" &&
+    kind !== "pair-claim";
+  const pairRegister = !useReserved &&
+    !established && kind === "pair-register";
+  const pairClaim = !useReserved &&
+    !established && kind === "pair-claim";
+  const replyReserve = kind === "reply"
+    ? (declared > 0 ? declared : max) : 0;
+  // §474: per-IP reader cap par sthapit headroom
+  // — sajha CGNAT IP par dusra 8 trickle bhar de
+  // toh sthapit Jenna ka ack/reply 429 khata tha,
+  // kul reserve khaali pada rehta tha (§472 wala
+  // hi jaal, byte bucket par band hua tha,
+  // ginati cap par bacha tha).
   if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
-        MAX_BODY_READERS_PER_IP ||
+        (established
+          ? MAX_BODY_READERS_PER_IP + 3
+          : MAX_BODY_READERS_PER_IP) ||
       (commonDoorBridge &&
-        commonDoorBridgeReaders >= 16)) {
+        commonDoorBridgeReaders >= 16) ||
+      (pairRegister && pairRegisterReaders >= 4) ||
+      (pairClaim && pairClaimReaders >= 4) ||
+      (replyReserve > 0 &&
+        replyReaderBytes + replyReserve >
+          (established ? 32_000_000 : 24_000_000))) {
     return Promise.reject(readerCapError());
   }
   pendingReaders++;
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
   if (commonDoorBridge) commonDoorBridgeReaders++;
+  if (pairRegister) pairRegisterReaders++;
+  if (pairClaim) pairClaimReaders++;
+  replyReaderBytes += replyReserve;
   if (useReserved) {
     reservedReaders++;
     if (kind === "reply") replyReservedReaders++;
@@ -1672,6 +1720,9 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
       if (commonDoorBridge) commonDoorBridgeReaders--;
+      if (pairRegister) pairRegisterReaders--;
+      if (pairClaim) pairClaimReaders--;
+      replyReaderBytes -= replyReserve;
       if (useReserved) {
         reservedReaders--;
         if (kind === "reply") replyReservedReaders--;
@@ -1800,6 +1851,30 @@ function pump(room) {
   // karo, maang kataar me hi rahegi.
   if (room.poller.destroyed || room.poller.writableEnded) {
     clearPoller(room);
+    return;
+  }
+  // §474: poll delivery par egress gate — jaanch
+  // sirf poll ghusne par thi, delivery charge
+  // hota tha par rukta nahi tha. Control-akshar
+  // wali door body JSON escape se 6x phoolti hai:
+  // 56 nakli poller x 1.2MB = kul bucket farsh
+  // (-8MB) par bandh, phir sthapit Jenna ka poll
+  // hi gate par 429 khata tha — reserve kagaz
+  // par tha. Bina-sthapit kamra bucket khaali ho
+  // toh maang kataar me, poller bandha rahega;
+  // 500ms par phir koshish (bharav 24MB/s hai).
+  // Sthapit hamesha jayega. Waiter jawab gate
+  // nahi hoga — khoya jawab zyada bura hai, aur
+  // poll wala raasta band hote hi woh ingress
+  // bucket se bandha hai.
+  if (!pollHistoryEstablished(room, Date.now()) &&
+      httpGlobalBucket() < 0) {
+    if (!room.pumpRetryTimer) {
+      room.pumpRetryTimer = setTimeout(() => {
+        room.pumpRetryTimer = null;
+        pump(room);
+      }, 500);
+    }
     return;
   }
   const item = room.queue.shift();
@@ -2012,7 +2087,13 @@ async function handlePoll(req, res) {
   }
   // Nakli poller cap body padhne se pehle bhi aur
   // baad me bhi (race) — apna kamra ginati me nahi.
-  if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
+  // §474: sajha CGNAT IP par 3 nakli poller
+  // sthapit Jenna ko 429 dete the — use ek
+  // headroom slot, baaki cap waisa hi.
+  const pollerIpCap =
+    pollHistoryEstablished(room, Date.now())
+      ? MAX_POLLERS_PER_IP + 1 : MAX_POLLERS_PER_IP;
+  if (pollerCountForIp(ip, room) >= pollerIpCap) {
     cleanupRoom(room);
     return sendJson(res, 429, {
       ok: false, error: "Bahut zyada poller hain.",
@@ -2050,7 +2131,7 @@ async function handlePoll(req, res) {
       ok: false, error: "Bahut maang ek saath hain, thodi der ruko.",
     });
   }
-  if (pollerCountForIp(ip, room) >= MAX_POLLERS_PER_IP) {
+  if (pollerCountForIp(ip, room) >= pollerIpCap) {
     cleanupRoom(room);
     return sendJson(res, 429, {
       ok: false, error: "Bahut zyada poller hain.",
@@ -2581,8 +2662,12 @@ async function handleDoor(req, res, url) {
   // kul/per-IP cap waisi hi hai.
   const pre = waitingCounts(ip,
     !roomPolled(room) && !doorEstablished);
+  // §474: waiting per-IP par bhi sthapit
+  // headroom (CGNAT sajha IP, upar wala jaal).
+  const waitingIpCap = doorEstablished
+    ? MAX_WAITING_PER_IP + 2 : MAX_WAITING_PER_IP;
   if (pre.total >= waitingTotalCap(room) ||
-      pre.mine >= MAX_WAITING_PER_IP ||
+      pre.mine >= waitingIpCap ||
       (!roomPolled(room) && !doorEstablished &&
         pre.unpolled >= MAX_WAITING_UNPOLLED)) {
     cleanupRoom(room);
@@ -2689,7 +2774,7 @@ async function handleDoor(req, res, url) {
   }
   if (room.waiting.size >= MAX_WAITING ||
       post.total >= waitingTotalCap(room) ||
-      post.mine >= MAX_WAITING_PER_IP ||
+      post.mine >= waitingIpCap ||
       (!roomPolled(room) && !doorEstablished &&
         post.unpolled >= MAX_WAITING_UNPOLLED)) {
     // Kaam kataar me gaya hi nahi — abhi banaya
@@ -3020,7 +3105,7 @@ async function handlePairRegister(req, res) {
   try {
     data = JSON.parse(await readBody(
       req, 4096, registerExempt, 5000,
-      undefined, registerExempt));
+      "pair-register", registerExempt));
   } catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
@@ -3233,7 +3318,7 @@ async function handlePairClaim(req, res) {
   try {
     data = JSON.parse(await readBody(
       req, 4096, claimEstablished, 5000,
-      undefined, claimEstablished));
+      "pair-claim", claimEstablished));
   }
   catch (e) {
     if (isReaderCap(e)) {

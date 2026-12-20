@@ -25485,3 +25485,84 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §474 Do-agent audit jaal 9 (2026-12-21 raat, 00:03 run)
+
+Android 5 + relay 4 jaal band, design/boli/persona achhuta:
+- **Door install bandha:** copy par aakar seema,
+  jagah jaanch, beech me alive jaanch kuch nahi
+  tha; har install ki copy cache me jama hoti
+  thi (~500MB x hafte = kai GB). Ab 1.2GB chhat,
+  jagah pehle, tukdo me copy har tukde par
+  alive, UUID naam, purani copy sirf nayi ek.
+- **Backup skills/cron:** web se aaye skill
+  (andar API key aam) aur cron prompt (key
+  chipki ho sakti) cloud/transfer backup me
+  bina scan ja rahe the — §408/§471 wala jaal,
+  yeh do folder bache the. Teeno suchi se bahar.
+- **Door rename overwrite:** dest pehle mit-ta
+  tha, rename fail ho toh dest gaya, jawab sirf
+  "nahi badli". Ab Files.move REPLACE_EXISTING
+  atomic badlav, fail par dest achhuta.
+- **Door file taala poora action:** taala sirf
+  write-write par tha — append chalte delete ho
+  jaye toh file delete ke baad phir ban jati
+  thi, dono jawab ok. Ab target (rename me dest
+  bhi, patti badhte kram me) ki patti-taale me
+  poora action.
+- **Door wipe kataar se:** recursive wipe gehre
+  folder par StackOverflow (aadha delete peeche)
+  aur listFiles poora folder memory me lata tha.
+  Ab stack + DirectoryStream, seema bandhi.
+- **Relay reply byte-stock:** ginati cap thi,
+  byte cap nahi — 26-32 trickle reply x 3MB
+  ~96MB buffer + parse spike, OOM/restart ka
+  raasta. Ghoshit lambai pehle reserve;
+  bina-sthapit 24MB, sthapit 32MB. 429 par
+  Jenna jawab 2 minute dobara bhejti hai.
+- **Relay poll delivery egress gate:** jaanch
+  sirf poll ghusne par thi; control-akshar
+  wali body escape se 6x phool kar kul bucket
+  farsh par bandh deti thi, phir sthapit Jenna
+  ka poll hi 429 khata tha. Bina-sthapit
+  delivery bucket khaali ho toh kataar me
+  rukegi, 500ms par phir koshish; sthapit
+  hamesha jayega. Waiter jawab gate nahi.
+- **Relay per-IP ginati headroom:** sajha CGNAT
+  IP par nakli poller/reader/waiter sthapit
+  Jenna ko 429 dete the, kul reserve khaali
+  pada rehta tha. Poller +1, reader +3,
+  waiting +2 sirf sthapit ko.
+- **Relay pair register/claim alag ginati:**
+  dono bina-kind aam pool me the — register
+  trickle farm pehla claim code khatam hone
+  tak band kar deta tha (aur ulta). Har ek
+  bina-sthapit 4 par bandha, dusre ke slot
+  hamesha bache.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1513
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200, bina-chaabi bridge
+401. git diff --check saaf. Local commit sirf
+is kaam ki fileon ka, push/APK nahi —
+§381–§474 agle ek-saath build me jayenge.
+Bache jaal: sasta-chhoot aggregate bucket,
+bridge readUpTo client-saboot (protocol),
+bridge pehli-baar kamra band (fairness),
+plugin/MCP enqueue DNS raasta (phone test),
+pong data-kataar peeche, Jobs HATAO confirm
+(UI, user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP
+chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.

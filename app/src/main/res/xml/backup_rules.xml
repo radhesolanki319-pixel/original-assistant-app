@@ -38,4 +38,11 @@
     <exclude domain="file" path="mcp/" />
     <exclude domain="file" path="plugins/" />
     <exclude domain="file" path="gateway-outbox.json" />
+    <!-- §474: skills/ (web se aaye skill, andar
+         API key aam hai) aur cron/ (prompt me key
+         chipki ho sakti hai) bhi bahar — §408/
+         §471 wala hi niyam, yeh do folder bache
+         the. -->
+    <exclude domain="file" path="skills/" />
+    <exclude domain="file" path="cron/" />
 </full-backup-content>

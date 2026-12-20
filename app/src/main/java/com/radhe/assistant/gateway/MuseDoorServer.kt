@@ -2219,7 +2219,26 @@ object MuseDoorServer {
         val target = safePath(
             rootName, json.optString("path")
         ) ?: return fileError("Yeh jagah darwaze ke bahar hai.")
+        val dest = if (action == "rename" ||
+            action == "move"
+        ) {
+            safePath(rootName, json.optString("to"))
+                ?: return fileError(
+                    "Nayi jagah darwaze ke bahar hai."
+                )
+        } else {
+            null
+        }
+        // §474: taala sirf write-write par tha —
+        // wahi file par delete/rename/install
+        // bina taale ke chalta tha: append chalte
+        // delete ho jaye toh file delete ke baad
+        // phir ban jati thi, dono jawab ok. Ab
+        // poora action target (rename me dest bhi,
+        // patti hamesha badhte kram me — deadlock
+        // nahi) ki patti-taale me chalta hai.
         return try {
+            withFileLocks(listOfNotNull(target, dest)) {
             when (action) {
                 "write" -> fileWrite(json, target, ::alive)
                 "mkdir" -> {
@@ -2239,12 +2258,7 @@ object MuseDoorServer {
                 }
                 "delete" -> fileDelete(json, target, ::alive)
                 "rename", "move" -> {
-                    val dest = safePath(
-                        rootName,
-                        json.optString("to")
-                    ) ?: return fileError(
-                        "Nayi jagah darwaze ke bahar hai."
-                    )
+                    val dest = dest!!
                     if (!target.exists()) {
                         fileError("File/folder nahi mila.")
                     } else if (
@@ -2270,8 +2284,29 @@ object MuseDoorServer {
                         fileError("Darwaza band ho gaya.")
                     } else {
                         dest.parentFile?.mkdirs()
-                        if (dest.exists()) dest.delete()
-                        if (target.renameTo(dest)) {
+                        // §474: pehle dest mit-ta tha,
+                        // phir rename fail ho toh dest
+                        // gaya aur jawab sirf "nahi
+                        // badli" kehta tha (§473 wala
+                        // jaal, rename branch bacha
+                        // tha). Ab atomic badlav:
+                        // fail par dest achhuta.
+                        val moved = try {
+                            java.nio.file.Files.move(
+                                target.toPath(),
+                                dest.toPath(),
+                                java.nio.file
+                                    .StandardCopyOption
+                                    .REPLACE_EXISTING
+                            )
+                            true
+                        } catch (ignored: Throwable) {
+                            false
+                        }
+                        if (moved ||
+                            (!dest.exists() &&
+                                target.renameTo(dest))
+                        ) {
                             JSONObject().put("ok", true)
                                 .put("path", dest.absolutePath)
                         } else {
@@ -2285,6 +2320,7 @@ object MuseDoorServer {
                 else -> fileError(
                     "File ka yeh kaam samajh nahi aaya."
                 )
+            }
             }
         } catch (ignored: Throwable) {
             fileError("File ka kaam pura nahi hua.")
@@ -2302,20 +2338,43 @@ object MuseDoorServer {
     // ek file hamesha ek hi patti par, ginati bandhi.
     private val fileWriteStripes = Array(64) { Any() }
 
-    private fun fileWrite(
-        json: JSONObject,
-        target: File,
-        alive: () -> Boolean = { true }
-    ): JSONObject {
+    private fun fileStripeIndex(target: File): Int {
         val lockKey = try {
             target.canonicalPath
         } catch (ignored: Throwable) {
             target.absolutePath
         }
-        val lock = fileWriteStripes[
-            (lockKey.hashCode() and Int.MAX_VALUE) %
-                fileWriteStripes.size
-        ]
+        return (lockKey.hashCode() and Int.MAX_VALUE) %
+            fileWriteStripes.size
+    }
+
+    private fun <T> withFileLocks(
+        files: List<File>,
+        block: () -> T
+    ): T {
+        val stripes = files.map { fileStripeIndex(it) }
+            .distinct().sorted()
+        fun go(i: Int): T =
+            if (i >= stripes.size) {
+                block()
+            } else {
+                synchronized(fileWriteStripes[stripes[i]]) {
+                    go(i + 1)
+                }
+            }
+        return go(0)
+    }
+
+    private fun fileWrite(
+        json: JSONObject,
+        target: File,
+        alive: () -> Boolean = { true }
+    ): JSONObject {
+        // Taala fileAction pehle se liye hai (§474);
+        // yaha dobara lena reentrant hai, suraksha
+        // ke liye rakha hai.
+        val lock =
+            fileWriteStripes[fileStripeIndex(target)]
         return synchronized(lock) {
             fileWriteLocked(json, target, alive)
         }
@@ -2527,32 +2586,65 @@ object MuseDoorServer {
         var count = 0
         var failed = 0
         var skipped = 0
-        fun wipe(f: File, top: Boolean = false) {
-            if (count + failed + skipped > 20_000) return
+        // §474: recursive wipe gehre folder par
+        // StackOverflow deta tha (aadha delete
+        // peeche) aur listFiles poora folder ek
+        // saath memory me lata tha — 20,000 seema
+        // ginati par thi, array pehle ban jata
+        // tha. Ab kataar (stack) se ghumo,
+        // DirectoryStream ek-ek karke, seema
+        // bandhi suchi ulta kram me mitao.
+        // §472 niyam waisa hi: andar ki
+        // chaabi-file/symlink nahi mitegi.
+        val order = ArrayList<File>()
+        val stack = ArrayList<Pair<File, Boolean>>()
+        stack.add(target to true)
+        while (stack.isNotEmpty()) {
+            if (order.size + skipped > 20_000) break
+            val (f, top) =
+                stack.removeAt(stack.size - 1)
             if (!alive()) {
                 failed++
-                return
+                break
             }
-            // §472: andar ki chaabi-file/symlink
-            // recursive delete se bhi nahi mitegi —
-            // safePath sirf upar wala naam jaanchta
-            // tha, andar ki .env/keystore ud jati thi,
-            // symlink ke paar ki file bhi.
             if (!top &&
                 (SECRET_NAME.containsMatchIn(f.name) ||
                     StoreGuard.isSymlink(f))
             ) {
                 skipped++
-                return
+                continue
             }
+            order.add(f)
             if (f.isDirectory &&
                 !StoreGuard.isSymlink(f)
             ) {
-                f.listFiles()?.forEach { wipe(it) }
+                try {
+                    java.nio.file.Files
+                        .newDirectoryStream(f.toPath())
+                        .use { stream ->
+                            for (child in stream) {
+                                if (order.size +
+                                    stack.size > 20_000
+                                ) {
+                                    break
+                                }
+                                stack.add(
+                                    child.toFile() to false
+                                )
+                            }
+                        }
+                } catch (ignored: Throwable) {
+                    failed++
+                }
+            }
+        }
+        for (f in order.asReversed()) {
+            if (!alive()) {
+                failed++
+                break
             }
             if (f.delete()) count++ else failed++
         }
-        wipe(target, top = true)
         return if (!target.exists()) {
             JSONObject().put("ok", true)
                 .put("path", target.absolutePath)
@@ -2613,11 +2705,46 @@ object MuseDoorServer {
                     "dekar phir bolo."
             ).put("needs_user_tap", true)
         }
+        // §474: copy par na aakar seema thi, na
+        // jagah jaanch, na beech me alive jaanch —
+        // bada APK disk bhar deta tha, caller kat
+        // jaye toh bhi copy poori hoti thi, aur
+        // har install ki copy cache me jama hoti
+        // thi (Jenna APK ~500MB, hafte me kai GB).
+        // Update wala hi hisaab: 1.2GB chhat,
+        // jagah pehle, tukdo me copy har tukde
+        // par alive jaanch, purani copy sirf
+        // sabse nayi ek bachegi.
+        val apkSize = target.length()
+        if (apkSize > 1_200_000_000L) {
+            return fileError("APK bahut bada hai.")
+        }
         return try {
             // Installer ko sirf cache/install ki copy
             // milegi (ApkProvider, read-only).
             val dir = File(context.cacheDir, "install")
             dir.mkdirs()
+            if (dir.usableSpace in 1 until
+                apkSize + 16_000_000L
+            ) {
+                return fileError(
+                    "Phone me jagah kam hai — " +
+                        "kuch jagah khaali karo."
+                )
+            }
+            try {
+                val old = dir.listFiles()
+                    ?.filter {
+                        it.isFile &&
+                            it.name.endsWith(".apk", true)
+                    }
+                    ?.sortedByDescending {
+                        it.lastModified()
+                    }
+                    ?: emptyList()
+                old.drop(1).forEach { it.delete() }
+            } catch (ignored: Throwable) {
+            }
             // §471: asal naam me jagah/koshthak/badi
             // .APK ho toh ApkProvider copy dene se
             // mana kar deta tha — installer khulta
@@ -2626,15 +2753,39 @@ object MuseDoorServer {
             // saaf aakar ka rakho.
             val copy = File(
                 dir,
-                "install-" + System.currentTimeMillis() +
+                "install-" + java.util.UUID.randomUUID() +
                     ".apk"
             )
+            var copied = 0L
+            var copyOk = true
             target.inputStream().use { input ->
-                copy.outputStream().use { input.copyTo(it) }
+                copy.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (!alive()) {
+                            copyOk = false
+                            break
+                        }
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        copied += n
+                        if (copied > 1_200_000_000L) {
+                            copyOk = false
+                            break
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
             }
-            if (!alive()) {
+            if (!copyOk || !alive()) {
                 copy.delete()
-                return fileError("Darwaza band ho gaya.")
+                return fileError(
+                    if (alive()) {
+                        "APK bahut bada hai."
+                    } else {
+                        "Darwaza band ho gaya."
+                    }
+                )
             }
             val uri = Uri.parse(
                 "content://" + context.packageName +
