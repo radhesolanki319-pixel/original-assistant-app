@@ -417,6 +417,10 @@ class ChatGptClient(
         // bante hain (Rin namuna), tukde nahi.
         val finishedItems = mutableListOf<JsonObject>()
         var finalCalls: List<ToolCall> = emptyList()
+        // MAX_TOOL_CALLS seema se bahar giri terminal
+        // maangein chup-chaap nahi girengi — ginati +
+        // imaandar note ant me.
+        var droppedToolCalls = 0
         var finishReason: String? = null
         var completed = false
         // Stream beech me kata / server error aaya toh
@@ -860,6 +864,7 @@ class ChatGptClient(
                         if (calls.size >=
                             BoundedRead.MAX_TOOL_CALLS
                         ) {
+                            droppedToolCalls++
                             continue
                         }
                         val serverCallId = item["call_id"]
@@ -1143,6 +1148,29 @@ class ChatGptClient(
             throw ModelCallException(
                 "Server se koi jawab nahi aaya — model ya login jaancho"
             )
+        }
+
+        // Seema se zyada tool maang giri ho aur bachi
+        // maangein chalengi toh imaandar note; finish
+        // aam hi rahega taaki bachi maang na ruke.
+        if (droppedToolCalls > 0 &&
+            finalCalls.isNotEmpty()
+        ) {
+            val note = "\n\n[Tool maang seema (" +
+                BoundedRead.MAX_TOOL_CALLS +
+                ") se zyada aayi thi — " +
+                droppedToolCalls +
+                " maang chhod di gayi, baaki chalengi.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Kata stream/seema par finish khaali ho toh
+        // pura jawab nahi mana jayega (seema wala
+        // raasta pehle error nishan chhod deta tha).
+        if ((streamCut || streamTruncated) &&
+            finishReason.isNullOrBlank()
+        ) {
+            finishReason = "error"
         }
 
         return ChatResult(

@@ -2996,8 +2996,16 @@ async function handleBridgeSendInner(req, res, room) {
       return sendJson(res, 409, { ok: false,
         error: "Yeh msg_id pehle se alag message par hai." });
     }
+    // Deduped jawab me bhi truncated saaf: pehli
+    // koshish ka jawab kata ho toh retry par hi
+    // bhejne wale ko pata chalta hai aadha gaya.
+    // existing.truncated asal (text ya topic kata
+    // tha); is koshish ka truncated bhi jodo —
+    // retry lamba ho aur kata hissa stored se
+    // mil jaye toh bhi kata toh hai.
     return sendJson(res, 200,
-      { ok: true, deduped: true, msg_id: key });
+      { ok: true, deduped: true, msg_id: key,
+        truncated: !!(existing.truncated || truncated) });
   }
   const msg = {
     msg_id: key, from, to,
@@ -3006,6 +3014,9 @@ async function handleBridgeSendInner(req, res, room) {
     ts: Math.floor(Date.now() / 1000),
     seq: ++room.seq,
     storedAt: Date.now(),
+    // Andar ka nishan (pub me nahi jata): deduped
+    // retry par truncated batane ko.
+    truncated,
   };
   // §430: asal byte ginati — emoji/CJK text
   // .length se aadha gina jata tha, kul seema
@@ -3044,7 +3055,18 @@ async function handleBridgeSendInner(req, res, room) {
     bridgeRemoveFront(room);
   }
   bridgeEnforceCap();
-  const { storedAt, bytes, ...pub } = msg;
+  // Kul seema wala eviction abhi bheja message hi
+  // uda de toh ok:true jhooth hoga — message gaya
+  // hi nahi. Dedupe nishan bhi saath gaya
+  // (bridgeRemoveFront byId saaf karta hai),
+  // isliye wahi msg_id se retry surakshit hai:
+  // imaandar retryable 503 do.
+  if (room.byId.get(key) !== msg) {
+    return sendJson(res, 503, { ok: false,
+      retryable: true, msg_id: key,
+      error: "Bridge bhara hai, message rakha nahi gaya. Wahi msg_id se phir bhejo." });
+  }
+  const { storedAt, bytes, truncated: _trunc, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, deduped: false, msg_id: key,
       truncated, message: pub });
@@ -3112,7 +3134,7 @@ function handleBridgeInbox(req, res, url) {
   }
   sendJson(res, 200, { ok: true,
     messages: msgs.map(
-      ({ storedAt, bytes, ...m }) => m) });
+      ({ storedAt, bytes, truncated, ...m }) => m) });
   // §445: padha-nishan jawab flush hone ke baad
   // hi lagega — pehle jawab raaste me kat jaye
   // toh bhi message padha gin liya jata tha aur
@@ -3149,7 +3171,7 @@ function handleBridgeMessage(req, res, msgId) {
     return sendJson(res, 404,
       { ok: false, error: "Message nahi mila." });
   }
-  const { storedAt, bytes, ...pub } = msg;
+  const { storedAt, bytes, truncated, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, state: "done", message: pub });
 }

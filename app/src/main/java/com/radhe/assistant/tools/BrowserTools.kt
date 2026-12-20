@@ -1240,6 +1240,9 @@ private fun payloadDialogSection(info: JSONObject): String? {
     val payload = info.optString("payload")
     val pingFull = info.optString("pingFull")
     if (info.optBoolean("payloadTooBig") ||
+        // Ping pate seema se zyada: kata dikha kar
+        // haan nahi hogi (payload wala niyam).
+        info.optBoolean("pingTooBig") ||
         // Form-hash seema tooti: pin poora form nahi
         // bandh sakta, kata hash par haan nahi hogi.
         info.optBoolean("formFieldsTooBig") ||
@@ -1390,8 +1393,34 @@ private val JS_PIN_HELPERS = """
           if (nm.length > 4000 || tp.length > 4000 ||
               vl.length > 4000)
             return 'tooBig';
+          var val = vl;
+          if (f.tagName === 'SELECT' && f.options) {
+            // Multi-select me f.value sirf pehla
+            // chuna mulya deta hai — baaki chune
+            // mulya pin ke bahar the, page anumati
+            // ke baad woh badal kar bhej sakta tha.
+            // Saare chune mulya hash me, seema
+            // payload wali hi (200 option, kul
+            // chuna mulya 4000): seema toote toh
+            // 'tooBig', kata hash par haan nahi.
+            if (f.options.length > 200)
+              return 'tooBig';
+            var picked = [], pickedLen = 0;
+            for (var k=0;k<f.options.length;k++) {
+              if (!f.options[k].selected) continue;
+              var sv = String(
+                f.options[k].value || '');
+              pickedLen += sv.length + 1;
+              if (sv.length > 4000 ||
+                  pickedLen > 4000)
+                return 'tooBig';
+              picked.push(sv);
+            }
+            val = picked.length + ':' +
+              picked.join('\u0001');
+          }
           v = nm + '=' + tp + '=' +
-            (f.checked ? '1' : '0') + '=' + vl;
+            (f.checked ? '1' : '0') + '=' + val;
         } catch (e) {}
         for (var j=0;j<v.length;j++)
           h = ((h << 5) + h + v.charCodeAt(j)) | 0;
@@ -1436,15 +1465,23 @@ private val JS_PIN_HELPERS = """
     function jennaPingFull(el){
       var ping = el.getAttribute ?
         (el.getAttribute('ping') || '') : '';
-      if (!ping) return '';
+      if (!ping) return {text:'', tooBig:false};
+      // 10 se zyada ping pate kata dikha kar haan
+      // nahi hogi — payload wala hi 'tooBig'
+      // nishan, anumati rukegi. Vishal ping
+      // attribute split se pehle hi seema-band.
+      if (ping.length > 8192)
+        return {text:'', tooBig:true};
       var parts = ping.split(/\s+/), out = [];
-      for (var i=0;i<parts.length && i<10;i++){
+      for (var i=0;i<parts.length;i++){
         if (!parts[i]) continue;
+        if (out.length >= 10)
+          return {text:'', tooBig:true};
         try {
           out.push(new URL(parts[i], document.baseURI).href);
         } catch (e) { out.push('(anjaan pata)'); }
       }
-      return out.join('\n');
+      return {text: out.join('\n'), tooBig:false};
     }
     function jennaFormPayload(el){
       if (!el.form || !el.form.elements)
@@ -1661,6 +1698,7 @@ class BrowserClickTool : Tool {
                 formFields: jennaFormFields(chosen)
               };
               var payload = jennaFormPayload(chosen);
+              var ping = jennaPingFull(chosen);
               jennaPin(${jsQuote(token)}, chosen, snap);
               return JSON.stringify({
                 ok: true,
@@ -1674,7 +1712,8 @@ class BrowserClickTool : Tool {
                 payload: payload.text,
                 payloadTooBig: payload.tooBig,
                 hasForm: payload.hasForm,
-                pingFull: jennaPingFull(chosen),
+                pingFull: ping.text,
+                pingTooBig: ping.tooBig,
                 kind: exact ? 'exact' : 'partial',
                 count: exact ? exactCount : partialCount,
                 page: snap.page
@@ -2083,7 +2122,41 @@ class BrowserTypeTool : Tool {
               chosen.dispatchEvent(new Event('change',{bubbles:true}));
               ${if (submit) """
               var form = chosen.form;
-              if (form) { if (form.requestSubmit) form.requestSubmit(); else form.submit(); return 'Bhar kar bhej diya.'; }
+              if (form) {
+                // Validation roke toh 'bhej diya'
+                // jhooth tha — pehle jaancho, page
+                // par galti dikhao bhi. noValidate
+                // form par jaanch nahi lagegi.
+                if (!form.noValidate &&
+                    form.checkValidity &&
+                    !form.checkValidity()) {
+                  if (form.reportValidity)
+                    form.reportValidity();
+                  return 'Bhar diya, par form bhej nahi paya — koi dabba khaali/galat hai, page par dekho.';
+                }
+                var submitted = false, prevented = false;
+                var onSubmit = function(e) {
+                  submitted = true;
+                  if (e.defaultPrevented)
+                    prevented = true;
+                };
+                form.addEventListener('submit', onSubmit);
+                try {
+                  if (form.requestSubmit)
+                    form.requestSubmit();
+                  else form.submit();
+                } finally {
+                  form.removeEventListener(
+                    'submit', onSubmit);
+                }
+                // Page ka JS submit rok le (SPA) toh
+                // bheja gaya pakka nahi hai.
+                if (submitted && prevented)
+                  return 'Bhar diya; page ke JS ne submit roka — bheja gaya pakka nahi, browser_read se dekho.';
+                if (!submitted && form.requestSubmit)
+                  return 'Bhar diya, par form bhej nahi paya — page/validation ne roka hoga, browser_read se dekho.';
+                return 'Bhar kar bhej diya.';
+              }
               chosen.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
               return 'Bhar diya, Enter dabaa diya (form nahi mila).';
               """ else "return 'Bhar diya.';"}

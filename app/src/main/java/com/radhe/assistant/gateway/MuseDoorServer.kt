@@ -1172,8 +1172,20 @@ object MuseDoorServer {
             // jayega; asar ho chuka ho sakta hai, isliye
             // outcome_unknown saaf — blind retry nahi.
             val finalResult = if (epoch != doorEpoch) {
-                // Kaam shuru ho chuka tha — notStarted
-                // nahi, cache wala outcome_unknown hi.
+                // Side-effect: kaam shuru ho chuka tha —
+                // notStarted nahi, cache wala
+                // outcome_unknown hi, blind retry nahi.
+                // Sirf padhai: asar kuch hua hi nahi,
+                // isliye notStarted — warna yeh 403
+                // relay/disk dedup me done bankar wahi
+                // chaabi ki retry TTL bhar yahi replay
+                // karti aur taaza padhai kabhi chalti
+                // hi nahi. Jawab phir bhi 403 hi hai:
+                // purani chaabi par padha data nahi
+                // jayega, retry nayi epoch par chalegi.
+                // doorSeen par asar nahi: useIdem sirf
+                // side-effect par hai, wahan
+                // notStarted hamesha false rahega.
                 DispatchResult(
                     403,
                     JSONObject()
@@ -1183,7 +1195,8 @@ object MuseDoorServer {
                             "error",
                             "Darwaza band ho gaya ya chaabi " +
                                 "badal gayi."
-                        ).toString()
+                        ).toString(),
+                    notStarted = !sideEffect
                 )
             } else {
                 // notStarted waisa hi aage: seva-band/

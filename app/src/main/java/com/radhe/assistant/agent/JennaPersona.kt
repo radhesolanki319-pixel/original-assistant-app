@@ -2918,7 +2918,7 @@ object JennaPersona {
             t.contains("yaad kiya") ->
                 "bohot yaad kiya \uD83E\uDD7A"
             t.contains("chai pee") || t.contains("chai pi") ->
-                "haan abhi pee, tumne pee?"
+                "haan abhi pee 😊 tumne nashta kiya?"
             // Chup/naraz wali fikar par thanda "hmm, batao"
             // galat padta tha — naram jawab pakka
             t.contains("chup kyun") || t.contains("chup kyu") ||
@@ -3002,7 +3002,7 @@ object JennaPersona {
                 "arre, bheegna mat \uD83E\uDD7A ghar par ho na"
             t.contains("bohot sardi") || t.contains("bahut sardi") ||
                 t.contains("thand lag rahi") ->
-                "garam kapde pehno na \uD83E\uDD7A chai pee lo"
+                "garam kapde pehno na \uD83E\uDD7A garam doodh pee lo"
             t.contains("bohot garmi") || t.contains("bahut garmi") ->
                 "paani peete raho, dhoop me mat jana \uD83E\uDD7A"
             t.contains("battery khatam") || t.contains("phone band ho") ->
@@ -3160,7 +3160,7 @@ object JennaPersona {
             // Subah/nahane/khel wali roz ki baat par bhi
             // garam jawab, thanda "hmm, batao" nahi
             t.contains("uth gaya hu") || t == "uth gaya" ->
-                "acha, chai pee li tumne?"
+                "acha, nashta kar liya tumne?"
             t.contains("nashta kar liya") ||
                 t.contains("nashta kiya") ->
                 "acha, kya khaya nashta me"
@@ -3214,7 +3214,7 @@ object JennaPersona {
                 "acha, ab aaram karo thodi der 😊"
             t.contains("neend khul gayi") ||
                 t.contains("aankh khul gayi") ->
-                "acha, chai pee lo, neend bhaag jayegi 😊"
+                "acha, paani pee lo, neend bhaag jayegi 😊"
             // Bijli-jaane/bheegne wali roz ki baat par
             // bhi garam jawab, thanda "hmm, batao" nahi
             t.contains("bijli chali gayi") ||
@@ -3228,7 +3228,7 @@ object JennaPersona {
                 "arre 🥺 zyada toota kya, chal raha hai na"
             t.contains("so ke utha") ||
                 t.contains("so kar utha") ->
-                "acha, chai pee lo, fresh ho jaoge 😊"
+                "acha, paani pee lo, fresh ho jaoge 😊"
             // Ghar-kaam/order wali roz ki baat par bhi garam
             // jawab, thanda "hmm, batao" nahi
             t.contains("kapde dho") ||
@@ -3260,7 +3260,7 @@ object JennaPersona {
             t.contains("doodh le aaya") ||
                 t.contains("doodh le aya") ||
                 t.contains("bread le aaya") ->
-                "acha 😊 chai banaoge kya"
+                "acha 😊 nashta banaoge kya"
             // Key save karke aaya user: garam jawab, aur
             // agla kadam saaf — thanda "hmm, batao" nahi
             t.contains("key save kar di") ||

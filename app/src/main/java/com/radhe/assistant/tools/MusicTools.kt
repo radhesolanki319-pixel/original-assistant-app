@@ -801,6 +801,94 @@ class MusicControlTool(
         return describe(controller)
     }
 
+    /** Session ki asal position (ms), na mile toh -1. */
+    private fun positionOf(
+        controller: MediaController
+    ): Long = try {
+        val st = controller.playbackState
+        if (st == null || st.position < 0L) {
+            -1L
+        } else {
+            val speed = st.playbackSpeed
+            val age = SystemClock.elapsedRealtime() -
+                st.lastPositionUpdateTime
+            if (speed > 0f && age in 0..10_000L) {
+                st.position + (age * speed).toLong()
+            } else {
+                st.position
+            }
+        }
+    } catch (ignored: Throwable) {
+        -1L
+    }
+
+    /** Skip se pehle/baad ke gaane ki pehchan. */
+    private data class TrackSnap(
+        val title: String?,
+        val mediaId: String?,
+        val queueId: Long?,
+        val positionMs: Long
+    )
+
+    private fun trackSnap(
+        controller: MediaController
+    ): TrackSnap {
+        val mediaId = try {
+            controller.metadata?.getString(
+                MediaMetadata.METADATA_KEY_MEDIA_ID
+            )?.trim()?.takeIf { it.isNotBlank() }
+        } catch (ignored: Throwable) {
+            null
+        }
+        val queueId = try {
+            controller.playbackState
+                ?.activeQueueItemId
+                ?.takeIf { it >= 0L }
+        } catch (ignored: Throwable) {
+            null
+        }
+        return TrackSnap(
+            title = realTitle(controller),
+            mediaId = mediaId,
+            queueId = queueId,
+            positionMs = positionOf(controller)
+        )
+    }
+
+    /**
+     * Gaana asal me badla kya: alag mediaId/queueId/
+     * naam, ya wahi gaana shuru se (repeat/previous
+     * par position reset). Kuch load hi na tha aur
+     * ab gaana aaya toh woh bhi badlav hai.
+     */
+    private fun trackChanged(
+        before: TrackSnap,
+        after: TrackSnap
+    ): Boolean {
+        if (before.mediaId != null &&
+            after.mediaId != null &&
+            before.mediaId != after.mediaId
+        ) return true
+        if (before.queueId != null &&
+            after.queueId != null &&
+            before.queueId != after.queueId
+        ) return true
+        if (before.title != null &&
+            after.title != null &&
+            before.title != after.title
+        ) return true
+        if (before.title == null &&
+            before.mediaId == null &&
+            (after.title != null ||
+                after.mediaId != null)
+        ) return true
+        // Wahi gaana dobara shuru: position peeche
+        // reset hua. Aage badhna badlav nahi hai.
+        return before.positionMs > 3_000L &&
+            after.positionMs >= 0L &&
+            after.positionMs < before.positionMs - 2_000L
+    }
+
     /**
      * Asal haalat bajne ki ho jaye, utna intezaar karo.
      * Jaanch sirf usi app ke taaza session par hoti hai
@@ -825,22 +913,6 @@ class MusicControlTool(
         var proofTitle: String? = null
         var proofPos = -1L
         var proofSince = 0L
-        fun positionOf(c: MediaController): Long {
-            return try {
-            val st = c.playbackState ?: return -1L
-            if (st.position < 0L) return -1L
-            val speed = st.playbackSpeed
-            val age = SystemClock.elapsedRealtime() -
-                st.lastPositionUpdateTime
-            if (speed > 0f && age in 0..10_000L) {
-                st.position + (age * speed).toLong()
-            } else {
-                st.position
-            }
-        } catch (ignored: Throwable) {
-            -1L
-        }
-        }
         while (true) {
             val playing = sessions().firstOrNull {
                 it.packageName == targetPackage && isPlaying(it)
@@ -1137,6 +1209,10 @@ class MusicControlTool(
                 if (!fireAllowed(3_600L)) {
                     return deadlineMessage()
                 }
+                // Skip se pehle gaane ki pehchan rakho:
+                // pehle wahi gaana bajta rehne par bhi
+                // safalta wala describe mil jata tha.
+                val before = trackSnap(freshOf(controller))
                 if (action == "next") {
                     controls.skipToNext()
                 } else {
@@ -1152,16 +1228,58 @@ class MusicControlTool(
                 ) {
                     pressPlay(fresh)
                 }
-                if (awaitPlaying(fresh)) {
-                    describe(freshOf(fresh))
-                } else {
-                    // Skip ho chuka, naam na aaya par
-                    // session bajne ki haalat me hai:
-                    // seedhi dobara skip/dabav na mare,
-                    // imaandar naam-pakka-nahi jawab do.
-                    freshOf(fresh).takeIf {
-                        isAudibleState(it)
-                    }?.let { describe(it) }
+                // Bajne ka proof awaitPlaying hi dega
+                // (asal naam + position aage badhta).
+                val playing = awaitPlaying(fresh)
+                var current = freshOf(fresh)
+                var changed = trackChanged(
+                    before, trackSnap(current)
+                )
+                if (!changed) {
+                    // Metadata peeche aa sakta hai —
+                    // thoda aur dekho, dobara skip
+                    // bilkul nahi (ek next, do gaane).
+                    val waitUntil =
+                        SystemClock.elapsedRealtime() +
+                            minOf(
+                                1_800L,
+                                maxOf(
+                                    0L, remainingMs() - 300L
+                                )
+                            )
+                    while (!changed &&
+                        SystemClock.elapsedRealtime() <
+                        waitUntil
+                    ) {
+                        delay(300L)
+                        current = freshOf(fresh)
+                        changed = trackChanged(
+                            before, trackSnap(current)
+                        )
+                    }
+                }
+                when {
+                    changed && playing ->
+                        describe(current)
+                    changed &&
+                        isAudibleState(current) ->
+                        // Badlav pakka, bajne ka proof
+                        // naam/position se nahi aaya —
+                        // describe wahi imaandar bolega.
+                        describe(current)
+                    changed -> null
+                    // Kuch load hi nahi tha aur ab bhi
+                    // nahi: cold seedhi jagayegi (skip
+                    // dobara nahi hoga, alreadySkipped).
+                    before.title == null &&
+                        before.mediaId == null &&
+                        !isAudibleState(current) -> null
+                    else ->
+                        // Skip dabaa, par gaana badla
+                        // dikha hi nahi — safalta ka
+                        // daawa nahi, asal haalat saath.
+                        "Gaana badla pakka nahi hua 🫠 " +
+                            describe(current)
                 }
             }
             else -> null

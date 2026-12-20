@@ -373,6 +373,12 @@ class OpenAiClient : ModelClient {
         // maang aaye toh uske bina-id tukde bhi naye
         // khane me jayein, pehli maang me nahi.
         val activeToolSlot = mutableMapOf<Int, Int>()
+        // MAX_TOOL_CALLS seema se bahar giri maangein:
+        // pehle chup-chaap girti thi, jawab pura lagta
+        // tha. Alag pehchan se ginati (dohra chunk /
+        // tukda dobara nahi ginega), ant me imaandar
+        // note lagega.
+        val droppedToolKeys = mutableSetOf<String>()
         var finishReason: String? = null
         var sawAnyData = false
         // Kuch model asal jawab reasoning_content me rakh dete
@@ -612,7 +618,10 @@ class OpenAiClient : ModelClient {
                         if (index !in toolCalls &&
                             toolCalls.size >=
                             BoundedRead.MAX_TOOL_CALLS
-                        ) return@forEachIndexed
+                        ) {
+                            droppedToolKeys.add("msg:$index")
+                            return@forEachIndexed
+                        }
                         val builder = ToolCallBuilder()
                         builder.id = callObject["id"]
                             .primitiveContent() ?: ""
@@ -765,6 +774,13 @@ class OpenAiClient : ModelClient {
                 if (index !in 0 until
                     BoundedRead.MAX_TOOL_CALLS
                 ) {
+                    if (index >=
+                        BoundedRead.MAX_TOOL_CALLS
+                    ) {
+                        droppedToolKeys.add(
+                            "delta-index:$index"
+                        )
+                    }
                     return@forEachIndexed
                 }
                 // Ek hi index par dusri maang (alag id):
@@ -790,7 +806,13 @@ class OpenAiClient : ModelClient {
                 activeToolSlot[index] = slot
                 if (slot !in toolCalls &&
                     toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
-                ) return@forEachIndexed
+                ) {
+                    droppedToolKeys.add(
+                        callId?.let { "id:$it" }
+                            ?: "slot:$slot"
+                    )
+                    return@forEachIndexed
+                }
                 val builder = toolCalls.getOrPut(slot) { ToolCallBuilder() }
                 callId?.let { builder.id = it }
                 val function = callObject["function"] as? JsonObject
@@ -821,6 +843,11 @@ class OpenAiClient : ModelClient {
                         toolCalls.size >=
                         BoundedRead.MAX_TOOL_CALLS)
                 ) {
+                    if (toolCalls.keys.none { it != -1 } &&
+                        -1 !in toolCalls
+                    ) {
+                        droppedToolKeys.add("legacy")
+                    }
                     return@let
                 }
                 val builder = toolCalls.getOrPut(-1) {
@@ -902,7 +929,10 @@ class OpenAiClient : ModelClient {
                 val function = callObject["function"] as? JsonObject
                 if (index !in toolCalls &&
                     toolCalls.size >= BoundedRead.MAX_TOOL_CALLS
-                ) return@forEachIndexed
+                ) {
+                    droppedToolKeys.add("plain:$index")
+                    return@forEachIndexed
+                }
                 val builder = toolCalls.getOrPut(index) { ToolCallBuilder() }
                 builder.id = callObject["id"].primitiveContent() ?: ""
                 builder.name.append(
@@ -1099,6 +1129,32 @@ class OpenAiClient : ModelClient {
         }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+        }
+
+        // Seema se zyada tool maang giri ho aur bachi
+        // maangein chalengi toh imaandar note: finish
+        // aam hi rahega (error karne par kata-jawab
+        // wale jaal bachi maang bhi rok sakte the),
+        // note model/user dono ko sach batayega.
+        if (droppedToolKeys.isNotEmpty() &&
+            toolCalls.isNotEmpty()
+        ) {
+            val note = "\n\n[Tool maang seema (" +
+                BoundedRead.MAX_TOOL_CALLS +
+                ") se zyada aayi thi — " +
+                droppedToolKeys.size +
+                " maang chhod di gayi, baaki chalengi.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Kata stream/seema par finish khaali reh jaye
+        // toh isAbnormalFinish use pura jawab maan
+        // leta tha — ant me error nishan pakka karo.
+        if ((streamCut || streamTruncated) &&
+            finishReason.isNullOrBlank() &&
+            refusal.isBlank()
+        ) {
+            finishReason = "error"
         }
 
         return ChatResult(

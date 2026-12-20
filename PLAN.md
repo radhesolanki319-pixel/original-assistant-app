@@ -23752,3 +23752,73 @@ sticker proof, Jenna brain key/Google
 login, LAN door faisla, §426 background-
 music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §448 Do-agent audit jaal 8 + chai (2026-12-20 subah, 11:03 run)
+
+Android 6 + relay/door 2 jaal band, design
+achhuta; boli me sirf chai sudhaar (user
+2026-12-20: chai nahi peeta):
+- **Browser pin multi-select/ping:** pin hash
+  ab select ke saare chune option bandhta hai
+  (seema-paar tooBig, anumati ruke); 11vi+
+  ping URL bhi tooBig — dabbe me na dikhi
+  manzil/maal haan ke baad nahi badlega.
+- **Kata stream pura nahi:** chaaron provider
+  client me stream kata/seema par finish
+  khaali ho toh "error" — aadha aux-saar/
+  subagent/MoA jawab pura bankar cache nahi
+  hoga. 32 se zyada tool maang gini jati hai,
+  kata-note text me (finish aam, bachi maang
+  chalti hai).
+- **Gaana skip jhoothi safalta band:** next/
+  previous se pehle title/mediaId/queueId/
+  position; safalta sirf asal badlav par,
+  warna "badla pakka nahi hua" + maujuda
+  haal. 'Baj raha hai' niyam waisa hi.
+- **browser_type submit jhooth band:**
+  checkValidity/reportValidity pehle, submit
+  event/defaultPrevented jaanch — validation
+  ya SPA rok par "bhej diya" nahi bolega.
+- **Chai linein:** subah/proactive aur canned
+  jawabon me chai ki jagah nashta/doodh/paani;
+  user khud chai bole toh pehchan waisi hi,
+  Jenna ki apni aadat waisi hi.
+- **Relay bridge:** bheja message apni hi
+  bhej par evict ho jaye toh ok nahi, 503
+  retryable (wahi msg_id phir chalega);
+  deduped jawab me truncated nishan bhi.
+- **Door epoch read-only:** beech me epoch
+  badle toh read-only 403 done/cache nahi
+  hoga, retry nayi epoch par chalegi;
+  side-effect idempotency waisi hi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1485 class.
+Relay node --check saaf; throwaway test
+12/12 pass (evict-503, dedupe truncated).
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§448 agle ek-saath
+build me jayenge.
+Bache jaal: cancel-notice pakki raseed
+(relay+phone echo), pairing global-cap
+reserve, claimed-code re-register 409,
+terminal output reader-drain nishan,
+SessionDb 9k kata-nishan, ModelCatalog
+seema nishan; asal-aakar kai-IP farm,
+poll-credit 15s phone jaanch, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN
+door faisla, §426 background-music phone
+proof. 'Sab chalta hai' proof se pehle nahi.

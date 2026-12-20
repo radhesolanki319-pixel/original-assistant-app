@@ -547,6 +547,10 @@ class GeminiClient(
     ): ChatResult {
         val text = StringBuilder()
         val toolCalls = mutableListOf<ToolCall>()
+        // MAX_TOOL_CALLS seema se bahar giri maangein
+        // chup-chaap nahi girengi — alag pehchan se
+        // ginati, ant me imaandar note.
+        val droppedToolKeys = mutableSetOf<String>()
         var finishReason: String? = null
         var blockReason: String? = null
         var sawAnyData = false
@@ -739,6 +743,16 @@ class GeminiClient(
                                 name to argsJson
                             )
                         if (!replay &&
+                            toolCalls.size >=
+                            BoundedRead.MAX_TOOL_CALLS
+                        ) {
+                            droppedToolKeys.add(
+                                serverId?.takeIf {
+                                    it.isNotBlank()
+                                } ?: (name + "\u0001" + argsJson)
+                            )
+                        }
+                        if (!replay &&
                             toolCalls.size < BoundedRead.MAX_TOOL_CALLS) toolCalls.add(
                             ToolCall(
                                 id = serverId
@@ -840,6 +854,21 @@ class GeminiClient(
                         ?.let { callObject ->
                             val name = callObject["name"]
                                 .primitiveContent()
+                            if (!name.isNullOrBlank() &&
+                                toolCalls.size >=
+                                BoundedRead.MAX_TOOL_CALLS
+                            ) {
+                                droppedToolKeys.add(
+                                    callObject["id"]
+                                        .primitiveContent()
+                                        ?.takeIf {
+                                            it.isNotBlank()
+                                        } ?: (name + "\u0001" +
+                                            (callObject["args"]
+                                                ?.toString()
+                                                ?: "{}"))
+                                )
+                            }
                             if (!name.isNullOrBlank() &&
                                 toolCalls.size <
                                 BoundedRead.MAX_TOOL_CALLS
@@ -1073,6 +1102,28 @@ class GeminiClient(
         }
         if (!sawAnyData && text.isEmpty() && toolCalls.isEmpty()) {
             throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
+        }
+
+        // Seema se zyada tool maang giri ho aur bachi
+        // maangein chalengi toh imaandar note; finish
+        // aam hi rahega taaki bachi maang na ruke.
+        if (droppedToolKeys.isNotEmpty() &&
+            toolCalls.isNotEmpty()
+        ) {
+            val note = "\n\n[Tool maang seema (" +
+                BoundedRead.MAX_TOOL_CALLS +
+                ") se zyada aayi thi — " +
+                droppedToolKeys.size +
+                " maang chhod di gayi, baaki chalengi.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Kata stream/seema par finish khaali ho toh
+        // pura jawab nahi mana jayega.
+        if ((streamCut || streamTruncated) &&
+            finishReason.isNullOrBlank() && !safetyStop
+        ) {
+            finishReason = "error"
         }
 
         return ChatResult(

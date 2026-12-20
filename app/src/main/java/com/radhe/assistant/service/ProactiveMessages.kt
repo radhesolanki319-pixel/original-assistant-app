@@ -868,7 +868,7 @@ object ProactiveMessages {
     private val proactiveLines:
         Map<String, List<Pair<String, String>>> = mapOf(
             "subah" to listOf(
-                "Good morning 😊 uth gaye? chai pee li ya abhi neend me ho" to
+                "Good morning 😊 uth gaye? nashta kar liya ya abhi neend me ho" to
                     "Good morning",
                 "Subah ho gayi ☀️ aaj ka din kaisa lag raha hai, batao na" to
                     "Subah ho gayi",

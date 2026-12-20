@@ -132,6 +132,9 @@ class AnthropicClient : ModelClient {
         var continuationChars = 0L
         val mergedText = StringBuilder()
         val mergedToolCalls = mutableListOf<ToolCall>()
+        // Segment milakar seema se bahar giri maangein
+        // chup-chaap nahi girengi — ginati + note.
+        var mergedDroppedTools = 0
         var continuations = 0
 
         // Record yaha nahi hota: streamChat ka finally
@@ -234,11 +237,6 @@ class AnthropicClient : ModelClient {
                 )
             }
             for (call in segment.result.toolCalls) {
-                if (mergedToolCalls.size >=
-                    BoundedRead.MAX_TOOL_CALLS
-                ) {
-                    break
-                }
                 // Continuation wahi tool_use block
                 // dohra de (ek hi id, naam aur args)
                 // toh woh ek hi maang hai — do baar
@@ -251,12 +249,33 @@ class AnthropicClient : ModelClient {
                         it.argumentsJson ==
                             call.argumentsJson
                 }
-                if (!repeated) mergedToolCalls.add(call)
+                if (repeated) continue
+                if (mergedToolCalls.size >=
+                    BoundedRead.MAX_TOOL_CALLS
+                ) {
+                    mergedDroppedTools++
+                    continue
+                }
+                mergedToolCalls.add(call)
             }
             val partial = segment.continuationContent
-                ?: return mergedResult(
+            if (partial == null) {
+                if (mergedDroppedTools > 0 &&
+                    mergedToolCalls.isNotEmpty()
+                ) {
+                    val note = "\n\n[Tool maang seema (" +
+                        BoundedRead.MAX_TOOL_CALLS +
+                        ") se zyada aayi thi — " +
+                        mergedDroppedTools +
+                        " maang chhod di gayi, " +
+                        "baaki chalengi.]"
+                    mergedText.append(note)
+                    onDelta(note)
+                }
+                return mergedResult(
                     segment.result.finishReason
                 )
+            }
             // §386: raw partial ka kul budget — kharab
             // proxy har segment me ~8M akshar ke block
             // bhej kar heap phula sakta tha. Paar ho toh
@@ -657,6 +676,11 @@ class AnthropicClient : ModelClient {
             return piece
         }
         val toolBlocks = linkedMapOf<Int, ToolBlockBuilder>()
+        // MAX_TOOL_CALLS seema se bahar giri maangein
+        // chup-chaap nahi girengi — khana-pehchan se
+        // ginati (ek hi block ke tukde dobara nahi
+        // ginenge), ant me imaandar note.
+        val droppedToolKeys = mutableSetOf<Int>()
         // Kachche content block waisi hi bacha rakho:
         // pause_turn par yahi partial content server
         // ko wapas jata hai. Sirf text/tool_use nahi —
@@ -742,6 +766,7 @@ class AnthropicClient : ModelClient {
             if (toolBlocks.size >=
                 BoundedRead.MAX_TOOL_CALLS
             ) {
+                droppedToolKeys.add(key)
                 return null
             }
             val builder = ToolBlockBuilder()
@@ -1499,6 +1524,28 @@ class AnthropicClient : ModelClient {
             } else if (!priorHasContent) {
                 throw ModelCallException("Server se koi jawab nahi aaya — model ya URL jaancho")
             }
+        }
+
+        // Seema se zyada tool maang giri ho aur bachi
+        // maangein chalengi toh imaandar note; finish
+        // aam hi rahega taaki bachi maang na ruke.
+        if (droppedToolKeys.isNotEmpty() &&
+            toolBlocks.isNotEmpty()
+        ) {
+            val note = "\n\n[Tool maang seema (" +
+                BoundedRead.MAX_TOOL_CALLS +
+                ") se zyada aayi thi — " +
+                droppedToolKeys.size +
+                " maang chhod di gayi, baaki chalengi.]"
+            text.append(note)
+            onDelta(note)
+        }
+        // Kata stream/seema par finish khaali ho toh
+        // pura jawab nahi mana jayega.
+        if ((streamCut || streamTruncated) &&
+            finishReason.isNullOrBlank()
+        ) {
+            finishReason = "error"
         }
 
         // Usage yaha record nahi hota: executeOnce
