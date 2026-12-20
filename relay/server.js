@@ -2145,11 +2145,16 @@ async function handleAck(req, res) {
     // poll ke turant baad aata hai, isliye 2 minute
     // ki seema kaafi hai. Purana/nakli kamra aam
     // pool se padhega, mana nahi hoga.
+    // §471: lamba kaam chale aur poll 2 minute se
+    // purana ho toh sthapit Jenna ka ack aam pool
+    // me trickle flood se 429 khata tha. Pehchan
+    // (poll itihaas) par bhi reserved milega.
     const ackReserved =
-      Date.now() - room.lastPollAt < 120_000;
+      Date.now() - room.lastPollAt < 120_000 ||
+      pollHistoryEstablished(room, Date.now());
     data = JSON.parse(
       await readBody(req, 4096, ackReserved, 5000, "ack",
-        roomEstablished(room)));
+        pollHistoryEstablished(room, Date.now())));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -2249,8 +2254,12 @@ async function handleReply(req, res) {
     // Jawab lamba tool-kaam ke baad der se aa sakta
     // hai, isliye reserved seema naram (10 minute);
     // usse purana kamra aam pool se padhega.
+    // §471: 10 minute se lamba tool-kaam, poll
+    // purana — sthapit pehchan par bhi reserved,
+    // warna ho chuka kaam ka natija flood me khoye.
     const replyReserved =
-      Date.now() - room.lastPollAt < 600_000;
+      Date.now() - room.lastPollAt < 600_000 ||
+      pollHistoryEstablished(room, Date.now());
     // §434: 800KB jawab dheere phone-uplink par
     // 15s me pura nahi aata tha — kaam ho chuka,
     // natija kabhi store nahi. Reply ko 60s do;
@@ -3787,8 +3796,14 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   const safeSlice = (s, n) => {
     if (s.length <= n) return s;
     const cut = s.charCodeAt(n - 1);
-    return s.slice(0,
+    const sliced = s.slice(0,
       cut >= 0xd800 && cut <= 0xdbff ? n - 1 : n);
+    // §471: V8 sliced string poori asal string ko
+    // pin karti hai — 30k topic ka 80-akshar tukda
+    // ~30KB heap rokta tha par ginati sirf 80 ki,
+    // byte cap kabhi nahi lagta aur relay OOM.
+    // Buffer se asal copy banao, pin khatam.
+    return Buffer.from(sliced, "utf8").toString("utf8");
   };
   const cutText = safeSlice(text, 8000);
   const cutTopic = safeSlice(
@@ -4683,7 +4698,18 @@ function wsDecode(socket, onData, onClose, room) {
       if (masked) {
         const m = takeBytes(maskOff, 4);
         payload = Buffer.from(payload);
-        for (let i = 0; i < payload.length; i++)
+        // §471: byte-byte XOR ~31MB/s par ek core
+        // kha jata tha (24MB/s bucket ke paas).
+        // 32-bit shabd XOR tez hai; bacha hua
+        // hissa byte se.
+        const mask32 = m.readUInt32LE(0);
+        const words = Math.floor(payload.length / 4);
+        for (let i = 0; i < words; i++) {
+          payload.writeUInt32LE(
+            (payload.readUInt32LE(i * 4) ^ mask32) >>> 0,
+            i * 4);
+        }
+        for (let i = words * 4; i < payload.length; i++)
           payload[i] ^= m[i % 4];
       }
       consume(off + len);

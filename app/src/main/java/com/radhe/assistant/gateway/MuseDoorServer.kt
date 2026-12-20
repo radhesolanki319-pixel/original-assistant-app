@@ -2229,6 +2229,18 @@ object MuseDoorServer {
                     )
                     if (!target.exists()) {
                         fileError("File/folder nahi mila.")
+                    } else if (
+                        target.canonicalPath ==
+                            dest.canonicalPath
+                    ) {
+                        // §471: apne upar hi rename/move
+                        // (idempotent retry) par overwrite
+                        // pehle wahi file mita deta tha,
+                        // phir rename fail — file gayab.
+                        // Wahi jagah hai toh kaam ho chuka.
+                        JSONObject().put("ok", true)
+                            .put("path", dest.absolutePath)
+                            .put("note", "Wahi jagah hai.")
                     } else if (dest.exists() &&
                         !json.optBoolean("overwrite")
                     ) {
@@ -2412,7 +2424,17 @@ object MuseDoorServer {
             // milegi (ApkProvider, read-only).
             val dir = File(context.cacheDir, "install")
             dir.mkdirs()
-            val copy = File(dir, target.name)
+            // §471: asal naam me jagah/koshthak/badi
+            // .APK ho toh ApkProvider copy dene se
+            // mana kar deta tha — installer khulta
+            // tha par file nahi milti thi, jawab
+            // phir bhi ok. Copy ka naam hamesha
+            // saaf aakar ka rakho.
+            val copy = File(
+                dir,
+                "install-" + System.currentTimeMillis() +
+                    ".apk"
+            )
             target.inputStream().use { input ->
                 copy.outputStream().use { input.copyTo(it) }
             }

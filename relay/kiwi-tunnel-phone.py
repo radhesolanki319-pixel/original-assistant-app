@@ -36,7 +36,16 @@ class WS:
         if ln < 126: head = struct.pack("BB", 0x80 | op, 0x80 | ln)
         elif ln < 65536: head = struct.pack("!BBH", 0x80 | op, 0x80 | 126, ln)
         else: head = struct.pack("!BBQ", 0x80 | op, 0x80 | 127, ln)
-        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        # §471: byte-byte generator ~2.6MB/s par
+        # phone core kha jata tha; bade int XOR se
+        # wahi mask tez lagta hai.
+        if data:
+            rep = (mask * ((len(data) + 3) // 4))[:len(data)]
+            masked = (int.from_bytes(data, "little") ^
+                      int.from_bytes(rep, "little")
+                      ).to_bytes(len(data), "little")
+        else:
+            masked = b""
         with self.send_lock:
             self.s.sendall(head + mask + masked)
     def sendall(self, data):

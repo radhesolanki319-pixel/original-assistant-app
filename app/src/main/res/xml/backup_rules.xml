@@ -31,4 +31,11 @@
     <exclude domain="file" path="restore-rollback/" />
     <exclude domain="file" path="relay-seen.json" />
     <exclude domain="file" path="door-seen.json" />
+    <!-- §471: asal mcp/plugins folder workspace me
+         nahi, filesDir me hain — URL me api_key
+         ho sakta hai; outbox me pending jawab ka
+         text/target hai. Teeno backup se bahar. -->
+    <exclude domain="file" path="mcp/" />
+    <exclude domain="file" path="plugins/" />
+    <exclude domain="file" path="gateway-outbox.json" />
 </full-backup-content>

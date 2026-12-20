@@ -25263,3 +25263,66 @@ tukda download/upload, delete/create, APK
 installer tap, update download+install — sab
 phone par sabit karna baki. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §471 Do-agent audit jaal 8 (2026-12-20 raat, 22:33 run)
+
+Android 5 + relay 3 jaal band, design/boli/persona achhuta:
+- **PairingGuard reboot purani entry:** reboot ke baad
+  ginati-entry kabhi purani hoti hi nahi thi
+  (windowElapsed bhavishya par bandh jata tha) —
+  64 purani entry suchi bhare rakhti, naya hamlaawar
+  akele 50 andaze se global rok la kar malik ko band
+  kar sakta tha. Ab sanitize boot jaanta hai, purane
+  boot ki bina-rok entry girti hai; rok achhuti.
+- **Backup rules asal folder:** mcp/ aur plugins/
+  filesDir me hain (workspace me nahi) — URL me
+  api_key ho sakta hai; gateway-outbox.json me
+  pending jawab text/target. Teeno cloud backup +
+  device transfer dono se bahar.
+- **Door rename apne upar:** path==to + overwrite par
+  pehle wahi file mit ti thi, phir rename fail —
+  file gayab. Ab canonical barabar ho toh ok/no-op.
+- **APK install naam:** jagah/koshthak/badi .APK naam
+  ApkProvider mana kar deta tha, jawab phir bhi ok.
+  Copy ka naam ab install-<samay>.apk saaf aakar ka.
+- **Terminal adhura command:** ant me akela \ ya
+  &&/||/| ho toh lapet ki __jenna_rc line usi me
+  jud jati thi — chala command anumati wale se alag,
+  "false &&" nakami safalta dikhti thi. Ab imaandar
+  mana, kuch nahi chalta.
+- **Relay bridge sliced-string pin:** kata text/topic
+  V8 sliced string tha — 30k topic ka 80-akshar tukda
+  ~30KB heap pin karta, ginati sirf 80 ki, byte cap
+  kabhi nahi lagta, relay OOM. Ab Buffer copy.
+- **Relay ack/reply reserved pehchan par:** lamba
+  kaam, poll purana — sthapit Jenna ka ack/reply
+  aam pool me trickle flood se 429 khata, ho chuka
+  kaam ka natija kho sakta tha. Ab poll-itihaas
+  pehchan par bhi reserved slot.
+- **Mask XOR tez:** relay byte-byte XOR ~31MB/s ek
+  core khata tha, phone client ~2.6MB/s. Ab relay
+  32-bit shabd XOR, phone bade-int XOR; dono ki
+  shuddhta odd/empty lambai samet jaanchi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1504 class,
+sirf purani warning. Relay node --check saaf; smoke
+healthz 200. git diff --check saaf. Local commit
+sirf is kaam ki fileon ka, push/APK nahi —
+§381–§471 agle ek-saath build me jayenge.
+Bache jaal: relay evict-scan budget + sasta-chhoot
+aggregate bucket, plugin/MCP enqueue DNS raasta
+(phone test), acked waiter-global, pong data-kataar
+peeche, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof), update
+checker versionCode (workflow web UI), Drive
+resumable upload (phone test pehle), user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file darwaza
+phone proof. 'Sab chalta hai' proof se pehle nahi.

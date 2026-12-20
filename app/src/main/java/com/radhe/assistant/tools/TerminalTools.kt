@@ -151,6 +151,24 @@ class TerminalRunTool(context: Context) : Tool {
             return "Command bahut lamba hai (${command.length} akshar), " +
                 "seema $MAX_COMMAND_CHARS hai."
         }
+        // §471: command ke ant me akela "\" ya
+        // &&/||/| ho toh lapet ki agli line
+        // (__jenna_rc) usi command me jud jati thi —
+        // chala hua command anumati wale se alag,
+        // aur "false &&" par nakami safalta dikhti
+        // thi. Aisa adhura command imaandari se
+        // mana karo, pura likh kar bhejo.
+        val trailingSlashes =
+            command.takeLastWhile { it == '\\' }.length
+        if (trailingSlashes % 2 == 1 ||
+            command.endsWith("&&") ||
+            command.endsWith("||") ||
+            command.endsWith("|")
+        ) {
+            return "Command adhura lag raha hai (ant me " +
+                "\\ ya &&/||/|) — pura command ek " +
+                "saath likh kar bhejo, kuch nahi chala."
+        }
         val timeoutSec = ToolArgs.long(args, "timeout_sec", 30L)
             .coerceIn(5L, 120L)
         val background = ToolArgs.bool(args, "background")

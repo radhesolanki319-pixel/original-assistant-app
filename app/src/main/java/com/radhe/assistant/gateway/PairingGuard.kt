@@ -72,7 +72,9 @@ object PairingGuard {
             val nowElapsed = SystemClock.elapsedRealtime()
             val boot = bootCount(context)
             var state = states[channel]
-                ?: load(context, channel, nowWall, nowElapsed)
+                ?: load(
+                    context, channel, nowWall, nowElapsed, boot
+                )
             val lastCode = lastCodes[channel]
             if (lastCode != null && lastCode != expectedCode) {
                 state = PairingGuardLogic.cleared()
@@ -120,7 +122,8 @@ object PairingGuard {
         context: Context,
         channel: String,
         nowWall: Long,
-        nowElapsed: Long
+        nowElapsed: Long,
+        boot: Long
     ): PairingGuardLogic.ChannelState {
         val raw = try {
             prefs(context).getString(channel, null)
@@ -157,7 +160,7 @@ object PairingGuard {
                         ?: PairingGuardLogic.Bucket(),
                     senders = senders
                 ),
-                nowWall, nowElapsed
+                nowWall, nowElapsed, boot
             )
         } catch (ignored: Throwable) {
             clearStored(context, channel)

@@ -99,7 +99,8 @@ object PairingGuardLogic {
     fun sanitize(
         state: ChannelState,
         nowWall: Long,
-        nowElapsed: Long
+        nowElapsed: Long,
+        boot: Long = -1L
     ): ChannelState {
         val senders = state.senders.entries
             .mapNotNull { (id, bucket) ->
@@ -121,8 +122,20 @@ object PairingGuardLogic {
             // ginati hi na ho) toh entry gira do; bhavishya
             // wala nishan surakshit taraf rakho.
             .filter { (_, bucket) ->
+                // §471: reboot ke baad purani ginati-entry
+                // kabhi purani hoti hi nahi thi —
+                // sanitizeBucket windowElapsed ko
+                // bhavishya par bandh deta tha, isliye
+                // 64 purani entry suchi bhare rakhti
+                // aur naya hamlaawar akele global rok
+                // tak pahunch jata tha. Ginati reboot
+                // par saaf honi hi thi (upar ka tark);
+                // rok wali entry achhuti rehti hai.
                 bucket.lockRemain > 0L ||
                     (bucket.fails > 0 &&
+                        !(bucket.windowBoot >= 0L &&
+                            boot >= 0L &&
+                            bucket.windowBoot != boot) &&
                         !(bucket.windowWall > 0L &&
                             bucket.windowWall <
                             nowWall - WINDOW_MS &&
@@ -193,7 +206,9 @@ object PairingGuardLogic {
         nowElapsed: Long,
         boot: Long
     ): Outcome {
-        val state = sanitize(rawState, nowWall, nowElapsed)
+        val state = sanitize(
+            rawState, nowWall, nowElapsed, boot
+        )
         val sender = senderId.trim().take(MAX_SENDER_ID_CHARS)
         if (sender.isBlank()) return Outcome(false, state)
 
