@@ -2,6 +2,7 @@ package com.radhe.assistant.automation
 
 import android.app.Notification
 import android.app.NotificationChannel
+import com.radhe.assistant.providers.jsonTooDeep
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -1132,7 +1133,11 @@ class UpdateCheckWorker(
             val published: Long
             val hasApk: Boolean
             val releaseCode: Long?
-            if (!truncated) {
+            // §480: gehri teh wala jawab parse nahi —
+            // kata-hua wala scan raasta hi chalega,
+            // warna StackOverflow par worker retry me
+            // wahi hamla dohra sakta tha.
+            if (!truncated && !jsonTooDeep(body)) {
                 val json = JSONObject(body)
                 tag = json.optString("tag_name").trim()
                 rawPage = json.optString("html_url").trim()

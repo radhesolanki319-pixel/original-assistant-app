@@ -1,6 +1,7 @@
 package com.radhe.assistant.gateway
 
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.providers.jsonTooDeep
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.CrashRecorder
@@ -613,6 +614,9 @@ object TelegramGateway {
                 lastSendFailKind = kind
                 return null
             }
+            // §480: teh-jaanch parse se pehle (§479
+            // wala hi jaal, yaha catch bhi nahi tha).
+            if (jsonTooDeep(raw)) return null
             val parsed = JSONObject(raw)
             if (!parsed.optBoolean("ok", false)) {
                 lastError = "API mana"

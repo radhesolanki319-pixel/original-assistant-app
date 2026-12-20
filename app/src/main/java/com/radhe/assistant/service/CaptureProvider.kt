@@ -231,25 +231,26 @@ class CaptureProvider : ContentProvider() {
                                 } else if (file.length() >
                                     MAX_CAPTURE_BYTES
                                 ) {
-                                    // §458: lambai kaatna
-                                    // (setLength) kaafi nahi
-                                    // tha — camera ka fd
-                                    // apni jagah se aage
-                                    // likhta rehta aur file
-                                    // sparse bankar phir
-                                    // seema paar ho jati thi,
-                                    // encode ko aadhi photo
-                                    // milti thi. File hi
-                                    // mita do (unlink): aage
-                                    // ki likhai gayab file
-                                    // me jayegi, encode ko
-                                    // imaandar "file nahi
-                                    // hai" milega, aur agle
-                                    // pahre par file-mitna
-                                    // dekh kar pahra band ho
-                                    // jayega.
+                                    // §458/§480: seema paar
+                                    // file baar-baar khaali
+                                    // kaato (setLength 0),
+                                    // mitana (unlink) nahi:
+                                    // unlink ke baad camera
+                                    // ka fd gayab inode me
+                                    // bina-seema disk bharta
+                                    // rehta tha aur pahra
+                                    // file-mitna dekh band
+                                    // ho jata tha. Har tick
+                                    // kaatne se block chhut
+                                    // jate hain (beech sparse,
+                                    // disk ~0), pahra samay
+                                    // tak jaari, encode ko
+                                    // khaali file par imaandar
+                                    // fail milega.
                                     try {
-                                        file.delete()
+                                        java.io.RandomAccessFile(
+                                            file, "rw"
+                                        ).use { it.setLength(0L) }
                                     } catch (ignored: Throwable) {
                                     }
                                 }

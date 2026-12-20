@@ -2401,6 +2401,11 @@ class BackupRestoreTool(private val context: Context) : Tool {
         var overflow = false
         val plugins = sortedSetOf<String>()
         val skills = sortedSetOf<String>()
+        // §480: naam-suchi par kul akshar budget —
+        // 5,000 entry x ~2,030-akshar naam seenPaths
+        // + set + join copy me ~30MB heap bana dete
+        // the, detail cap join ke BAAD lagta tha.
+        var peekNameChars = 0
         val presentTops = HashSet<String>()
         var cronJobs: List<String>? = null
         var mcpServers: List<String>? = null
@@ -2509,13 +2514,25 @@ class BackupRestoreTool(private val context: Context) : Tool {
                 val parts = clean.split('/')
                 when {
                     parts.size >= 3 && parts[0] == "plugins" &&
-                        parts[2] == "plugin.json" ->
+                        parts[2] == "plugin.json" -> {
                         // Naam poora: kata naam asal
                         // plugin chhupa sakta tha.
-                        plugins.add(parts[1])
+                        peekNameChars += parts[1].length
+                        if (peekNameChars > 262_144) {
+                            overflow = true
+                        } else {
+                            plugins.add(parts[1])
+                        }
+                    }
                     parts.size >= 3 && parts[0] == "skills" &&
-                        parts[2] == "SKILL.md" ->
-                        skills.add(parts[1])
+                        parts[2] == "SKILL.md" -> {
+                        peekNameChars += parts[1].length
+                        if (peekNameChars > 262_144) {
+                            overflow = true
+                        } else {
+                            skills.add(parts[1])
+                        }
+                    }
                     clean == "cron/jobs.json" ->
                         cronJobs = peekCronJobs(
                             if (entryBytes >

@@ -25908,3 +25908,75 @@ asar anishchit).
 brain key/Google login, LAN door faisla, §426 background-
 music + §470 file darwaza phone proof. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §480 Do-agent audit jaal 10 (2026-12-21 raat, 03:03 run)
+
+Android 5 + relay 5 jaal band, design/boli/persona achhuta:
+- **cleanForChat chaukor regex:** jodi-regex (@start/@end,
+  graph, BEGIN/END, BibTeX, PEM) bina band-kinare ke
+  hazaaron khule kinaron par O(n²) CPU khate the (naapa:
+  graph x20,000 = 24.7s, cancel beech me nahi kaat
+  sakta, stream ke har batch par dohra). Ab khule kinare
+  64 se zyada hon toh jodi-regex chhutta hai, band-na-hua
+  wala aakhir-tak kataav waisa hi.
+- **pending-video.json backup leak:** provider base URL
+  (api_key/user:pass chipka ho sakta hai) cloud backup +
+  device-transfer dono me jata tha. Dono XML me exclude.
+- **CaptureProvider unlink disk:** seema paar file mitane
+  (unlink) ke baad camera fd gayab inode me bina-seema
+  disk bharta rehta tha, pahra bhi band ho jata tha. Ab
+  har tick setLength(0) — block chhut-te hain, pahra
+  samay tak jaari, encode ko imaandar fail.
+- **Backup peek naam budget:** 5,000 entry x ~2,030-
+  akshar naam ~30MB heap, detail cap join ke baad tha.
+  Naam jodte samay kul 256K akshar budget, paar = overflow.
+- **JSON teh aur site:** §479 jaanch Telegram (catch bhi
+  nahi tha), MCP extractMessage, ImageTools, Automation
+  update-check par bhi — gehri teh scan-raaste par girti
+  hai, StackOverflow retry-chakkar nahi.
+- **Relay reply gehri teh:** 3MB nested-array reply ka
+  JSON.parse ~750ms event-loop + ~116MB heap (naapa),
+  waiter lookup se pehle, bogus-id par bhi pura kharcha.
+  Parse se pehle string-aware depth scan (seema 64),
+  asal flat reply achhuta.
+- **Relay reader cap fall-through:** sthapit cap
+  useReserved par bandha tha — CGNAT par reserved per-IP
+  ginati bharne par asal sthapit ack aam cap 24 par 429,
+  reserve slot khaali. Cap ab pehchan par hai.
+- **Relay reply per-IP stock headroom:** flat 12MB par
+  CGNAT padosi 4 trickle se asal sthapit jawab bhi 429
+  kar deta tha. Sthapit 16MB / bina-sthapit 8MB.
+- **Bridge msg overhead:** object/Map/fullHash ginati se
+  bahar — 51,200 chhote msg ~18MB bina-gina heap. +320
+  byte/msg overhead ginati me.
+- **Termux pair cap headroom:** upgrade par sthapit 12
+  (§476) par pair par flat 8 reh gaya tha — CGNAT padosi
+  8 paired latka asal phone ka pair kat deta tha. Pair
+  sthapit 12, reserve-band sub-cap 8->10.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 1513 class, sirf purani warning.
+Relay node --check saaf; depth-scan test (flat/deep/
+escape) pass; smoke healthz 200. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§480 agle ek-saath build me jayenge.
+Bache jaal: approval summary per-site newline, restore
+snapshot byte-seema, sasta-chhoot aggregate bucket,
+bridge readUpTo client-saboot, bridge pehli-baar kamra
+band, plugin/MCP enqueue DNS raasta (phone test), Jobs
+HATAO confirm (UI, user-guide), ScreenControl do-exact-
+label (phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload (phone test
+pehle), attach photo do-open race, har tool call par
+plugin+MCP disk rescan, Anthropic cache-write premium,
+Google login pakka port, terminal /proc scan, poll
+reserve restart-farm (svikaar tradeoff), user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch,
+termux waiting-socket data cap (low).
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426 background-
+music + §470 file darwaza phone proof. 'Sab chalta hai'
+proof se pehle nahi.

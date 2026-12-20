@@ -6,6 +6,7 @@ package com.radhe.assistant.mcp
 
 import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
+import com.radhe.assistant.providers.jsonTooDeep
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.KeyVault
@@ -936,6 +937,9 @@ class McpClient(
 
     /** JSON ya SSE (data: line) — dono aakar chalte hain. */
     private fun extractMessage(text: String, id: Int): JsonObject? {
+        // §480: bahari MCP jawab 4MB tak — teh-
+        // jaanch parse se pehle (§479 wala jaal).
+        if (jsonTooDeep(text)) return null
         val trimmed = text.trim()
         if (trimmed.startsWith("{")) {
             val obj = try {

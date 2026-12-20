@@ -44,6 +44,31 @@ const MAX_BODY = 200_000;
 // hi, byte bucket (8MB burst) aur reader cap
 // yaad bandhe rakhte hain.
 const MAX_REPLY_BODY = 3_000_000;
+// §480: reply JSON gehri teh — 3MB nested-array
+// body ka JSON.parse ~750ms event-loop + ~116MB
+// heap khata tha (naapa hua), parse waiter lookup
+// se pehle hota hai isliye bogus-id par bhi pura
+// kharcha; byte bucket byte gin-ta hai, parse CPU
+// nahi. Parse se pehle string-aware teh scan
+// (asal reply flat {id,status,body} hai, body
+// string ke andar ke bracket ginati se bahar).
+function jsonTooDeep(raw, maxDepth) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === 92) esc = true;
+      else if (c === 34) inStr = false;
+    } else if (c === 34) inStr = true;
+    else if (c === 123 || c === 91) {
+      if (++depth > maxDepth) return true;
+    } else if (c === 125 || c === 93) {
+      if (depth > 0) depth--;
+    }
+  }
+  return false;
+}
 const MAX_REPLY_BYTES = 800_000;
 // Samay env se badal sakte hain (jaanch ke liye chhota).
 function envMs(name, fallback, min, max) {
@@ -1777,10 +1802,17 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // Ab bina-sthapit reserved 28 par rukega,
   // aakhri 4 sirf sthapit ke; sthapit ack ka
   // poora cap waisa hi.
-  const cap = useReserved
-    ? (established ? MAX_BODY_READERS
-      : MAX_BODY_READERS - 4)
-    : MAX_BODY_READERS - 8;
+  // §480: sthapit pehchan ka cap useReserved par
+  // bandha tha — sajha CGNAT IP par reserved
+  // per-IP ginati bhar jaye toh asal sthapit ack
+  // aam pool cap (24) par 429 khata tha, reserve
+  // slot khaali pade rehte the. Cap pehchan par
+  // hai, raaste par nahi (per-IP cap waisa hi).
+  const cap = established
+    ? MAX_BODY_READERS
+    : useReserved
+      ? MAX_BODY_READERS - 4
+      : MAX_BODY_READERS - 8;
   // §451: bina-sthapit door/bridge aam pool ke
   // 16 slot se aage nahi (upar counter wala
   // comment). Sthapit door/bridge per-IP reserved
@@ -1827,8 +1859,14 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       (replyReserve > 0 &&
         (replyReaderBytes + replyReserve >
            (established ? 32_000_000 : 24_000_000) ||
+         // §480: per-IP stock par sthapit headroom
+         // (kul 32/24 wala hi aakar) — CGNAT padosi
+         // 4 trickle se flat 12MB bhar asal sthapit
+         // Jenna ka jawab bhi 429 kar deta tha.
          (replyReaderBytesByIp.get(ip) || 0) +
-           replyReserve > 12_000_000))) {
+           replyReserve >
+           (established ? 16_000_000
+             : 8_000_000)))) {
     return Promise.reject(readerCapError());
   }
   pendingReaders++;
@@ -2587,7 +2625,7 @@ async function handleReply(req, res) {
     // 15s me pura nahi aata tha — kaam ho chuka,
     // natija kabhi store nahi. Reply ko 60s do;
     // reader cap concurrency pehle se bandhta hai.
-    data = JSON.parse(
+    const rawReply =
       await readBody(req, MAX_REPLY_BODY,
         replyReserved, 60_000, "reply",
         // §455: sthapit = sirf poll-itihaas
@@ -2596,7 +2634,11 @@ async function handleReply(req, res) {
         // aur Jenna poll na kare toh asal reply
         // §444 sub-cap bypass kho deta tha.
         // Waiting/commands upar jaanch ho chuki.
-        pollHistoryEstablished(room, Date.now())));
+        pollHistoryEstablished(room, Date.now()));
+    if (jsonTooDeep(rawReply, 64)) {
+      throw new Error("reply teh gehri");
+    }
+    data = JSON.parse(rawReply);
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -4254,9 +4296,13 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   // §430: asal byte ginati — emoji/CJK text
   // .length se aadha gina jata tha, kul seema
   // dugni tak paar ho sakti thi.
+  // §480: object/Map-entry/fullHash overhead bhi
+  // ginati me — 51,200 chhote msg ~18MB heap bina-
+  // gina stock bana lete the, byte cap trip hi
+  // nahi hota tha.
   msg.bytes = Buffer.byteLength(msg.text) +
     Buffer.byteLength(msg.topic) +
-    msg.msg_id.length;
+    msg.msg_id.length + 320;
   room.msgs.push(msg);
   room.everMsg = true;
   // §443: 24 ghante se lamba sannata = pehchan
@@ -5584,16 +5630,23 @@ server.on("upgrade", (req, socket, head) => {
       // wapas jata hai, use cap nahi rokega.
       if (termuxPaired.size >= pairCap ||
           room.paired >= 2 ||
-          termuxPairedIpCount(a._termuxIp) >= 8 ||
-          termuxPairedIpCount(b._termuxIp) >= 8 ||
+          // §480: pair per-IP cap par sthapit
+          // headroom (upgrade par §476 se 12 tha,
+          // pair par flat 8 reh gaya tha) — CGNAT
+          // padosi 8 paired latka asal phone ka
+          // pair kat deta tha.
+          termuxPairedIpCount(a._termuxIp) >=
+            (termuxEstablished(room) ? 12 : 8) ||
+          termuxPairedIpCount(b._termuxIp) >=
+            (termuxEstablished(room) ? 12 : 8) ||
           // §476: reserve-band per-IP sub-cap
           // par sthapit headroom (4 -> 8) —
           // CGNAT sajha IP wala jaal, upar wala.
           (termuxPaired.size >= 118 &&
             (termuxPairedIpCount(a._termuxIp) >=
-               (termuxEstablished(room) ? 8 : 4) ||
+               (termuxEstablished(room) ? 10 : 4) ||
              termuxPairedIpCount(b._termuxIp) >=
-               (termuxEstablished(room) ? 8 : 4)))) {
+               (termuxEstablished(room) ? 10 : 4)))) {
         const idleCapNow = termuxEstablished(room)
           ? 64 : 56;
         if (!a.destroyed && room.idle.length < 8 &&

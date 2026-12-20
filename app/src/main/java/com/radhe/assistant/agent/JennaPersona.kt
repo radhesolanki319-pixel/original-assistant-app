@@ -583,6 +583,25 @@ object JennaPersona {
         // hi nahi sakti — band-na-hua wala niyam aakhir
         // tak kaatega, natija ek akshar nahi badlega.
         var raw = text
+        // §480: jodi-regex (@start/@end, graph, BEGIN/
+        // END, BibTeX, PEM) chaukor CPU khate hain —
+        // band kinara na ho ya khula kinara hazaaron
+        // baar ho toh har khula kinara ant tak scan
+        // karta hai (naapa: graph x20,000 = 24.7s,
+        // cancel bhi beech me nahi kaat sakta, stream
+        // ke har batch par dohra). Khule kinare 64 se
+        // zyada hon toh jodi-regex chhodo — band-na-
+        // hua wala niyam (aakhir tak kataav) waisa hi
+        // chalega, asal chat me 64 diagram nahi hote.
+        fun fewOpens(needle: String): Boolean {
+            var at = 0; var seen = 0
+            while (true) {
+                val i = lowerText.indexOf(needle, at)
+                if (i < 0) return true
+                if (++seen > 64) return false
+                at = i + needle.length
+            }
+        }
         if ("</think>" in lowerText ||
             "</thinking>" in lowerText ||
             "</reasoning>" in lowerText
@@ -822,12 +841,15 @@ object JennaPersona {
         // gaya" surakshit) aur naam ke saath gaadi/
         // bike number plate kata (bina naam wala aam
         // code surakshit)
+        if (fewOpens("private key-----")) {
+            raw = raw.replace(
+                Regex(
+                    """(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----""" +
+                        """.*?-----END [A-Z ]*PRIVATE KEY-----"""
+                ), ""
+            )
+        }
         raw = raw.replace(
-            Regex(
-                """(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----""" +
-                    """.*?-----END [A-Z ]*PRIVATE KEY-----"""
-            ), ""
-        ).replace(
             Regex(
                 """(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*$"""
             ), ""
@@ -1055,32 +1077,48 @@ object JennaPersona {
             Regex("""\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)"""), ""
         ).replace(
             Regex("""\\x1b\[[0-9;]*[A-Za-z]"""), ""
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*@start(\w+)\b.*?""" +
-                    """^[ \t]*@end\1\b[^\n]*$"""
-            ), ""
-        ).replace(
+        )
+        // §480: upar wala fewOpens jaal in jodi-
+        // regexon par bhi (chaukor CPU).
+        if (fewOpens("@start")) {
+            raw = raw.replace(
+                Regex(
+                    """(?ims)^[ \t]*@start(\w+)\b.*?""" +
+                        """^[ \t]*@end\1\b[^\n]*$"""
+                ), ""
+            )
+        }
+        raw = raw.replace(
             Regex(
                 """(?ims)^[ \t]*@start\w+\b.*$"""
             ), ""
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*(?:di)?graph(?:[ \t]+\w*)?[ \t]*\{""" +
-                    """.*?^[ \t]*\}[ \t]*$"""
-            ), ""
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*BEGIN:(VCARD|VCALENDAR|VEVENT)""" +
-                    """[ \t]*$.*?^[ \t]*END:\1[ \t]*$"""
-            ), ""
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*-----BEGIN ([A-Z ]+)-----""" +
-                    """[ \t]*$.*?^[ \t]*-----END \1-----""" +
-                    """[ \t]*$"""
-            ), ""
-        ).replace(
+        )
+        if (fewOpens("graph")) {
+            raw = raw.replace(
+                Regex(
+                    """(?ims)^[ \t]*(?:di)?graph(?:[ \t]+\w*)?[ \t]*\{""" +
+                        """.*?^[ \t]*\}[ \t]*$"""
+                ), ""
+            )
+        }
+        if (fewOpens("begin:")) {
+            raw = raw.replace(
+                Regex(
+                    """(?ims)^[ \t]*BEGIN:(VCARD|VCALENDAR|VEVENT)""" +
+                        """[ \t]*$.*?^[ \t]*END:\1[ \t]*$"""
+                ), ""
+            )
+        }
+        if (fewOpens("-----begin")) {
+            raw = raw.replace(
+                Regex(
+                    """(?ims)^[ \t]*-----BEGIN ([A-Z ]+)-----""" +
+                        """[ \t]*$.*?^[ \t]*-----END \1-----""" +
+                        """[ \t]*$"""
+                ), ""
+            )
+        }
+        raw = raw.replace(
             Regex(
                 """(?im)^[ \t]*On .{4,80} wrote:[ \t]*$"""
             ), ""
@@ -1187,21 +1225,30 @@ object JennaPersona {
                 """(?im)^[ \t]*Dialogue:[ \t]*\d+,""" +
                     """(?:[^,\n]*,){8}"""
             ), ""
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
-                    """incollection|phdthesis|mastersthesis|""" +
-                    """techreport|misc|unpublished|manual)\s*\{""" +
-                    """.*?\btitle\s*=\s*\{([^}]{1,200})\}.*?\n[ \t]*\}"""
-            ), "$1"
-        ).replace(
-            Regex(
-                """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
-                    """incollection|phdthesis|mastersthesis|""" +
-                    """techreport|misc|unpublished|manual)\s*\{""" +
-                    """.*?\n[ \t]*\}"""
-            ), ""
-        ).replace(
+        )
+        // §480: BibTeX jodi bhi chaukor — khule
+        // kinare gin kar hi chalao.
+        if (fewOpens("@article") && fewOpens("@book") &&
+            fewOpens("@inproceedings") &&
+            fewOpens("@misc") && fewOpens("@manual")
+        ) {
+            raw = raw.replace(
+                Regex(
+                    """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
+                        """incollection|phdthesis|mastersthesis|""" +
+                        """techreport|misc|unpublished|manual)\s*\{""" +
+                        """.*?\btitle\s*=\s*\{([^}]{1,200})\}.*?\n[ \t]*\}"""
+                ), "$1"
+            ).replace(
+                Regex(
+                    """(?ims)^[ \t]*@(?:article|book|inproceedings|""" +
+                        """incollection|phdthesis|mastersthesis|""" +
+                        """techreport|misc|unpublished|manual)\s*\{""" +
+                        """.*?\n[ \t]*\}"""
+                ), ""
+            )
+        }
+        raw = raw.replace(
             Regex(
                 """(?im)^[ \t]*Traceback \(most recent call """ +
                     """last\):[ \t]*$"""

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
+import com.radhe.assistant.providers.jsonTooDeep
 import com.radhe.assistant.core.UrlShown
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
@@ -513,6 +514,9 @@ class ImageGenerateTool(
 
     /** Jawab se tasveer ke byte: b64_json pehle, warna https url. */
     private suspend fun extractImageBytes(text: String): ByteArray? {
+        // §480: jawab ~20MB tak — teh-jaanch parse
+        // se pehle (§479 wala jaal).
+        if (jsonTooDeep(text)) return null
         val data = JSONObject(text).optJSONArray("data") ?: return null
         if (data.length() == 0) return null
         val first = data.optJSONObject(0) ?: return null

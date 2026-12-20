@@ -49,6 +49,10 @@
          the. -->
         <exclude domain="file" path="skills/" />
         <exclude domain="file" path="cron/" />
+        <!-- §480: pending-video.json me provider
+         base URL hai — URL me api_key/user:pass
+         chipka ho sakta hai (§471 wala hi jaal). -->
+        <exclude domain="file" path="pending-video.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="assistant_vault.xml" />
@@ -90,5 +94,9 @@
          the. -->
         <exclude domain="file" path="skills/" />
         <exclude domain="file" path="cron/" />
+        <!-- §480: pending-video.json me provider
+         base URL hai — URL me api_key/user:pass
+         chipka ho sakta hai (§471 wala hi jaal). -->
+        <exclude domain="file" path="pending-video.json" />
     </device-transfer>
 </data-extraction-rules>

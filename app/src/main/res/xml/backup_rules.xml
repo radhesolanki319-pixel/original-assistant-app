@@ -45,4 +45,8 @@
          the. -->
     <exclude domain="file" path="skills/" />
     <exclude domain="file" path="cron/" />
+    <!-- §480: pending-video.json me provider
+         base URL hai — URL me api_key/user:pass
+         chipka ho sakta hai (§471 wala hi jaal). -->
+    <exclude domain="file" path="pending-video.json" />
 </full-backup-content>
