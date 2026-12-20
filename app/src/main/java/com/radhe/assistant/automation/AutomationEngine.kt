@@ -1302,9 +1302,21 @@ class UpdateCheckWorker(
             RegexOption.IGNORE_CASE
         )
         for (match in namePattern.findAll(head)) {
+            // Khidki agle asset ke "name" par bhi
+            // rukegi: warna is .apk ka state/size
+            // na ho toh agle asset ke state/size
+            // iske gin liye jate the.
+            val nextName = head.indexOf(
+                "\"name\"", match.range.last + 1
+            )
             val window = head.substring(
                 match.range.first,
-                minOf(head.length, match.range.last + 4_096)
+                minOf(
+                    head.length,
+                    match.range.last + 4_096,
+                    if (nextName >= 0) nextName
+                    else head.length
+                )
             )
             if (Regex(
                     "\"state\"\\s*:\\s*\"uploaded\""

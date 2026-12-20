@@ -540,6 +540,13 @@ object WakeWordEngine {
 
     private fun stopLocked(keepReason: Boolean = false) {
         listening = false
+        // Purani taiyaari/koshish ka samay band
+        // haalat me "sun raha hai / shuru ho raha
+        // hai" na dikhaye; dobara chalu hone par
+        // startLocked/beginListen taaza samay
+        // likhte hi hain.
+        lastReadyAtMs = 0L
+        lastAttemptAtMs = 0L
         // Band→chalu jaldi ho toh purana viram naye engine
         // ko behra na rakhe; purana session bhi bekaar.
         // Par chat mic abhi khula ho (seema bachi ho) toh

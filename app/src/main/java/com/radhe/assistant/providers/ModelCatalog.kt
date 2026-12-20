@@ -200,17 +200,18 @@ object ModelCatalog {
                             } else {
                                 // Server jawab me key/token
                                 // ghuma kar wapas bhej sakta
-                                // hai — isi key ko kataav
-                                // se PEHLE mitao, warna
-                                // aadhi key bach sakti thi.
+                                // hai — saari kataar-key ko
+                                // kataav se PEHLE mitao,
+                                // warna aadhi key bach
+                                // sakti thi.
                                 IllegalStateException(
                                     // Saaf/extract ke BAAD
-                                    // bhi isi key ka scrub:
+                                    // bhi saari key ka scrub:
                                     // JSON-escaped roop
                                     // pehli khoj se bach
                                     // kar yaha khul sakta
                                     // tha.
-                                    scrubExactSecret(
+                                    scrubExactSecrets(
                                         "Server ne " +
                                             "${response.code} " +
                                             "diya: " +
@@ -218,14 +219,14 @@ object ModelCatalog {
                                                 scrubBareProviderKeys(
                                                     CrashRecorder
                                                         .cleanMessage(
-                                                            scrubExactSecret(
+                                                            scrubExactSecrets(
                                                                 text,
-                                                                key
+                                                                keys
                                                             ).take(200)
                                                         )
                                                 )
                                             ),
-                                        key
+                                        keys
                                     )
                                 )
                             }

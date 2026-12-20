@@ -1922,14 +1922,27 @@ object ProviderErrorText {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    // Server ke apne shabdon me ghusa "retry-after:"
+    // hamara tag nahi hai: use tod do, warna server
+    // manchaaha rukne ka samay ghusa kar dobara
+    // koshish rukwa/talwa sakta tha. Asal tag sirf
+    // neeche wala hai, sandesh ke bilkul aakhir me.
+    private fun neutraliseRetryAfter(text: String): String =
+        text.replace(
+            Regex("retry-after:", RegexOption.IGNORE_CASE),
+            "retry-after :"
+        )
+
     fun extract(raw: String): String {
         if (raw.isBlank()) return "koi wajah nahi mili"
         if (jsonNestingDepth(raw, MAX_JSON_DEPTH) >
             MAX_JSON_DEPTH
         ) {
-            return scrubBareProviderKeys(
-                CrashRecorder.cleanMessage(raw)
-            ).take(300)
+            return neutraliseRetryAfter(
+                scrubBareProviderKeys(
+                    CrashRecorder.cleanMessage(raw)
+                ).take(300)
+            )
         }
         return try {
             val parsed = json.parseToJsonElement(raw).jsonObject
@@ -2046,9 +2059,11 @@ object ProviderErrorText {
             // Wajah ke code (api_key_invalid aadi) isse
             // kat-te nahi: jaal sirf mulya wala hissa
             // (bearer/key= ke baad) band karta hai.
-            val base = scrubBareProviderKeys(
-                CrashRecorder.cleanMessage(message)
-            ).take(300)
+            val base = neutraliseRetryAfter(
+                scrubBareProviderKeys(
+                    CrashRecorder.cleanMessage(message)
+                ).take(300)
+            )
             val withTags = if (tags.isEmpty()) {
                 base
             } else {
@@ -2064,9 +2079,11 @@ object ProviderErrorText {
             // JSON na bane toh kachcha jawab bhi waisa
             // hi nahi jayega — usi me ghumayi key ho
             // sakti hai.
-            scrubBareProviderKeys(
-                CrashRecorder.cleanMessage(raw)
-            ).take(300)
+            neutraliseRetryAfter(
+                scrubBareProviderKeys(
+                    CrashRecorder.cleanMessage(raw)
+                ).take(300)
+            )
         }
     }
 
@@ -2338,7 +2355,10 @@ internal fun boundedErrorPreview(
  * jaal usi se tay karta hai rukna hai ya nahi.
  */
 fun retryAfterSeconds(message: String?): Int? {
-    val match = Regex("""retry-after:(\d+)s""")
+    // Sirf aakhir wala apna tag: beech me server ke
+    // shabdon me aaya "retry-after:999s" rukne ka
+    // samay nahi banega (extract use todta bhi hai).
+    val match = Regex(""" \[retry-after:(\d+)s\]$""")
         .find((message ?: "").lowercase()) ?: return null
     return match.groupValues[1].toIntOrNull()
         ?.coerceIn(0, 3600)
@@ -2364,7 +2384,12 @@ fun httpErrorMessage(
     }
     val base = "Server galti HTTP $code: " +
         ProviderErrorText.extract(preview)
-    if ("retry-after:" in base) return base
+    // Sirf aakhir wala tag ginna hai — beech wala
+    // server ka shabd header wale samay ko nahi
+    // rokega.
+    if (Regex(""" \[retry-after:\d+s\]$""")
+            .containsMatchIn(base)
+    ) return base
     // Retry-After ke dono roop: second (29 / 29.5 / bada
     // ank) aur HTTP-date (RFC 9110, CDN/proxy bhej sakte
     // hain) — pehle date roop chup-chaap gir jata tha aur

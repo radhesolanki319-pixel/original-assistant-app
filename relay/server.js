@@ -860,6 +860,10 @@ function roomFor(auth, ip) {
       // yaad: poll jawab kho jaye (socket band,
       // naya poll nahi) toh ids wapas kataar me.
       cancelSent: null,
+      // §468: bina-ack dobara bhejne ki ginati
+      // per-id (settleCancelSent) — ack/drop/
+      // prune par entry saaf, yaad bandhi hai.
+      cancelResends: new Map(),
       pending: 0, lastTouch: Date.now(),
       // §411 idempotency store: id -> {hash,state,
       // code,body,expiresAt}. Jawab kat jaye toh
@@ -976,6 +980,14 @@ function cleanupRoom(room) {
   // yahi bulata hai) — warna kamra hamesha pin.
   if (room.cancelSent &&
       !cancelSentFresh(room, Date.now())) {
+    // §468: mari khabar ki resend ginati bhi
+    // saaf — warna kamra zinda rahe toh counter
+    // bina kaam pade rahenge.
+    if (room.cancelResends) {
+      for (const id of room.cancelSent.ids) {
+        room.cancelResends.delete(id);
+      }
+    }
     room.cancelSent = null;
   }
   // §439: taaza poll wala kamra 10 minute rakho —
@@ -1080,7 +1092,13 @@ function sendEmpty(res) {
 function pruneCancelled(room) {
   const cutoff = Date.now() - 600_000;
   for (const [id, at] of room.cancelled) {
-    if (at < cutoff) room.cancelled.delete(id);
+    if (at < cutoff) {
+      room.cancelled.delete(id);
+      // §468: khabar mari toh resend ginati bhi.
+      if (room.cancelResends) {
+        room.cancelResends.delete(id);
+      }
+    }
   }
   // §450: cap par sabse purana asal-cancel samay
   // wala jayega, Map me pehle ghusa wala nahi —
@@ -1096,6 +1114,9 @@ function pruneCancelled(room) {
     }
     if (victim === null) break;
     room.cancelled.delete(victim);
+    if (room.cancelResends) {
+      room.cancelResends.delete(victim);
+    }
   }
 }
 // §411 command store seema: 15 minute TTL,
@@ -1295,13 +1316,45 @@ function settleCancelSent(room, req) {
   const sent = room.cancelSent;
   if (!sent) return;
   room.cancelSent = null;
-  if (req.headers["x-cancel-ack"] !== "1") return;
+  if (!room.cancelResends) room.cancelResends = new Map();
+  const resends = room.cancelResends;
+  if (req.headers["x-cancel-ack"] !== "1") {
+    // Purana phone: naya poll hi raseed, khabar
+    // khatam — ginati bhi saaf.
+    for (const id of sent.ids) resends.delete(id);
+    return;
+  }
   const acked = parseCancelAckIds(
     req.headers["x-cancel-ack-ids"]);
   for (const id of sent.ids) {
-    if (acked.has(id) || room.cancelled.has(id)) {
+    if (acked.has(id)) {
+      resends.delete(id);
       continue;
     }
+    if (room.cancelled.has(id)) {
+      // Beech me wahi id phir cancel hua aur
+      // kataar me hai — isi poll par jayega,
+      // ginati wahi chalegi (nayi ghadi nahi,
+      // warna ghuma-ghuma kar loop lamba hota).
+      continue;
+    }
+    // §468: ack-kshemta wala phone ids kabhi
+    // ack hi na kare toh wahi khabar har poll
+    // par dobara jaati thi aur pump cancel ko
+    // pehle bhejta hai, isliye asal maang TTL
+    // (10 minute) tak kataar me atki rehti thi.
+    // Per-id ginati: 3 dobara-bhejne ke baad
+    // bhi ack na aaye toh khabar chhodo (kaam
+    // utne me khatam/expire ho chuka hoga) —
+    // kataar aage badhegi. Naya id apni ginati
+    // se chalega, ack wala turant saaf, TTL
+    // asal cancel samay se waisi hi.
+    const n = (resends.get(id) || 0) + 1;
+    if (n > 3) {
+      resends.delete(id);
+      continue;
+    }
+    resends.set(id, n);
     const at = sent.ats && sent.ats.get(id);
     room.cancelled.set(id,
       typeof at === "number" ? at : sent.at);
@@ -1451,8 +1504,17 @@ function readBody(req, limit, reserved, deadlineMs, kind,
     (established || reservedReaders < 28) &&
     (reservedReadersByIp.get(ip) || 0) <
       MAX_RESERVED_READERS_PER_IP;
+  // §468: cap kind par nahi, sthapit pehchan
+  // par hai. Pehle bina-sthapit ack bhi poora
+  // 32 cap pata tha: aam pool 24 bhara ho toh
+  // nakli ack trickle (taaza-poll kamra, per-IP
+  // 3) aakhri slot bhi bhar kar sthapit ack ko
+  // 429 deta tha — reserve sirf kagaz par tha.
+  // Ab bina-sthapit reserved 28 par rukega,
+  // aakhri 4 sirf sthapit ke; sthapit ack ka
+  // poora cap waisa hi.
   const cap = useReserved
-    ? (kind === "ack" ? MAX_BODY_READERS
+    ? (established ? MAX_BODY_READERS
       : MAX_BODY_READERS - 4)
     : MAX_BODY_READERS - 8;
   // §451: bina-sthapit door/bridge aam pool ke
@@ -2787,8 +2849,17 @@ async function handlePairRegister(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   // Chaabi 128 akshar se lambi nahi — pairing entry
   // me badi string bandh kar yaad nahi bharegi.
+  // §468: galat-chaabi koshish rate ginati se
+  // pehle kat jati thi — wahi bucket gino
+  // (per-IP seema waisi hi; sthapit-IP chhoot
+  // sirf kul bucket ki, sahi raaste jaisi hi).
   if (!m || m[1].trim().length < 16 ||
       m[1].trim().length > 128) {
+    if (!rateAllow(pairRegisterTimes, clientIp(req),
+        30, 3000, pairRateExempt(req))) {
+      return sendJson(res, 429,
+        { ok: false, error: "Thodi der ruko." });
+    }
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   const registerExempt = pairRateExempt(req);
@@ -2926,8 +2997,15 @@ async function handlePairRegister(req, res) {
 // Sirf wahi chaabi apni entry mita sakti hai.
 async function handlePairCancel(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  // §468: register wala hi niyam — galat-chaabi
+  // cancel bhi wahi bucket ginega.
   if (!m || m[1].trim().length < 16 ||
       m[1].trim().length > 256) {
+    if (!rateAllow(pairRegisterTimes, clientIp(req),
+        30, 3000, pairRateExempt(req))) {
+      return sendJson(res, 429,
+        { ok: false, error: "Thodi der ruko." });
+    }
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   if (!rateAllow(pairRegisterTimes, clientIp(req),
@@ -3891,7 +3969,23 @@ function safeDecode(s) {
 }
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, "http://relay");
+    // §468: kharab URL parse par 500 milta tha,
+    // woh bhi bina rate ginati ke — ajnabi
+    // raaste wala hi bucket (misc) gin kar 400
+    // do; seema paar ho toh 429. Pehchan abhi
+    // jaanchi hi nahi, chhoot ka sawaal nahi.
+    let url;
+    try {
+      url = new URL(req.url, "http://relay");
+    } catch (e) {
+      if (!rateAllow(miscTimes, clientIp(req),
+          600, 60000)) {
+        return sendJson(res, 429,
+          { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
+      }
+      return sendJson(res, 400,
+        { ok: false, error: "Pata samajh nahi aaya." });
+    }
     // §437: healthz/status/ajnabi raaste bina rate
     // ke the — ek IP flood saare per-IP bucket
     // bypass karke CPU kha sakta tha. Seema asal
@@ -4528,17 +4622,36 @@ function wsFrame(payload, op) {
 }
 server.on("upgrade", (req, socket, head) => {
   try {
-    const url = new URL(req.url, "http://relay");
+    const ip = clientIp(req);
+    // §468: kharab URL / galat token-key-raasta
+    // rate ginati se pehle hi kat jata tha —
+    // aisi koshish upgrade bucket me gino,
+    // warna bina-seema churn khula tha. Galat
+    // pehchan sthapit ho hi nahi sakti, isliye
+    // chhoot nahi; sahi raasta neeche ek hi
+    // baar ginta hai, dohra nahi.
+    let url;
+    try {
+      url = new URL(req.url, "http://relay");
+    } catch (e) {
+      socket.write(rateAllow(upgradeTimes, ip,
+        120, 6000)
+        ? "HTTP/1.1 400 Bad Request\r\n\r\n"
+        : "HTTP/1.1 429 Too Many\r\n\r\n");
+      return socket.destroy();
+    }
     const auth = String(req.headers.authorization || "");
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     const key = req.headers["sec-websocket-key"];
     if (token.length < 32 || !key ||
         (url.pathname !== "/termux/connect" &&
          url.pathname !== "/termux/ssh")) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      socket.write(rateAllow(upgradeTimes, ip,
+        120, 6000)
+        ? "HTTP/1.1 401 Unauthorized\r\n\r\n"
+        : "HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }
-    const ip = clientIp(req);
     // §437: upgrade churn bina rate ke tha — har
     // koshish kamra-scan khaati thi. Asal phone/
     // Muse minute me kuch hi baar judte hain.

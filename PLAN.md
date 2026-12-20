@@ -25073,3 +25073,62 @@ share-draft, same-URL DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §468 Do-agent audit jaal 8 (2026-12-20 raat, 21:03 run)
+
+Android 5 + relay 3 jaal band, design/boli/persona achhuta:
+- **Pool key leak:** dusri koshish ke error me host pehli
+  key echo kare toh sirf current key scrub hoti thi, pehli
+  saaf bach jati thi. Ab ModelCatalog + ModelFallback
+  outer catch saari kataar-key scrub karte hain.
+- **Anthropic stop_reason:** message_delta me stop_reason
+  milne par bhi message_stop ka intezaar — proxy chup rahe
+  toh 300s/20min hang, phir pura jawab "kata". Ab
+  stop_reason par loop rukta hai (usage pehle padha jata
+  hai, pause_turn/max_tokens/refusal achhuta).
+- **Retry-after nakli tag:** server error text me ghusa
+  `retry-after:0s` asal header ko hara deta tha, quota
+  jalti thi. Ab server hissa neutralise, reader sirf
+  aakhri ` [retry-after:Ns]` tag padhta hai.
+- **scanHasApk window:** 4096 window agle asset me ghus
+  kar uski uploaded haalat udhaar le leti thi. Ab window
+  agle `"name"` par bandhti hai.
+- **WakeWord purana ready:** stop par lastReadyAtMs/
+  lastAttemptAtMs reset — band haalat me purani session
+  ke saboot se "sun raha hai" nahi.
+- **Relay reader reserve:** cap kind ki jagah established
+  par — bina-sthapit reserved 28, aakhri 4 slot sthapit
+  ack/reply/register/claim ke liye bache.
+- **Relay bina-ginati reject:** kharab URL (500 ki jagah
+  400 + misc ginati), upgrade validation fail
+  (upgradeTimes), pair auth-format fail
+  (pairRegisterTimes) — teeno ab rate ginati me.
+- **Relay cancel-ack loop:** ids ack na hon toh har poll
+  wahi cancel, queue 10 minute bhukhi. Ab per-id ginati,
+  3 resend baad drop, kataar aage badhti hai.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars + ListenableFuture
+stub, -Xmx3g) exit 0, 1503 class, sirf purani warning.
+Relay node --check saaf; smoke healthz 200, kharab URL
+400, galat upgrade 401, pair register 30x401 fir 429.
+git diff --check saaf. Local commit sirf is kaam ki
+fileon ka, push/APK nahi — §381–§468 agle ek-saath
+build me jayenge.
+Bache jaal: relay sthapit HTTP ingress per-IP byte cap,
+relay termux zombie pair pong jaanch, WakeWord MIC
+pause owner-set, VoiceEngine tala-drop wake-pause,
+ChatGPT http shared client, plugin/MCP enqueue DNS
+raasta (phone test), acked waiter-global, pong
+data-kataar peeche, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label (phone
+proof), update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

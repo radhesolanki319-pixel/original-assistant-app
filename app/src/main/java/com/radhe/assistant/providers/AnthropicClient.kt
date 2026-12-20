@@ -1267,7 +1267,17 @@ class AnthropicClient : ModelClient {
             // khula rakhe toh jawab pura hone par bhi
             // stream atki rehti thi, aur baad wala
             // tukda jawab me ghus sakta tha.
-            if (streamCut || sawStop) break
+            // stop_reason (message_delta) bhi antim
+            // hai: us event ka usage upar padha ja
+            // chuka hai aur tool block usse pehle
+            // band ho chuke hote hain, isliye
+            // message_stop ka intezaar kiye bina
+            // yahi ruk jao — proxy message_stop
+            // bheje hi na aur connection khula rakhe
+            // toh pura jawab atka rehta tha.
+            if (streamCut || sawStop ||
+                !finishReason.isNullOrBlank()
+            ) break
         }
 
         if (!sawAnyData && plainJson.isNotBlank()) {

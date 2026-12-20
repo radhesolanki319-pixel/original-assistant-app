@@ -339,16 +339,37 @@ private suspend fun streamWithKeyPoolOnce(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: ModelCallException) {
-                if (gate.forwarded) throw error
+                // Server galti ke shabdon me kataar ki
+                // koi bhi key (sirf is koshish wali
+                // nahi) ghuma sakta hai — har bahar
+                // jaane wala roop (throw/lastError)
+                // saaf wala hi ho. Badlaav ho tabhi
+                // naya exception, pehchan wale khane
+                // (generationStarted/deadline) waise
+                // ke waise.
+                val cleanMessage = scrubExactSecrets(
+                    error.message ?: "", keys
+                )
+                val safeError =
+                    if (cleanMessage == (error.message ?: "")) {
+                        error
+                    } else {
+                        ModelCallException(
+                            cleanMessage,
+                            error.generationStarted,
+                            error.streamDeadlineExceeded
+                        )
+                    }
+                if (gate.forwarded) throw safeError
                 // Kaam shuru hone ke baad asthaayi galti:
                 // isi key par retry bhi nahi, backup key
                 // bhi nahi — dohra kharcha. Key/quota mana
                 // is jaal se bahar hai (helper dekho).
-                if (retryBlockedAfterStart(error)) {
-                    throw error
+                if (retryBlockedAfterStart(safeError)) {
+                    throw safeError
                 }
-                lastError = error
-                val message = (error.message ?: "").lowercase()
+                lastError = safeError
+                val message = (safeError.message ?: "").lowercase()
                 // Naam hi galat hai aur peeche asal model
                 // khada hai: backup key ghumana ya 5xx-retry
                 // bekaar hai (404 ke shabdon me "unavailable"/
@@ -364,7 +385,7 @@ private suspend fun streamWithKeyPoolOnce(
                     (stopOnModelNotFound ||
                         !isKeyProblem(message))
                 ) {
-                    throw error
+                    throw safeError
                 }
                 // Key ki galti: agli backup key, isi par
                 // dobara koshish bekaar hai. Par aakhri/
@@ -391,7 +412,7 @@ private suspend fun streamWithKeyPoolOnce(
                     ) break
                     val serverWait = retryAfterSeconds(message)
                     if (serverWait != null && serverWait > 20) {
-                        throw error
+                        throw safeError
                     }
                     delay(
                         maxOf(
@@ -433,14 +454,14 @@ private suspend fun streamWithKeyPoolOnce(
                     ).any { it in message } || listOf(
                     "408", "500", "502", "503", "504", "529"
                 ).any { hasErrorTag(message, it) })
-                if (!retryable) throw error
+                if (!retryable) throw safeError
                 // 503/529 par bhi server ka rukne ka samay
                 // maano — usse pehle dobara call wahi
                 // bheed phir layegi; 20s se zyada rukna
                 // peeche wale kaam ko phansa dega.
                 val serverWait = retryAfterSeconds(message)
                 if (serverWait != null && serverWait > 20) {
-                    throw error
+                    throw safeError
                 }
                 delay(
                     maxOf(
