@@ -120,6 +120,13 @@ const pendingReadersByIp = new Map();
 // ack/reply ke liye jagah bachi rahegi.
 const MAX_RESERVED_READERS_PER_IP = 3;
 const reservedReadersByIp = new Map();
+// §438: reserved pool ka kul bandh bhi — pehle
+// reserved reader saare 32 slot gher sakte the,
+// reply trickle asal ack ko 429 deta tha. Ab
+// reserved kul 16, usme reply adhiktam 10, aur
+// kul pool ke aakhri 4 slot sirf ack ke.
+let reservedReaders = 0;
+let replyReservedReaders = 0;
 function readerCapError() {
   const e = new Error("body-readers-bhare");
   e.code = "TOO_MANY_READERS";
@@ -178,6 +185,33 @@ function rateAllow(times, ip, perIp, globalCap,
   // rahegi, asal maang rukegi bhi nahi.
   if (exemptGlobal &&
       times.length - times._head >= 12000) {
+    // §438: pehle yaha bina likhe haan milti thi —
+    // suchi bharte hi taaza IP ki per-IP seema hi
+    // gayab, seema se kahin zyada maang chalti thi.
+    // Ab overflow ginati alag counter me: per-IP
+    // seema wahi, yaad bandhi (map bhare toh mare
+    // counter saaf; phir bhi bhara ho toh mana).
+    if (!times._overflow) times._overflow = new Map();
+    let ov = times._overflow.get(ip);
+    if (ov && now - ov.at >= 60_000) {
+      times._overflow.delete(ip); ov = null;
+    }
+    if (!ov) {
+      if (times._overflow.size >= 4096) {
+        for (const [k, v] of times._overflow) {
+          if (now - v.at >= 60_000) {
+            times._overflow.delete(k);
+          }
+        }
+        if (times._overflow.size >= 4096) return false;
+      }
+      ov = { n: 0, at: now };
+      times._overflow.set(ip, ov);
+    }
+    if ((times._counts.get(ip) || 0) + ov.n >= perIp) {
+      return false;
+    }
+    ov.n++;
     return true;
   }
   times.push({ t: now, ip });
@@ -251,7 +285,9 @@ const doorRoomCreateTimes = []; // {t, ip}
 // judti (rateAllow niyam), isliye flood asal
 // istemal ki khidki aage nahi dhakelta.
 const doorTimes = [];
-const miscTimes = []; // §437 healthz/status/404/upgrade
+const miscTimes = []; // §437 healthz/status/404
+const upgradeTimes = []; // §438: healthz/404 flood
+// Termux upgrade ki kul jagah nahi khayega
 const pollTimes = [];
 const ackTimes = [];
 const replyTimes = [];
@@ -297,8 +333,20 @@ function clearWaiting(room) {
 // Jenna (jiska poller kamre me hai) ko 429 nahi milega.
 // Poller wala kamra kabhi nahi hat-ta. Hataye kamre ke
 // intezaar walo ko turant 503, 280s latke nahi rahenge.
+let evictScans = 0;
+let evictScanWindowAt = 0;
 function evictRoom() {
   const now = Date.now();
+  // §438: kamre bhare hon toh har naya kamra
+  // 2048 kamro ka teen-daur scan karata tha —
+  // flood event loop khaata tha. Scan seema
+  // 120/minute; usse zyada par naya kamra 429
+  // (maujood kamre/asal Jenna par asar nahi).
+  if (now - evictScanWindowAt >= 60_000) {
+    evictScanWindowAt = now;
+    evictScans = 0;
+  }
+  if (++evictScans > 120) return false;
   let victim = null;
   for (const room of rooms.values()) {
     // Waiting/queue wala kamra bhi nahi hat-ta: Jenna
@@ -836,7 +884,7 @@ function noteCancelled(room, id) {
   flushCancelled(room);
 }
 
-function readBody(req, limit, reserved, deadlineMs) {
+function readBody(req, limit, reserved, deadlineMs, kind) {
   const max = limit || MAX_BODY;
   // Ghoshit lambai seema se badi ho toh slot liye
   // bina mana — trickle slot nahi rokega (§397).
@@ -854,9 +902,13 @@ function readBody(req, limit, reserved, deadlineMs) {
   // 4ve ack/reply par bhi raasta khula rahe, par
   // ek IP reserved pool pura nahi gherega.
   const useReserved = reserved &&
+    reservedReaders < 16 &&
+    (kind !== "reply" || replyReservedReaders < 10) &&
     (reservedReadersByIp.get(ip) || 0) <
       MAX_RESERVED_READERS_PER_IP;
-  const cap = useReserved ? MAX_BODY_READERS
+  const cap = useReserved
+    ? (kind === "ack" ? MAX_BODY_READERS
+      : MAX_BODY_READERS - 4)
     : MAX_BODY_READERS - 8;
   if (pendingReaders >= cap ||
       (pendingReadersByIp.get(ip) || 0) >=
@@ -867,6 +919,8 @@ function readBody(req, limit, reserved, deadlineMs) {
   pendingReadersByIp.set(
     ip, (pendingReadersByIp.get(ip) || 0) + 1);
   if (useReserved) {
+    reservedReaders++;
+    if (kind === "reply") replyReservedReaders++;
     reservedReadersByIp.set(
       ip, (reservedReadersByIp.get(ip) || 0) + 1);
   }
@@ -880,6 +934,8 @@ function readBody(req, limit, reserved, deadlineMs) {
       if (n <= 0) pendingReadersByIp.delete(ip);
       else pendingReadersByIp.set(ip, n);
       if (useReserved) {
+        reservedReaders--;
+        if (kind === "reply") replyReservedReaders--;
         const rn =
           (reservedReadersByIp.get(ip) || 1) - 1;
         if (rn <= 0) reservedReadersByIp.delete(ip);
@@ -922,7 +978,9 @@ function readBody(req, limit, reserved, deadlineMs) {
         overflow = true;
         chunks = [];
         segments.length = 0;
-        if (size > max + 1_000_000) {
+        // §438: phenki body bhi byte khaati hai — 1MB
+        // extra drain ki jagah 64KB, phir todo.
+        if (size > max + 65_536) {
           done(reject, new Error("body-badi"));
           req.destroy();
         }
@@ -1261,7 +1319,7 @@ async function handleAck(req, res) {
     const ackReserved =
       Date.now() - room.lastPollAt < 120_000;
     data = JSON.parse(
-      await readBody(req, 4096, ackReserved, 5000));
+      await readBody(req, 4096, ackReserved, 5000, "ack"));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -1359,7 +1417,7 @@ async function handleReply(req, res) {
     // reader cap concurrency pehle se bandhta hai.
     data = JSON.parse(
       await readBody(req, MAX_REPLY_BODY,
-        replyReserved, 60_000));
+        replyReserved, 60_000, "reply"));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -2854,7 +2912,7 @@ server.on("upgrade", (req, socket, head) => {
     // §437: upgrade churn bina rate ke tha — har
     // koshish kamra-scan khaati thi. Asal phone/
     // Muse minute me kuch hi baar judte hain.
-    if (!rateAllow(miscTimes, ip, 120, 6000)) {
+    if (!rateAllow(upgradeTimes, ip, 120, 6000)) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }

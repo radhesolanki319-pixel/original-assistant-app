@@ -507,7 +507,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                             "saaf batao ki alag rai hai aur kyun. Kisi " +
                             "model ka naam lene ki zaroorat nahi. Sawaal " +
                             "ki bhasha me jawab do.\n\nSawaal: " +
-                            BoundedRead.takeSafe(SecretGuard.scrub(question), 2_000) + "\n\nJawab:\n" +
+                            // §438: sawaal 8,000 tak aata hai,
+                            // tolne wale ko bhi poora mile —
+                            // 2,000 par kata sawaal shart
+                            // kho deta tha.
+                            BoundedRead.takeSafe(SecretGuard.scrub(question), 8_000) + "\n\nJawab:\n" +
                             BoundedRead.takeSafe(joined, MAX_JOINED_CHARS)
                     )
                 ),

@@ -176,10 +176,15 @@ object UrlShown {
         for ((index, segment) in segments.withIndex()) {
             if (index > 0) out.append('/')
             val bare = segment.substringBefore('.')
-            val tokenLike = segment.length >= 32 &&
-                segment.matches(Regex("[A-Za-z0-9_-]+")) &&
-                segment.any { it.isDigit() } &&
-                segment.any { it.isLetter() }
+            // §438: bindu wala token ("<token>.pdf")
+            // poore segment ki jaanch se bach jata
+            // tha — har bindu-hisse par jaanch.
+            val tokenLike = segment.split('.').any { part ->
+                part.length >= 32 &&
+                    part.matches(Regex("[A-Za-z0-9_-]+")) &&
+                    part.any { it.isDigit() } &&
+                    part.any { it.isLetter() }
+            }
             val afterSensitive =
                 previous.lowercase() in SENSITIVE_SEGMENTS &&
                     segment.length >= 8

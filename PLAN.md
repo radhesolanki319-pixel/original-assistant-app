@@ -22978,3 +22978,76 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §438 Do-agent audit jaal 12 (2026-12-20 raat, 05:03 run)
+
+Relay (5) + Android (7) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Exempt rate overflow:** suchi 12000 paar
+  par sthapit maang bina likhe jaati thi —
+  taaza IP ki per-IP seema hi gayab. Ab
+  overflow counter alag, per-IP seema wahi,
+  yaad bandhi.
+- **Upgrade bucket alag:** healthz/404 flood
+  miscTimes bhar kar Termux upgrade 429
+  deta tha. Ab upgradeTimes alag bucket.
+- **Reader pool bandh:** reserved reader
+  saare 32 slot gher sakte the, reply
+  trickle asal ack rokta tha. Ab reserved
+  kul 16, reply adhiktam 10, aakhri 4 slot
+  sirf ack ke.
+- **Overflow drain chhota:** phenki body
+  1MB extra ki jagah 64KB par socket tod.
+- **Evict scan seema:** kamre bhare hon toh
+  har naya kamra 2048-kamra teen-daur scan
+  karata tha. Scan 120/minute seema.
+
+Android:
+- **CLIPBOARD-DATA fence:** sabse lamba
+  nishan 14 akshar, strip seema 13 thi —
+  clipboard nishan kabhi hatta hi nahi tha.
+- **Feed cache lambi URL:** cache load par
+  600 se lamba pata kat kar bachta tha
+  (§436 fetch par tha). Ab lamba = khaali.
+- **Cron refund aadhi-raat:** refund sirf
+  wahi din; naye din ki ginati nahi kategi.
+  notified jhanda bhi sirf naye din reset —
+  refund-chakkar par doosri khabar nahi.
+- **UrlShown bindu token:** "<token>.pdf"
+  segment jaanch se bach jata tha; ab har
+  bindu-hisse par token jaanch.
+- **MoA tol sawaal:** synthesis ko poora
+  8,000 tak sawaal (pehle 2,000 kata).
+- **Terminal kata output:** background output
+  ka kata shuru hissa gin kar nishan ke
+  saath dikhta hai, chup-chaap gayab nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0,
+0 error, 884 class. Relay node --check saaf;
+local smoke healthz 200, 404, door→poll→
+ack→reply 200 pass. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§438 agle ek-saath
+build me jayenge.
+Bache jaal: door/reply byte-rate bucket
+(poora), mana-tool ginati, taint dabba
+nakli line, aux builder kata jawab,
+provider profile kata save, learning_search
+summary, Gemini quota preview, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

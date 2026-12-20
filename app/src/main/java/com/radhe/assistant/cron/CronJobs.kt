@@ -2167,7 +2167,15 @@ class CronWorker(
                         prefs.edit()
                             .putString("day", effDay)
                             .putInt("runs", runs + 1)
-                            .putBoolean("notified", false)
+                            // §438: notified sirf naye
+                            // din reset — refund ke baad
+                            // wahi din dusri khabar nahi.
+                            .putBoolean(
+                                "notified",
+                                sameDay && prefs.getBoolean(
+                                    "notified", false
+                                )
+                            )
                             .commit()
                         BudgetResult.OK
                     }
@@ -2195,14 +2203,19 @@ class CronWorker(
                     val day = java.text.SimpleDateFormat(
                         "yyyy-MM-dd", java.util.Locale.US
                     ).format(java.util.Date(now))
-                    // §436: ghadi peeche ho toh katauti
-                    // stored (asal) din ki hi hai — wapas
-                    // wahi kategi. Naya din aa gaya ho
-                    // (stored peeche) toh nahi.
+                    // §438: sirf wahi din ho tabhi
+                    // wapas. Pehle storedDay >= day tha —
+                    // kataar-timeout aadhi raat paar
+                    // kare aur naye din ki ginati shuru
+                    // ho chuki ho toh refund naye din
+                    // ki ginati kaat deta tha (cap ek
+                    // zyada khul jata). Ghadi-peeche
+                    // haal me refund chhootega — surakshit
+                    // paksh, ginati zyada hi rahegi.
                     val storedDay =
                         prefs.getString("day", "") ?: ""
                     if (storedDay.isNotEmpty() &&
-                        storedDay >= day
+                        storedDay == day
                     ) {
                         val runs = prefs.getInt("runs", 0)
                         if (runs > 0) {

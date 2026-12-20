@@ -56,11 +56,13 @@ object PromptFence {
             out.append(ch)
             // Nishan "-DATA" par khatam hota hai,
             // sabse chhota MCP-DATA (8), sabse
-            // lamba TERMINAL-DATA (13).
+            // lamba CLIPBOARD-DATA (14) — §438:
+            // pehle seema 13 thi, clipboard wala
+            // nishan kabhi strip hi nahi hota tha.
             if ((ch == 'a' || ch == 'A') &&
                 out.length >= 8
             ) {
-                val maxLen = minOf(13, out.length)
+                val maxLen = minOf(14, out.length)
                 for (len in maxLen downTo 8) {
                     val tail = out.substring(
                         out.length - len

@@ -986,6 +986,9 @@ object ProcessRegistry {
         val startedAt: Long
     ) {
         val output = StringBuilder()
+        // §438: kata hua shuru hissa ginna hai,
+        // output me nishan jayega.
+        var droppedChars = 0L
         // Reader dhaga + pipe ka muh yaad rakho: shell
         // mar jaye par alag hua bachcha pipe pakde rahe
         // toh reader zinda rehta hai — use ginna aur
@@ -1101,10 +1104,10 @@ object ProcessRegistry {
                             synchronized(entry.output) {
                                 entry.output.append(buffer, 0, read)
                                 if (entry.output.length > MAX_OUTPUT_CHARS) {
-                                    entry.output.delete(
-                                        0,
-                                        entry.output.length - MAX_OUTPUT_CHARS
-                                    )
+                                    val drop = entry.output.length -
+                                        MAX_OUTPUT_CHARS
+                                    entry.droppedChars += drop
+                                    entry.output.delete(0, drop)
                                 }
                             }
                         }
@@ -1228,9 +1231,12 @@ object ProcessRegistry {
     fun output(id: Int): String {
         val entry = entries[id]
             ?: return "Id $id wala kaam nahi mila. process_list dekho."
-        val text = synchronized(entry.output) {
-            entry.output.toString()
-        }.trim()
+        val (rawText, dropped) =
+            synchronized(entry.output) {
+                entry.output.toString() to
+                    entry.droppedChars
+            }
+        val text = rawText.trim()
         val state = if (entry.process.isAlive) {
             "abhi chal raha hai"
         } else {
@@ -1238,7 +1244,14 @@ object ProcessRegistry {
         }
         return "Kaam #${entry.id} ($state):\n" +
             terminalFence(
-                text.ifBlank { "(abhi koi output nahi aaya)" }
+                (if (dropped > 0) {
+                    "(shuru ke $dropped akshar kat gaye, " +
+                        "sirf aakhri hissa hai)\n"
+                } else {
+                    ""
+                }) + text.ifBlank {
+                    "(abhi koi output nahi aaya)"
+                }
             )
     }
 

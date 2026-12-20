@@ -802,10 +802,14 @@ object FeedEngine {
                         )
                         .put(
                             "url",
-                            BoundedRead.takeSafe(
-                                item.optString("url").trim(),
-                                600
-                            )
+                            // §438: cache load par bhi
+                            // 600 se lamba pata kaato
+                            // mat (§436 fetch par tha,
+                            // yaha kata pata bachta
+                            // tha) — lamba ho toh khaali.
+                            item.optString("url").trim()
+                                .takeIf { it.length <= 600 }
+                                .orEmpty()
                                 .takeIf {
                                     // Load par DNS nahi:
                                     // isPublicHttpUrl har
