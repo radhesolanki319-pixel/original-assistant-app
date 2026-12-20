@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
@@ -71,6 +73,9 @@ object AcpBridge {
         body: String,
         onTurnJob: ((Job?) -> Unit)? = null
     ): String {
+        if (jsonTooDeep(body)) {
+            return error(null, -32700, "JSON samajh nahi aaya.")
+        }
         val request = try {
             JSONObject(body)
         } catch (ignored: Throwable) {

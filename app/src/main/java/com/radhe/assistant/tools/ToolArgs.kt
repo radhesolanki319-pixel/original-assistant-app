@@ -1,5 +1,6 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.providers.jsonTooDeep
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -12,7 +13,15 @@ object ToolArgs {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun parse(argsJson: String): JsonObject = try {
-        json.parseToJsonElement(argsJson.ifBlank { "{}" }).jsonObject
+        // §484: model args gehri teh wale hon toh
+        // parse StackOverflow de sakta tha.
+        if (jsonTooDeep(argsJson)) {
+            JsonObject(emptyMap())
+        } else {
+            json.parseToJsonElement(
+                argsJson.ifBlank { "{}" }
+            ).jsonObject
+        }
     } catch (ignored: Throwable) {
         JsonObject(emptyMap())
     }

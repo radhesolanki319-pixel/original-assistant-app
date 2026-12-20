@@ -516,6 +516,7 @@ object SmartMemoryBackup {
                     "paya — backup nahi bana"
             return null
         }
+        var tmpFile: File? = null
         return try {
         val filesDir = context.filesDir
         val filesDirCanonical = filesDir.canonicalFile
@@ -551,6 +552,24 @@ object SmartMemoryBackup {
                     "cloud backup achhuta hai"
             return null
         }
+        // §484: process-maut par bache purane tmp
+        // orphan saaf karo (build taale ke andar
+        // hai, dusra build chal nahi raha hoga).
+        try {
+            backupsDir.listFiles()?.forEach { f ->
+                // Sirf uniqueTmp wale naam (.tmp /
+                // -N.tmp) — .enrich.tmp dusre taale
+                // ke neeche chal raha ho sakta hai.
+                if (Regex(
+                        "jenna-drive-backup\\.zip" +
+                            "(-\\d+)?\\.tmp"
+                    ).matches(f.name) &&
+                    !StoreGuard.isSymlink(f)
+                ) {
+                    f.delete()
+                }
+            }
+        } catch (ignored: Throwable) {}
         val target = File(backupsDir, "jenna-drive-backup.zip")
         // Saare store-hisse ek hi pal ki tasveer me:
         // pehle saare taale (BackupTools wala pakka
@@ -686,7 +705,7 @@ object SmartMemoryBackup {
         // naam par padi link/file kat-ti nahi.
         val tmp = WorkspaceFileLock.uniqueTmp(
             backupsDir, "jenna-drive-backup.zip"
-        ) ?: run {
+        )?.also { tmpFile = it } ?: run {
             lastDriveBuildProblem =
                 "backup ki asthayi jagah nahi mili, " +
                     "isliye backup nahi bana"
@@ -808,6 +827,9 @@ object SmartMemoryBackup {
                 tmp.delete()
             }
         }
+        // Zip target ban gayi — aage throw ho toh
+        // catch tmp naam par kuch na mitaye.
+        tmpFile = null
         // Adhura sach status me: chat kataav +
         // chhuti file ginati. Rahasya chhut adhura
         // nahi hai, woh ginati me nahi aati.
@@ -833,6 +855,12 @@ object SmartMemoryBackup {
         if (mirror) mirrorLatestBackup(context, target)
         target
         } catch (ignored: Throwable) {
+            // §484: zip likhte samay throw ho toh
+            // aadhi tmp zip orphan reh jati thi;
+            // 100 orphan par uniqueTmp hamesha null
+            // dekar Drive backup hamesha ke liye band
+            // kar deta tha. Fail par tmp mitao.
+            try { tmpFile?.delete() } catch (e: Throwable) {}
             if (lastDriveBuildProblem == null) {
                 lastDriveBuildProblem =
                     "local backup zip nahi ban payi"
@@ -1541,8 +1569,11 @@ object SmartMemoryBackup {
             // bolega aur Drive upload rukega.
             var chatDropped = false
             val wantedClean = wanted.filter { (name, bytes) ->
-                val text = String(bytes, Charsets.ISO_8859_1)
-                val noNul = text.replace("\u0000", "")
+                // §484: poori chat (128MB tak) ek String
+                // + noNul copy + scrub copyein — peak
+                // OOM cliff. Ab tukdo me scan (overlap
+                // ke saath, hasLabeledSecretContent wala
+                // hi pattern), natija wahi fail-closed.
                 val sizeCap = if (
                     name == "workspace/exports/" +
                         "sessions_full_backup.json" ||
@@ -1555,9 +1586,7 @@ object SmartMemoryBackup {
                 val bad = bytes.size > sizeCap ||
                     archiveScanResult(name, bytes) !=
                     ARCHIVE_CLEAN ||
-                    scrubWithLabels(text) != text ||
-                    (noNul.length != text.length &&
-                        scrubWithLabels(noNul) != noNul)
+                    hasSecretBytesChunked(bytes)
                 if (bad) {
                     hasSecretEntry = true
                     secretRemoved++
@@ -2448,6 +2477,37 @@ object SmartMemoryBackup {
         } catch (ignored: Throwable) {
             true
         }
+
+    /** §484: bytes me rahasya hai ya nahi — tukdo
+     *  me (256KB + 8192 overlap), poori String copy
+     *  kabhi nahi. scrub badle toh rahasya maano;
+     *  NUL-hataya roop bhi jaancho (UTF-16 chhupa
+     *  rahasya). Galti par true (fail-closed). */
+    private fun hasSecretBytesChunked(
+        bytes: ByteArray
+    ): Boolean = try {
+        var found = false
+        var tail = ""
+        var offset = 0
+        while (!found && offset < bytes.size) {
+            val len = minOf(256 * 1024, bytes.size - offset)
+            val chunk = tail + String(
+                bytes, offset, len, Charsets.ISO_8859_1
+            )
+            val noNul = chunk.replace("\u0000", "")
+            if (scrubWithLabels(chunk) != chunk ||
+                (noNul.length != chunk.length &&
+                    scrubWithLabels(noNul) != noNul)
+            ) {
+                found = true
+            }
+            tail = chunk.takeLast(8192)
+            offset += len
+        }
+        found
+    } catch (ignored: Throwable) {
+        true
+    }
 
     /** settings_safe.json sakht dobara chhano: sirf
      *  allowlist key, rahasya-naam kabhi nahi, type/

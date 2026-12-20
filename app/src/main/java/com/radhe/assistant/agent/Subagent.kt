@@ -19,6 +19,7 @@ import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import com.radhe.assistant.tools.WebTools
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -322,6 +323,12 @@ class DelegateTaskTool(
         )
         var round = 0
         while (true) {
+            // §484: cancel/timeout ke baad agla round
+            // ya bache tool na chalein (main loop
+            // §455 wala jaal yaha chhoota tha — tool
+            // cancel andar nigal le toh bache tool
+            // cancel ke baad bhi chal jate the).
+            currentCoroutineContext().ensureActive()
             round++
             // Kul context budget (main loop wala hi
             // jaal): purane tool shareer katkar taaza
@@ -521,6 +528,7 @@ class DelegateTaskTool(
             // fail wali maang dohrane par phir chalegi.
             val seenThisRound = HashMap<String, String>()
             for (call in result.toolCalls) {
+                currentCoroutineContext().ensureActive()
                 val dedupKey = call.name + "\u0000" +
                     call.argumentsJson
                 val duplicateCall = call.argumentsValid &&

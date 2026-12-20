@@ -1252,7 +1252,15 @@ function closeAfterResponse(req, res) {
 // hi kat jati. Sirf response phase par 30s
 // (poll/waiting par nahi — yeh sirf jawab
 // bhejte samay lagta hai), paar par socket band.
-function armFlushDeadline(res) {
+function armFlushDeadline(res, bodyLen) {
+  // §484: har chhote jawab par alag 30s timer +
+  // 2 listener latke rehte the (pipelined socket
+  // par 1000 timer). Aam chhota jawab turant
+  // flush hota hai — deadline sirf bade jawab
+  // ya pehle se backlog wale socket par.
+  const sock0 = res.socket;
+  if (!(bodyLen > 65_536) &&
+      !(sock0 && sock0.writableLength > 0)) return;
   const timer = setTimeout(() => {
     try {
       if (!res.writableFinished) res.socket.destroy();
@@ -1353,19 +1361,43 @@ function noteIdleHttpSocket(sock) {
 // 256KB paar ho toh socket band — asal client
 // padhta hai, backlog khaali rehta hai; bada
 // jawab khaali socket par pehle ki tarah jayega.
+const httpSockets = new Set();
 function backlogFull(res) {
   const sock = res.socket;
   if (sock && sock.writableLength > 262_144) {
     try { sock.destroy(); } catch (e) {}
     return true;
   }
+  // §484: per-socket cap tha, kul cap nahi —
+  // 1024 socket x ~256KB chhota-jawab stock
+  // ~256MB tak ja sakta tha (512MB box).
+  // Dabav par hi kul scan (aam haalat kharcha
+  // zero): kul 40MB paar ho toh sabse purane
+  // stock-wale socket band, current kabhi nahi
+  // (asal jawab hamesha jayega, §473 wala niyam).
+  if (sock && sock.writableLength > 32_768) {
+    let total = 0;
+    for (const o of httpSockets) {
+      total += o.writableLength || 0;
+    }
+    if (total > 40 * 1024 * 1024) {
+      for (const o of httpSockets) {
+        if (total <= 40 * 1024 * 1024) break;
+        if (o === sock) continue;
+        const w = o.writableLength || 0;
+        if (w <= 32_768) continue;
+        total -= w;
+        try { o.destroy(); } catch (e) {}
+      }
+    }
+  }
   return false;
 }
 function sendJson(res, code, obj) {
   if (res.writableEnded || res.destroyed) return;
   if (backlogFull(res)) return;
-  armFlushDeadline(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
+  armFlushDeadline(res, body.length);
   trackBigResponse(res, body.length);
   const req = res.req;
   if (req) chargeHttpBytes(clientIp(req), body.length);
@@ -1389,7 +1421,7 @@ function sendJson(res, code, obj) {
 function sendEmpty(res) {
   if (res.writableEnded || res.destroyed) return;
   if (backlogFull(res)) return;
-  armFlushDeadline(res);
+  armFlushDeadline(res, 0);
   const req = res.req;
   const unread = unreadBody(req);
   const headers = { "Cache-Control": "no-store" };
@@ -1588,7 +1620,7 @@ function commandId(room, key) {
 function sendStored(res, code, body) {
   if (res.writableEnded || res.destroyed) return;
   if (backlogFull(res)) return;
-  armFlushDeadline(res);
+  armFlushDeadline(res, Buffer.byteLength(body));
   trackBigResponse(res, Buffer.byteLength(body));
   // §432: sendJson wala unread-body jaal yaha
   // chhoota tha — GET /commands/<key> ke saath
@@ -2851,7 +2883,7 @@ async function handleReply(req, res) {
       // raasta flush deadline se chhoota tha —
       // slow-read socket connection hamesha
       // bandhe rakhta tha (§433 wala jaal).
-      armFlushDeadline(waiter.res);
+      armFlushDeadline(waiter.res, bodyBytes);
       trackBigResponse(waiter.res, bodyBytes);
       if (waiter.res.req) {
         chargeHttpBytes(
@@ -4220,6 +4252,36 @@ function bridgeRoom(req, create) {
                 r.lastTouch < victim[1].lastTouch) {
               victim = [h, r];
             }
+          }
+        }
+      }
+      if (!victim) {
+        // §484: sab surakshit hon toh pehli-baar
+        // asal kamra anishchit kaal 429 khata tha
+        // (32 IP x 8 kamre, ghante me ek chhoo).
+        // Fair-share: bina-sthapit, saare message
+        // padhe hue (bina-padha data kabhi nahi
+        // udega), creator-IP ke >=4 kamre, 10min
+        // se purana chhua — sabse purana jayega.
+        const estSet2 = bridgeEstablishedSet(now);
+        const perIpCount = new Map();
+        for (const r of bridgeRooms.values()) {
+          const k = r.creatorIp || "?";
+          perIpCount.set(k,
+            (perIpCount.get(k) || 0) + 1);
+        }
+        for (const [h, r] of bridgeRooms) {
+          if (r.inFlight || estSet2.has(r)) continue;
+          if (now - r.lastTouch < 600_000) continue;
+          if ((perIpCount.get(r.creatorIp || "?") || 0) < 4) {
+            continue;
+          }
+          const allRead = r.msgs.every((m) =>
+            m.seq <= (r.readUpTo[m.to] || 0));
+          if (!allRead) continue;
+          if (!victim ||
+              r.lastTouch < victim[1].lastTouch) {
+            victim = [h, r];
           }
         }
       }
@@ -6175,9 +6237,11 @@ server.on("connection", (socket) => {
   // §478: band socket khaali-stock suchi se
   // hate (CF wala raasta bhi — suchi wahi
   // sabse zyada kaam ki hai).
+  httpSockets.add(socket);
   socket.once("close", () => {
     idleHttpSockets.delete(socket);
     preRequestSockets.delete(socket);
+    httpSockets.delete(socket);
   });
   notePreRequestSocket(socket);
   if (process.env.TRUST_CF_IP === "1") return;

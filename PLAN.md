@@ -26160,3 +26160,66 @@ share-draft, same-URL DOM pin), widget phone jaanch.
 brain key/Google login, LAN door faisla, §426
 background-music + §470 file darwaza phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §484 Do-agent audit jaal 7 (2026-12-21 raat, 05:03 run)
+
+Android 4 + relay 3 jaal band, design/boli/persona achhuta:
+- **Drive backup orphan tmp:** zip likhte samay
+  throw ho toh aadhi tmp zip orphan reh jati thi;
+  100 orphan par uniqueTmp hamesha null dekar
+  Drive backup hamesha ke liye band kar deta tha.
+  Ab fail par tmp mitao + build shuru me purane
+  orphan sweep (sirf uniqueTmp naam; .enrich.tmp
+  dusre taale wala achhuta).
+- **Enrich wantedClean scan:** poori chat (128MB
+  tak) ek String + noNul + scrub copyein — peak
+  OOM cliff. Ab 256KB tukdo me overlap scan,
+  fail-closed natija waisa hi. (buildChatExport
+  stream wala bada kadam bacha hai.)
+- **Subagent cancel:** round/tool loop me
+  ensureActive nahi tha — tool cancel andar nigal
+  le toh usi round ke bache tool cancel ke baad
+  bhi chal jate the. Main loop §455 wala jaal ab
+  yaha bhi.
+- **JSON teh aur site:** ToolArgs.parse (har tool
+  call), GatewayServer body, AcpBridge body,
+  SessionStore import — gehri teh par parse se
+  pehle jsonTooDeep. Baaki ~60 site bache hain
+  (restore/gateway/local — agle run me).
+- **Relay kul writable-stock:** per-socket cap tha,
+  kul nahi — 1024 socket x ~256KB chhota-jawab
+  stock ~256MB. Dabav par kul scan, 40MB paar
+  sabse purane stock-wale socket band, current
+  kabhi nahi. Flush deadline ab sirf bade jawab/
+  backlog par (har chhote jawab par timer+listener
+  latke rehte the).
+- **Bridge fair-share:** sab surakshit hon toh
+  pehli-baar asal kamra anishchit kaal 429 khata
+  tha. Ab bina-sthapit + saare message padhe hue
+  + creator-IP >=4 kamre + 10min purana chhua —
+  sabse purana jayega; bina-padha data kabhi nahi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1513
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200, bina-chaabi bridge 401.
+git diff --check saaf. Local commit sirf is kaam
+ki fileon ka, push/APK nahi — §381–§484 agle
+ek-saath build me jayenge.
+Bache jaal: buildChatExport stream (chat peak),
+JSON teh baaki site, SessionStore UI poora-content
+load (substr cap), sasta-chhoot aggregate bucket
+(tier-split design taiyaar), Anthropic cache-write
+premium, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof), update
+checker versionCode (workflow web UI), Drive
+resumable upload (phone test pehle), user-faisla
+wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked, ambiguous-
+POST, share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof,
+Jenna brain key/Google login, LAN door faisla, §426
+background-music + §470 file darwaza phone proof.
+'Sab chalta hai' proof se pehle nahi.

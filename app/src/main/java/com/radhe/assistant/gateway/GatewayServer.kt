@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
@@ -753,6 +755,13 @@ object GatewayServer {
             .gatewayTokenEpoch
         if (!tokenMatches(authorization, app.settings.gatewayToken())) {
             respond(client, 401, errorJson("Token galat ya gayab hai."))
+            return
+        }
+        // §484: gehri teh wala body parse par
+        // StackOverflow de sakta tha (token ke
+        // baad bhi) — pehle teh jaancho.
+        if (jsonTooDeep(body)) {
+            respond(client, 400, errorJson("JSON galat hai."))
             return
         }
         val request = try {

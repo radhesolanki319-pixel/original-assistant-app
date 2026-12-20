@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
@@ -979,6 +981,9 @@ class SessionStore(context: Context) {
     }
 
     private fun prepareImport(text: String): ImportPlan? {
+        // §484: ajnabi import file gehri teh wali
+        // ho toh parse StackOverflow de sakta tha.
+        if (jsonTooDeep(text)) return null
         val root = JSONObject(text)
         if (root.optString("format") != EXPORT_FORMAT) {
             return null
