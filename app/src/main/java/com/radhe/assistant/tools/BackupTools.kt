@@ -151,7 +151,19 @@ internal fun secretLike(name: String): Boolean {
             "serviceaccount|service-account|" +
             "id_rsa|id_ed25519|id_ecdsa|id_dsa|key)([-_.]|$)"
     )
+    // §477: bina-separator compound naam
+    // (githubtoken.txt, dbpassword.txt,
+    // masterkey.txt, awscredentials) shabd-jaal
+    // se nikal jate the — ant me rahasya-shabd
+    // ho toh roko. tokenizer/monkey nahi rukenge
+    // (shabd ke baad separator ya naam-ant lazmi).
+    val compound = Regex(
+        "(token|secret|password|passwd|credentials|" +
+            "apikey|privatekey|masterkey|signingkey|" +
+            "encryptionkey)([-_.]|$)"
+    )
     return word.containsMatchIn(lower) ||
+        compound.containsMatchIn(lower) ||
         lower.endsWith(".key") || lower.endsWith(".pem") ||
         lower.endsWith(".p12") || lower.endsWith(".keystore") ||
         lower.endsWith(".ppk") || lower.endsWith(".kdbx") ||

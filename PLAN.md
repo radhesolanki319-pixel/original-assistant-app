@@ -25732,3 +25732,68 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §477 Do-agent audit jaal 6 (2026-12-21 raat, 01:33 run)
+
+Providers + tools gehra audit (pichhle runon me
+adhura raha tha) — 6 jaal band, design/boli/
+persona achhuta:
+- **Compound rahasya-naam:** githubtoken.txt,
+  dbpassword.txt, masterkey.txt, awscredentials
+  jaise bina-separator naam secretLike se nikal
+  kar read_file/backup me ja sakte the. Ant me
+  rahasya-shabd ho toh roko; tokenizer/monkey
+  nahi rukenge.
+- **Music yaad-haan:** "pause" ki haan se
+  cold-state "play" bina dabbe Lark saamne
+  khol deta tha (ek hi transport chaabi thi).
+  Ab har action ki apni chaabi.
+- **OpenAI saada-JSON error:** text/tool ke
+  saath error aaye toh chhup kar tool chal jate
+  the. Ab SSE wala fail-closed — streamCut,
+  tool saaf, imaandar note/galti.
+- **Gemini key trim:** aage-peeche jagah wali
+  stored key main call par 401 deti thi (aux
+  par chalti thi). Trim + khaali par header nahi.
+- **ModelCatalog scrub cap:** 2MB error body
+  par poora scrub/scan cancel-blind CPU khata
+  tha. Chat wala 8192 cap yaha bhi.
+- **Terminal trailing comment:** "false && #
+  comment" / "false | # pipe" par rc wali line
+  command me jud kar nakami safalta (exit 0)
+  dikhti thi. Command ab eval ke andar,
+  adhura command syntax galti deta hai.
+
+Jaanch: saari 108 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1513
+class, sirf purani warning. git diff --check
+saaf. Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§477 agle ek-saath
+build me jayenge.
+Bache jaal: kul ingress/egress bucket
+farsh-pin, plain keep-alive socket stock,
+sasta-chhoot aggregate bucket, bridge
+readUpTo client-saboot (protocol), bridge
+pehli-baar kamra band (fairness), plugin/
+MCP enqueue DNS raasta (phone test), pong
+data-kataar peeche, Jobs HATAO confirm
+(UI, user-guide), ScreenControl
+do-exact-label (phone proof), update
+checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch, download parent-pin HTTP ke
+baad (tools audit), restore snapshot byte-
+seema, SSE depth-dropped cap bypass, login
+JSON depth guard, ZIP entry-naam OOM,
+process_list scrub, now_playing revoke,
+approval summary newline sanitize.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.

@@ -179,8 +179,14 @@ object ModelCatalog {
                                 response.body, 2_000_000
                             )
                         if (!response.isSuccessful) {
+                            // §477: 2MB error body par
+                            // poora scrub/scan cancel-blind
+                            // CPU khata tha — chat wala
+                            // 8192 cap yaha bhi (dikhna
+                            // sirf pehle 200 hai).
                             keyRefused = isKeyQuotaRefusal(
-                                response.code, text
+                                response.code,
+                                text.take(8_192)
                             )
                             // Redirect follow nahi hota
                             // (key suraksha) — pata purana/
@@ -220,7 +226,7 @@ object ModelCatalog {
                                                     CrashRecorder
                                                         .cleanMessage(
                                                             scrubExactSecrets(
-                                                                text,
+                                                                text.take(8_192),
                                                                 keys
                                                             ).take(200)
                                                         )

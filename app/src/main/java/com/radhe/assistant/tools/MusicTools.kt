@@ -257,9 +257,18 @@ class MusicControlTool(
 
     override fun approvalKey(argsJson: String): String? =
         when (actionOf(argsJson)) {
+            // §477: har action ki apni chaabi —
+            // "pause" ki yaad-haan se cold-state
+            // "play" bina dabbe Lark saamne khol
+            // deta tha (open_lark par yaad mana
+            // wali hi baat). Ek action ki haan
+            // dusre par kabhi nahi.
             "now_playing" -> "music_control:read"
-            "play", "pause", "toggle", "next",
-            "previous" -> "music_control:transport"
+            "play" -> "music_control:play"
+            "pause" -> "music_control:pause"
+            "toggle" -> "music_control:toggle"
+            "next" -> "music_control:next"
+            "previous" -> "music_control:previous"
             else -> null
         }
 

@@ -956,15 +956,21 @@ class OpenAiClient : ModelClient {
                     }
                 }
             }
-            if (!hasVisibleText(text) && toolCalls.isEmpty() &&
-                root?.get("error") != null &&
+            // §477: saada JSON me error ho toh
+            // text/tool ke hote hue bhi fail-closed
+            // (SSE wala hi niyam) — pehle proxy ka
+            // error chhup kar tool chal jate the.
+            // streamCut aage tool saaf karke imaandar
+            // note/galti deta hai.
+            if (root?.get("error") != null &&
                 root.get("error") !is JsonNull
             ) {
-                val serverError =
+                val extracted =
                     ProviderErrorText.extract(plainJson.toString())
-                if (serverError.isNotBlank()) {
-                    throw ModelCallException("Server galti: $serverError")
+                serverError = extracted.ifBlank {
+                    "server ne galti bheji"
                 }
+                streamCut = true
             }
         }
 

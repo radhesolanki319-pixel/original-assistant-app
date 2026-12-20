@@ -134,10 +134,19 @@ class GeminiClient(
         val body = buildRequestBody(
             messages, tools, maxOutputTokens
         )
+        // §477: OpenAI/Anthropic wala hi niyam —
+        // key trim, khaali ho toh header hi nahi
+        // (aage-peeche jagah wali stored key main
+        // call par 401 deti thi, aux par chalti thi).
+        val cleanKey = apiKey.trim()
         val request = try {
             Request.Builder()
             .url(url)
-            .header("x-goog-api-key", apiKey)
+            .apply {
+                if (cleanKey.isNotEmpty()) {
+                    header("x-goog-api-key", cleanKey)
+                }
+            }
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
@@ -151,7 +160,7 @@ class GeminiClient(
 
         executeStream(
             request, model,
-            secrets = listOf(apiKey),
+            secrets = listOf(cleanKey),
             signal = signal,
             onDelta = onDelta
         )

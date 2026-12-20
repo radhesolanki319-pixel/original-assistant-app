@@ -490,7 +490,17 @@ internal object ProcessTreeKill {
             "__jenna_kill_one \"\$__j\"; done\n" +
             "}\n" +
             "trap __jenna_cleanup EXIT\n" +
-            command + "\n" +
+            // §477: command eval ke andar — ant me
+            // "&& # comment" / "| # comment" ho toh
+            // pehle __jenna_rc wali line usi command
+            // me jud kar nakami safalta (exit 0)
+            // dikhti thi. Eval me adhura command
+            // syntax galti deta hai, rc hamesha
+            // asal chalta hai. Single-quote escape:
+            // ' -> '\'' (POSIX).
+            "eval '" +
+            command.replace("'", "'\\''") +
+            "'\n" +
             "__jenna_rc=\$?\n" +
             "wait\n" +
             "exit \$__jenna_rc"
