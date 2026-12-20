@@ -4586,7 +4586,18 @@ server.on("upgrade", (req, socket, head) => {
                 1_048_576) {
               src.destroy(); dst.destroy(); return;
             }
-            if (!dst.write(wsFrame(d)) &&
+            // §459: pause sirf asal bharav par —
+            // pehle 16KB hwm par hi src ruk jata
+            // tha; phone ke ping frame kernel me
+            // phans kar pong kabhi nahi banta tha
+            // aur sehatmand tunnel phone ke 75s
+            // timeout par kat jata tha. Ab 512KB
+            // tak behne do (1MB cap upar waisa hi),
+            // aur neeche paired keepalive ping
+            // dono taraf jata hai.
+            const wrote = dst.write(wsFrame(d));
+            if ((!wrote || dst.writableLength > 524288) &&
+                dst.writableLength > 524288 &&
                 !waitingDrain) {
               waitingDrain = true;
               acquirePause(src, "drain");
@@ -4600,6 +4611,26 @@ server.on("upgrade", (req, socket, head) => {
       };
       wsDecode(a, forward(a, b), () => b.destroy());
       wsDecode(b, forward(b, a), () => a.destroy());
+      // §459: paired keepalive — drain-pause me
+      // phone ka ping padha hi nahi jata tha, isliye
+      // server khud har 20s ping bhejta hai; phone
+      // (aur SSH taraf ka client) ping par pong
+      // deta hai aur uska 75s recv timeout taaza
+      // rehta hai, chahe data dst par atka ho.
+      // Buffer bhara ho toh ping chhodo (1MB cap
+      // wala jaal apna kaam karega).
+      const pairPing = setInterval(() => {
+        for (const s of [a, b]) {
+          try {
+            if (!s.destroyed &&
+                s.writableLength <= 1_048_576)
+              s.write(wsFrame(Buffer.alloc(0), 9));
+          } catch (e) {}
+        }
+      }, 20_000);
+      if (pairPing.unref) pairPing.unref();
+      for (const s of [a, b])
+        s.once("close", () => clearInterval(pairPing));
       // §399: paired socket hamesha latka nahi rahega
       // — 30 minute bilkul khaali pair band (self-pair
       // karke 64 jodi latka dene se asal SSH pair

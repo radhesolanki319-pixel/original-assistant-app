@@ -70,6 +70,16 @@ data class McpServer(
     val tools: List<McpToolSpec>
 )
 
+// §459: jawab 4MB seema se bada kata — kaam
+// server par ho chuka ho sakta hai, natija hi
+// kata hai. Dobara chalana dohra kaam hoga.
+class McpTruncatedReply : IllegalStateException(
+    "MCP server ka jawab bahut bada tha (4MB seema), " +
+        "poora nahi liya gaya. Kaam server par ho " +
+        "chuka ho sakta hai — bina jaanche dobara " +
+        "mat chalao."
+)
+
 object McpStore {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -780,7 +790,8 @@ class McpClient(
         val parts = mutableListOf<String>()
         // Tukde seema-band: hazaaron tukde jodkar memory nahi
         // phulegi (kul text agent loop me waise bhi kata jata hai).
-        (result["content"] as? JsonArray)?.take(50)?.forEach { el ->
+        val contentArr = result["content"] as? JsonArray
+        contentArr?.take(50)?.forEach { el ->
             // Ek kharab tukda (object nahi, ya type/text
             // object) sirf wohi chhodega — baaki text bachega,
             // poora natija fail nahi hoga.
@@ -797,6 +808,14 @@ class McpClient(
                 }
             } catch (ignored: Throwable) {
             }
+        }
+        // §459: 50 se zyada tukde chup-chaap gayab
+        // hote the — kata note lazmi.
+        if ((contentArr?.size ?: 0) > 50) {
+            parts.add(
+                "[...aur ${contentArr!!.size - 50} " +
+                    "tukde seema se chhode gaye]"
+            )
         }
         if (parts.isEmpty()) {
             result["structuredContent"]?.let { parts.add(it.toString()) }
@@ -891,7 +910,12 @@ class McpClient(
             // initialize cancel karna spec me mana
             // hai, baaki har fail/cancel/timeout par
             // notifications/cancelled best-effort.
-            if (method != "initialize") {
+            // §459: kata jawab = kaam ho chuka,
+            // sirf natija bada tha — cancelled
+            // notice jhooth hoga, mat bhejo.
+            if (method != "initialize" &&
+                error !is McpTruncatedReply
+            ) {
                 fireCancelled(id)
             }
             throw error
@@ -1100,7 +1124,19 @@ class McpClient(
                         }
                 }
                 ?.let { sessionId = it }
-            val text = BoundedRead.text(response.body, 4_000_000)
+            // §459: kata jawab chup-chaap parse-fail
+            // hota tha, cancelled-notice bhi jata
+            // tha, jabki kaam server par pura ho
+            // chuka tha — model dobara chala kar
+            // dohra kaam kar sakta tha. Ab kata
+            // nishan ke saath imaandar wajah.
+            val (text, truncated) =
+                BoundedRead.textWithTruncation(
+                    response.body, 4_000_000
+                )
+            if (truncated) {
+                throw McpTruncatedReply()
+            }
             if (!response.isSuccessful && text.isBlank()) {
                 throw IllegalStateException(
                     "MCP server ne HTTP ${response.code} diya."

@@ -24507,3 +24507,64 @@ jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §459 Do-agent audit jaal 5 (2026-12-20 dopahar, 16:33 run)
+
+Relay 2 + Android 3 jaal band, design/boli/persona achhuta:
+- **Relay ping bhookh:** drain-pause 16KB hwm par
+  hi phone socket rok deta tha — ping frame kernel
+  me phanse, pong kabhi nahi, sehatmand tunnel
+  phone ke 75s timeout par kat jata tha. Ab pause
+  sirf 512KB bharav par (1MB cap waisa hi), aur
+  paired haalat me server har 20s dono taraf
+  keepalive ping bhejta hai (phone/SSH client
+  ping par pong deta hai, 75s ghadi taaza rehti
+  hai chahe data atka ho).
+- **Kul writable budget:** koi global counter
+  nahi hai — per-socket cap sab jagah hai, ek IP
+  ~47MB se upar nahi, par kai-IP slow-reader farm
+  ka kul hisaab ~500MB (Render free ~512MB) tak
+  ja sakta hai. Yeh asal-aakar kai-IP farm wala
+  bacha jaal hi hai; global admission counter
+  agla kadam, is run me nahi laga.
+- **MCP kata jawab:** 4MB se bada jawab chup-chaap
+  parse-fail + cancelled-notice bhejta tha jabki
+  kaam ho chuka tha — dobara chalane par dohra
+  kaam. Ab textWithTruncation, imaandar wajah
+  ("kaam ho chuka ho sakta hai, bina jaanche
+  dobara mat chalao"), kata par cancelled nahi.
+  Content ke 50 se zyada tukdo par kata-note bhi.
+- **Plugin scrub-kataav:** 8000 kataav ke baad
+  scrub hota tha, seema par kata rahasya tukda
+  bach jata tha, kata-note bhi nahi tha. Ab pehle
+  scrub, phir takeSafe kataav + kata-note.
+- **Plugin Idempotency-Key:** har koshish par nayi
+  UUID thi — server milan kar hi nahi sakta tha.
+  Ab wahi plugin+tool+url+args 3 minute ke andar
+  wahi chaabi (seema-band cache 64), baad me nayi.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1498
+class, sirf purani warning. Relay node --check
+saaf, git diff --check saaf. Local commit sirf
+is kaam ki fileon ka, push/APK nahi — §381–§459
+agle ek-saath build me jayenge.
+Bache jaal: kul writable global counter (kai-IP
+farm), plugin/MCP enqueue DNS raasta (cancel DNS
+phase me nahi rukta — enqueue + semaphore +
+dispatch-samay pin-jaanch chahiye, phone test),
+acked waiter-global, pong data-kataar peeche
+(slow link par 75s paar mumkin), Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
