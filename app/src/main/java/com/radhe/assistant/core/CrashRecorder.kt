@@ -82,8 +82,8 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|token|secret|password|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|" +
+                    "access[ _-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
@@ -91,8 +91,8 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|token|secret|password|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|" +
+                    "access[ _-]?token|token|secret|password|" +
                     "passwd|passcode|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*')[^']*(')"
@@ -115,7 +115,7 @@ object CrashRecorder {
         // rahasya jaisa tha waisa reh jata tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|access[_-]?token|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|access[ _-]?token|" +
                     "token|secret|password|passwd|passcode|otp|pin|" +
                     "authorization|x-api-key|x-goog-api-key)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
@@ -130,11 +130,11 @@ object CrashRecorder {
         )
         s = s.replace(
             Regex(
-                "(?i)([#?&;](?:key|api[_-]?key|access[_-]?token|" +
-                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|" +
-                    "token|client[_-]?secret|secret|password|passwd|" +
-                    "private[_-]?key|signature|sig|auth|" +
-                    "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|" +
+                "(?i)([#?&;](?:key|api[ _-]?key|access[ _-]?token|" +
+                    "refresh[ _-]?token|id[_-]?token|auth[_-]?token|" +
+                    "token|client[ _-]?secret|secret|password|passwd|" +
+                    "private[ _-]?key|signature|sig|auth|" +
+                    "session[ _-]?id|session|cookie|code|otp|pin|pwd|pass|" +
                     "sid|csrf(?:[_-]?token)?|jwt|credentials?|" +
                     "x-amz-signature|x-goog-signature|" +
                     "awsaccesskeyid|hmac)=)[^&\\s\"']+"

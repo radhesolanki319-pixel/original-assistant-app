@@ -1668,12 +1668,15 @@ function readBody(req, limit, reserved, deadlineMs, kind,
       // store hi nahi hota tha. Sthapit par
       // kataav nahi (body cap + reader cap +
       // rate bandhe hain), charge waisa hi.
-      if (!overflow &&
-          ((!established &&
-            httpByteBucket(ip).tokens < -1_000_000) ||
+      // §472: ingress kataav me bhi sthapit chhoot
+      // nahi thi — gate se ghusi asal reply beech
+      // body me phenk di jati thi, ho chuka kaam
+      // kho jata tha. Gate (upar) agli maang ko
+      // rokega; ghusi body poori hogi.
+      if (!overflow && !established &&
+          (httpByteBucket(ip).tokens < -1_000_000 ||
            httpIngressBucket(ip).tokens < -3_000_000 ||
-           httpGlobalIngressBucket() <
-             (established ? -7_500_000 : -1_000_000))) {
+           httpGlobalIngressBucket() < -1_000_000)) {
         overflow = true;
         chunks = [];
         segments.length = 0;
@@ -2443,7 +2446,14 @@ function handleCommandLookup(req, res, key) {
   }
   // §439: replay egress karz me ho toh lookup
   // yahi ruke (GET par readBody wala jaal nahi).
-  if (httpByteBucket(clientIp(req)).tokens < 0) {
+  // §472: per-IP gate par sthapit reserve nahi
+  // tha — apni hi badi delivery bucket negative
+  // karke lookup band kar deti thi (sajha IP par
+  // farm bhi). Kul wala hi farsh.
+  if (httpByteBucket(clientIp(req)).tokens <
+      (peekRoom &&
+        pollHistoryEstablished(peekRoom, Date.now())
+        ? -7_000_000 : 0)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3288,7 +3298,9 @@ async function handlePairClaim(req, res) {
 // kamre me 200 ring, X-Idempotency-Key/msg_id dedupe
 // taaki jawab katne par retry dohra message na bane.
 // Text/token kabhi log nahi hota.
-const bridgeRooms = new Map(); // hash -> {msgs, byId, seq, lastTouch, readUpTo}
+const bridgeRooms = new Map();
+let bridgeEvictScans = 0;
+let bridgeEvictScanWindowAt = 0; // hash -> {msgs, byId, seq, lastTouch, readUpTo}
 // §443: sthapit bridge kamre ki pehchan ka
 // tombstone (poll/termux wala hi bartav) —
 // kamra evict ho toh firstMsg/coverage mit
@@ -3590,6 +3602,28 @@ function bridgeRoom(req, create) {
   let room = bridgeRooms.get(hash);
   if (!room && create) {
     if (bridgeRooms.size >= BRIDGE_MAX_ROOMS) {
+      // §472: bridge evict scan par koi budget
+      // nahi tha — 256 kamre x 200 message ki
+      // protected jaanch har nayi koshish par
+      // do baar, flood event loop khaata tha.
+      // Door wala hi niyam: 60 scan/minute kul;
+      // tombstone wala (sthapit lauta) bahar.
+      {
+        const scanNow = Date.now();
+        if (scanNow - bridgeEvictScanWindowAt >=
+            60_000) {
+          bridgeEvictScanWindowAt = scanNow;
+          bridgeEvictScans = 0;
+        }
+        const tombScan = bridgeTombstones.get(hash);
+        const tombLive = tombScan &&
+          tombScan.expiresAt > scanNow;
+        if (!tombLive &&
+            ++bridgeEvictScans > 60) {
+          return { code: 429,
+            error: "Bridge bhara hai, thodi der ruko." };
+        }
+      }
       // Sabse purana bina-suraksha kamra hatao.
       // Pehle sabse purana bina shart hat jata tha:
       // 256 nakli token asal kamra (bina-padhe
@@ -3931,7 +3965,9 @@ function handleBridgeInbox(req, res, url) {
   // pehle egress sirf charge hota tha, jaanch
   // kahin nahi: 120/min x ~400KB (escape-heavy
   // text par aur zyada) ek IP se bina seema.
-  if (httpByteBucket(clientIp(req)).tokens < 0) {
+  // §472: sthapit kamre ko per-IP reserve farsh.
+  if (httpByteBucket(clientIp(req)).tokens <
+      (bridgeEstablished ? -7_000_000 : 0)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -4014,7 +4050,9 @@ function handleBridgeMessage(req, res, msgId) {
       { ok: false, error: "Thodi der ruko." });
   }
   // §440: byte karz jaanch inbox wala hi.
-  if (httpByteBucket(clientIp(req)).tokens < 0) {
+  // §472: sthapit reserve farsh inbox wala hi.
+  if (httpByteBucket(clientIp(req)).tokens <
+      (bridgeEstablished ? -7_000_000 : 0)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -4578,7 +4616,14 @@ function wsDecode(socket, onData, onClose, room) {
         (nowB - globalByteAt) * 24_000);
     globalByteAt = nowB;
     globalByteTokens -= chunk.length;
-    if (byteTokens < 0 || ipBucket.tokens < 0) {
+    // §472: per-IP bucket sajha IP farm se negative
+    // ho toh sthapit SSH pair seedha mar jata tha.
+    // Apna socket bucket (byteTokens) waisa hi
+    // sakht; per-IP par sthapit ko karz farsh.
+    if (byteTokens < 0 ||
+        ipBucket.tokens <
+          (room && termuxEstablished(room)
+            ? -7_000_000 : 0)) {
       socket.destroy();
       return onClose && onClose();
     }
@@ -4688,7 +4733,12 @@ function wsDecode(socket, onData, onClose, room) {
           fb.tokens = Math.min(8_000,
             fb.tokens + (nowMs - fb.at) * 4);
           fb.at = nowMs;
-          if (--fb.tokens < 0) {
+          // §472: sajha-IP frame farm sthapit pair
+          // ko na mare — use gehra karz farsh,
+          // apna 2000/s socket cap waisa hi sakht.
+          if (--fb.tokens <
+              (room && termuxEstablished(room)
+                ? -8_000 : 0)) {
             socket.destroy();
             return onClose && onClose();
           }

@@ -25326,3 +25326,88 @@ widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file darwaza
 phone proof. 'Sab chalta hai' proof se pehle nahi.
+
+## §472 Do-agent audit jaal 9 (2026-12-20 raat, 23:03 run)
+
+Android 6 + relay 3 jaal band, design/boli/persona achhuta:
+- **Drive bina-dabbe loop:** consent intent na mile
+  toh authorize → token → pending kaam phir →
+  wahi auth galti, ginati kabhi badhti hi nahi
+  thi — aseemit loop, zip dobara-dobara. Ab
+  bina-dabbe raasta ek user-tap par ek baar;
+  dusri baar imaandar rukna. Naya tap/account/
+  disconnect ginati taaza karta hai.
+- **Door recursive delete chaabi-file:** safePath
+  sirf upar wala naam jaanchta tha — andar ki
+  .env/keystore/id_rsa aur symlink ke paar ki
+  file recursive delete se ud jati thi. Ab wipe
+  chaabi-naam/symlink chhodta hai (skipped
+  ginati jawab me); Download/Documents jad bhi
+  storage/Android jaisi surakshit.
+- **Door append offset+taala:** tukda-upload me
+  offset jaanch aur per-file taala nahi tha —
+  samanantar/retry tukda file chup-chaap bigaad
+  deta tha, jawab ok. Ab per-file taala; offset
+  diya ho toh asal lambai se milna lazmi (jawab
+  ka size hi agla offset), na diya ho toh purana
+  bartav.
+- **Door revoke file kaam:** fileAction ko
+  epoch/cancel milta hi nahi tha — lamba delete/
+  install copy aur update thread revoke ke baad
+  bhi pure ho jate the. Ab epoch/cancel har
+  kadam par (wipe loop, installer se pehle,
+  update dest badalne se pehle).
+- **Cron listener chalta turn:** enqueue safalta
+  listener seedha cancelWorkById karta tha;
+  claim enabled=false karta hai, listener use
+  band samajh chalte turn ko kaat sakta tha.
+  Ab cancel() wala surakshit raasta (RUNNING
+  kabhi nahi katega).
+- **SecretGuard jagah-wala label:** "api key:"/
+  "secret key:"/"private key:" (jagah ke saath)
+  scrub se bach jate the. Ab [ _-]? teeno jaal
+  me, CrashRecorder ki nakal me bhi.
+- **Relay ingress beech-body kataav:** gate se
+  ghusi sthapit reply ingress kataav se phenk
+  di jati thi, ho chuka kaam kho jata tha. Ab
+  sthapit par beech-body kataav nahi (gate agli
+  maang rokega), §467 wala hi niyam.
+- **Relay per-IP sthapit farsh:** lookup/bridge
+  per-IP byte gate aur termux per-IP byte/frame
+  destroy par sthapit reserve nahi tha — apni
+  badi delivery ya sajha-IP farm asal ko band/
+  maar deta tha. Ab sthapit ko -7MB/-8000 karz
+  farsh; apna socket cap waisa hi sakht.
+- **Relay bridge evict scan budget:** 256 kamre
+  x 200 message ki protected jaanch har nayi
+  koshish par bina seema chalti thi. Ab 60
+  scan/minute kul, tombstone wala bahar.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1512
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200, bina-chaabi bridge
+inbox 401. git diff --check saaf. Local commit
+sirf is kaam ki fileon ka, push/APK nahi —
+§381–§472 agle ek-saath build me jayenge.
+Bache jaal: sasta-chhoot aggregate bucket +
+poll/waiter delivery egress gate, bridge
+readUpTo client-saboot, bridge pehli-baar
+kamra band (fairness), per-IP concurrency
+sthapit reserve, plugin/MCP enqueue DNS raasta
+(phone test), acked waiter-global, pong
+data-kataar peeche, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP
+chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.

@@ -67,9 +67,9 @@ object SecretGuard {
         // jaal se nikal jate the (shabd-seema wali
         // jaanch me bada akshar seema todta tha).
         if (Regex(
-                "(?i)(api[_-]?key|access[_-]?token|" +
-                    "refresh[_-]?token|client[_-]?secret|" +
-                    "private[_-]?key|x-api-key|" +
+                "(?i)(api[ _-]?key|access[ _-]?token|" +
+                    "refresh[ _-]?token|client[ _-]?secret|" +
+                    "private[ _-]?key|x-api-key|" +
                     "authorization\\s*[:=])"
             ).containsMatchIn(line)
         ) {
@@ -170,8 +170,8 @@ object SecretGuard {
         // pehle shabd par ruk kar baaki chhod deta tha.
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|" +
+                    "access[ _-]?token|refresh[ _-]?token|access[ _-]?key|session[ _-]?id|client[ _-]?secret|token|secret|password|" +
                     "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*\")[^\"]*(\")"
@@ -179,8 +179,8 @@ object SecretGuard {
         )
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|" +
+                    "access[ _-]?token|refresh[ _-]?token|access[ _-]?key|session[ _-]?id|client[ _-]?secret|token|secret|password|" +
                     "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*')[^']*(')"
@@ -220,8 +220,8 @@ object SecretGuard {
         // ("db_pass=" phir bhi katega).
         s = s.replace(
             Regex(
-                "(?i)((?:api[_-]?key|private[_-]?key|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|credentials?|auth|" +
-                    "access[_-]?token|refresh[_-]?token|access[_-]?key|session[_-]?id|client[_-]?secret|token|secret|password|" +
+                "(?i)((?:api[ _-]?key|private[ _-]?key|secret[ _-]?key|aws[ _-]?secret[ _-]?access[ _-]?key|credentials?|auth|" +
+                    "access[ _-]?token|refresh[ _-]?token|access[ _-]?key|session[ _-]?id|client[ _-]?secret|token|secret|password|" +
                     "passwd|passcode|(?<![A-Za-z])(?:pwd|pass)|otp|pin|authorization|" +
                     "x-api-key|x-goog-api-key|x-session-id)" +
                     "[\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',}]+"
@@ -229,11 +229,11 @@ object SecretGuard {
         )
         s = s.replace(
             Regex(
-                "(?i)([#?&;](?:key|api[_-]?key|access[_-]?token|" +
-                    "refresh[_-]?token|id[_-]?token|auth[_-]?token|secret[_-]?key|" +
-                    "token|client[_-]?secret|secret|password|passwd|" +
-                    "private[_-]?key|signature|sig|auth|" +
-                    "session[_-]?id|session|cookie|code|otp|pin|pwd|pass|access[_-]?key|bearer|refresh|" +
+                "(?i)([#?&;](?:key|api[ _-]?key|access[ _-]?token|" +
+                    "refresh[ _-]?token|id[_-]?token|auth[_-]?token|secret[ _-]?key|" +
+                    "token|client[ _-]?secret|secret|password|passwd|" +
+                    "private[ _-]?key|signature|sig|auth|" +
+                    "session[ _-]?id|session|cookie|code|otp|pin|pwd|pass|access[ _-]?key|bearer|refresh|" +
                     "sid|csrf(?:[_-]?token)?|jwt|credentials?|" +
                     "x-amz-signature|x-goog-signature|" +
                     "awsaccesskeyid|hmac)=)[^&\\s\"']+"

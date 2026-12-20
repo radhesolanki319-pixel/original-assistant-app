@@ -703,12 +703,16 @@ object CronScheduler {
                                     !current.enabled
                                 ) {
                                     try {
-                                        WorkManager.getInstance(
-                                            context
-                                                .applicationContext
-                                        ).cancelWorkById(
-                                            request.id
-                                        )
+                                        // §472: seedha
+                                        // cancelWorkById chalte
+                                        // turn ko kaat sakta tha
+                                        // (claim enabled=false
+                                        // karta hai, listener
+                                        // use band samajh baitha).
+                                        // cancel() wala surakshit
+                                        // raasta: RUNNING kabhi
+                                        // nahi katega.
+                                        cancel(context, job.id)
                                     } catch (
                                         ignored: Throwable
                                     ) {

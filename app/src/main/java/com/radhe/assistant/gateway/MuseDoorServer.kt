@@ -16,6 +16,7 @@ import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.service.MusicListenerService
 import com.radhe.assistant.tools.MusicControlTool
 import com.radhe.assistant.tools.OpenAppTool
@@ -1271,7 +1272,10 @@ object MuseDoorServer {
                 DispatchResult(200, fileRead(query).toString())
             method == "POST" && path == "/muse/file" ->
                 DispatchResult(
-                    200, fileAction(context, body).toString()
+                    200,
+                    fileAction(
+                        context, body, epoch, isCancelled
+                    ).toString()
                 )
             method == "POST" && path == "/muse/message" ->
                 DispatchResult(
@@ -2184,8 +2188,20 @@ object MuseDoorServer {
      */
     private fun fileAction(
         context: Context,
-        body: String
+        body: String,
+        epoch: Long = -1L,
+        isCancelled: () -> Boolean = { false }
     ): JSONObject {
+        // §472: darwaza band/chaabi badli/caller kata
+        // toh file kaam bhi rukega — pehle lamba
+        // delete/install/update revoke ke baad bhi
+        // pura ho jata tha.
+        fun alive(): Boolean =
+            (epoch < 0L || epoch == doorEpoch) &&
+                !isCancelled()
+        if (!alive()) {
+            return fileError("Darwaza band ho gaya.")
+        }
         val json = try {
             JSONObject(body)
         } catch (ignored: Throwable) {
@@ -2193,7 +2209,9 @@ object MuseDoorServer {
         }
         val action = json.optString("action")
             .trim().lowercase()
-        if (action == "update") return startUpdate(context)
+        if (action == "update") {
+            return startUpdate(context, epoch)
+        }
         if (action == "update_status") {
             return updateStatus(context)
         }
@@ -2203,7 +2221,7 @@ object MuseDoorServer {
         ) ?: return fileError("Yeh jagah darwaze ke bahar hai.")
         return try {
             when (action) {
-                "write" -> fileWrite(json, target)
+                "write" -> fileWrite(json, target, ::alive)
                 "mkdir" -> {
                     if (target.isDirectory) {
                         JSONObject().put("ok", true)
@@ -2219,7 +2237,7 @@ object MuseDoorServer {
                         )
                     }
                 }
-                "delete" -> fileDelete(json, target)
+                "delete" -> fileDelete(json, target, ::alive)
                 "rename", "move" -> {
                     val dest = safePath(
                         rootName,
@@ -2248,6 +2266,8 @@ object MuseDoorServer {
                             "Wahan pehle se hai — " +
                                 "overwrite sach karo."
                         )
+                    } else if (!alive()) {
+                        fileError("Darwaza band ho gaya.")
                     } else {
                         dest.parentFile?.mkdirs()
                         if (dest.exists()) dest.delete()
@@ -2259,7 +2279,9 @@ object MuseDoorServer {
                         }
                     }
                 }
-                "install" -> fileInstall(context, target)
+                "install" -> fileInstall(
+                    context, target, ::alive
+                )
                 else -> fileError(
                     "File ka yeh kaam samajh nahi aaya."
                 )
@@ -2269,9 +2291,34 @@ object MuseDoorServer {
         }
     }
 
+    // §472: ek file par ek samay ek hi likhai —
+    // samanantar tukde ghul-mil kar file bigaad
+    // dete the, jawab phir bhi ok aata tha.
+    private val fileWriteLocks =
+        java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     private fun fileWrite(
         json: JSONObject,
-        target: File
+        target: File,
+        alive: () -> Boolean = { true }
+    ): JSONObject {
+        val lockKey = try {
+            target.canonicalPath
+        } catch (ignored: Throwable) {
+            target.absolutePath
+        }
+        val lock = fileWriteLocks.computeIfAbsent(lockKey) {
+            Any()
+        }
+        return synchronized(lock) {
+            fileWriteLocked(json, target, alive)
+        }
+    }
+
+    private fun fileWriteLocked(
+        json: JSONObject,
+        target: File,
+        alive: () -> Boolean
     ): JSONObject {
         if (target.isDirectory) {
             return fileError("Yeh folder hai, file nahi.")
@@ -2307,6 +2354,31 @@ object MuseDoorServer {
                     "tukdo me append karo."
             )
         }
+        // §472: append par offset lazmi jaanch —
+        // timeout ke baad wahi tukda dobara append
+        // ho jata tha aur file chup-chaap bigad
+        // jati thi. offset na diya ho toh purana
+        // bartav (peeche ki sangati), diya ho toh
+        // asal lambai se milna hi chahiye; jawab me
+        // size milta hai, wahi agla offset hai.
+        if (append && json.has("offset")) {
+            val want = json.optLong("offset", -1L)
+            val have = if (target.exists()) {
+                target.length()
+            } else {
+                0L
+            }
+            if (want != have) {
+                return fileError(
+                    "Offset nahi mila — file abhi " +
+                        have + " byte hai, wahi se " +
+                        "bhejo."
+                ).put("size", have)
+            }
+        }
+        if (!alive()) {
+            return fileError("Darwaza band ho gaya.")
+        }
         target.parentFile?.mkdirs()
         return try {
             java.io.FileOutputStream(target, append)
@@ -2325,17 +2397,28 @@ object MuseDoorServer {
 
     private fun fileDelete(
         json: JSONObject,
-        target: File
+        target: File,
+        alive: () -> Boolean = { true }
     ): JSONObject {
         val storage = safeRoot("storage")
         // Storage jad aur Android folder kabhi nahi —
         // ek galat maang poora phone saaf na kare.
-        if (storage != null &&
-            (target.canonicalPath == storage.canonicalPath ||
-                target.canonicalPath == File(
-                    storage, "Android"
-                ).canonicalPath)
-        ) {
+        // §472: Download/Documents jad bhi waisi hi
+        // surakshit — root=download,path="" par poora
+        // Download ud jata tha.
+        val protectedRoots = listOfNotNull(
+            storage,
+            storage?.let { File(it, "Android") },
+            safeRoot("download"),
+            safeRoot("documents")
+        ).mapNotNull {
+            try {
+                it.canonicalPath
+            } catch (ignored: Throwable) {
+                null
+            }
+        }
+        if (target.canonicalPath in protectedRoots) {
             return fileError("Yeh jagah mitayi nahi jayegi.")
         }
         if (!target.exists()) {
@@ -2355,14 +2438,33 @@ object MuseDoorServer {
         }
         var count = 0
         var failed = 0
-        fun wipe(f: File) {
-            if (count + failed > 20_000) return
-            if (f.isDirectory) {
+        var skipped = 0
+        fun wipe(f: File, top: Boolean = false) {
+            if (count + failed + skipped > 20_000) return
+            if (!alive()) {
+                failed++
+                return
+            }
+            // §472: andar ki chaabi-file/symlink
+            // recursive delete se bhi nahi mitegi —
+            // safePath sirf upar wala naam jaanchta
+            // tha, andar ki .env/keystore ud jati thi,
+            // symlink ke paar ki file bhi.
+            if (!top &&
+                (SECRET_NAME.containsMatchIn(f.name) ||
+                    StoreGuard.isSymlink(f))
+            ) {
+                skipped++
+                return
+            }
+            if (f.isDirectory &&
+                !StoreGuard.isSymlink(f)
+            ) {
                 f.listFiles()?.forEach { wipe(it) }
             }
             if (f.delete()) count++ else failed++
         }
-        wipe(target)
+        wipe(target, top = true)
         return if (!target.exists()) {
             JSONObject().put("ok", true)
                 .put("path", target.absolutePath)
@@ -2370,8 +2472,11 @@ object MuseDoorServer {
         } else {
             fileError(
                 "Poora nahi mita ($count mite, " +
-                    "$failed bache) — anumati jaancho."
+                    "$failed bache, $skipped chaabi/" +
+                    "link wale chhode) — anumati " +
+                    "jaancho."
             ).put("deleted", count)
+                .put("skipped", skipped)
         }
     }
 
@@ -2384,7 +2489,8 @@ object MuseDoorServer {
      */
     private fun fileInstall(
         context: Context,
-        target: File
+        target: File,
+        alive: () -> Boolean = { true }
     ): JSONObject {
         if (!target.isFile ||
             !target.name.endsWith(".apk", true)
@@ -2438,6 +2544,10 @@ object MuseDoorServer {
             target.inputStream().use { input ->
                 copy.outputStream().use { input.copyTo(it) }
             }
+            if (!alive()) {
+                copy.delete()
+                return fileError("Darwaza band ho gaya.")
+            }
             val uri = Uri.parse(
                 "content://" + context.packageName +
                     ".apk/" + Uri.encode(copy.name)
@@ -2477,7 +2587,10 @@ object MuseDoorServer {
      * action se installer (user tap). Download
      * lamba hai isliye maang turant laut ti hai.
      */
-    private fun startUpdate(context: Context): JSONObject {
+    private fun startUpdate(
+        context: Context,
+        epoch: Long = -1L
+    ): JSONObject {
         synchronized(this) {
             if (updateState == "downloading") {
                 return JSONObject().put("ok", true)
@@ -2556,6 +2669,13 @@ object MuseDoorServer {
                 if (tmp.length() < 100_000L) {
                     tmp.delete()
                     updateState = "failed:small"
+                    return@Thread
+                }
+                // §472: revoke ke baad update dest
+                // nahi badlega.
+                if (epoch >= 0L && epoch != doorEpoch) {
+                    tmp.delete()
+                    updateState = "failed:revoked"
                     return@Thread
                 }
                 if (dest.exists()) dest.delete()

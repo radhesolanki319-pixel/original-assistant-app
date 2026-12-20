@@ -373,6 +373,14 @@ object DriveSyncManager {
     // nahi karta.
     private val sConsentAttempts = AtomicInteger(0)
 
+    // §472: consent intent na mile toh launchConsent
+    // authorize par lautta tha, token milte hi pending
+    // kaam phir chalta, phir wahi auth galti — ginati
+    // kabhi badhti hi nahi thi, aseemit loop (zip
+    // dobara/dobara upload). Bina-dabbe wala raasta
+    // ek user-tap par sirf ek baar.
+    private val sNullConsentAttempts = AtomicInteger(0)
+
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(
             PREFS_NAME, Context.MODE_PRIVATE
@@ -757,6 +765,7 @@ object DriveSyncManager {
                     sPendingConsentForcePinId = null
                     sPendingConsentForcePinMs = 0L
                     sConsentAttempts.set(0)
+                    sNullConsentAttempts.set(0)
                     // Naya account = purane account ki
                     // file id aur sync samay bekaar hai.
                     // File id reh jaye toh upload purani
@@ -1223,6 +1232,24 @@ object DriveSyncManager {
             activity, "Drive permission phir chahiye..."
         )
         if (consentIntent == null) {
+            // §472: bina-dabbe authorize sirf ek baar;
+            // dusri baar wahi auth galti matlab anumati
+            // asal me nahi sudhri — loop ki jagah
+            // imaandar rukna.
+            if (sNullConsentAttempts.incrementAndGet() > 1) {
+                sPendingConsentAction = null
+                sPendingConsentForceOverwrite = false
+                sPendingConsentForcePinId = null
+                sPendingConsentForcePinMs = 0L
+                setStatus(
+                    activity,
+                    "Drive permission phir bhi nahi " +
+                        "mili. Thodi der baad Backup " +
+                        "Now ya Restore dabakar phir " +
+                        "try karo."
+                )
+                return
+            }
             // Dabba abhi khula hi nahi — ginati yaha
             // badhayi toh authorize wala raasta asal
             // intent laakar bhi "ek baar maang li"
@@ -1325,6 +1352,7 @@ object DriveSyncManager {
         sPendingConsentAction = null
         sPendingConsentForceOverwrite = false
         sConsentAttempts.set(0)
+        sNullConsentAttempts.set(0)
         try {
             prefs(activity).edit()
                 .remove(KEY_ACCOUNT_EMAIL)
@@ -1350,7 +1378,10 @@ object DriveSyncManager {
         forcePinId: String? = null,
         forcePinMs: Long = 0L
     ) {
-        if (userInitiated) sConsentAttempts.set(0)
+        if (userInitiated) {
+            sConsentAttempts.set(0)
+            sNullConsentAttempts.set(0)
+        }
         val email = prefString(prefs(activity), KEY_ACCOUNT_EMAIL)
         if (email.isBlank()) {
             launchAccountPicker(activity)
@@ -1662,7 +1693,10 @@ object DriveSyncManager {
         email: String,
         userInitiated: Boolean = true
     ) {
-        if (userInitiated) sConsentAttempts.set(0)
+        if (userInitiated) {
+            sConsentAttempts.set(0)
+            sNullConsentAttempts.set(0)
+        }
         val generation = sAccountGeneration.get()
         val syncOp = beginSync()
         if (syncOp == 0L) {
