@@ -51,6 +51,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -2096,6 +2097,11 @@ class AssistantAgent(
             // sakta tha jab hua hi nahi tha.
             val seenThisRound = HashMap<String, String>()
             for (toolCall in result.toolCalls) {
+                // §455: har tool se pehle kataav jaanch —
+                // pehla tool kataav nigal le toh bhi
+                // agla (bina-suspension wala) tool
+                // cancel ke baad commit nahi karega.
+                currentCoroutineContext().ensureActive()
                 val dedupKey = toolCall.name + "\u0000" +
                     toolCall.argumentsJson
                 val duplicateCall = toolCall.argumentsValid &&

@@ -1212,13 +1212,30 @@ private fun stagedItemUsable(item: String, fresh: File): Boolean =
                     })
             }
             "jenna-todo.json" -> {
+                // §455: cron wala hi niyam — ginati/
+                // text/id seema + dohri id nahi. Pehle
+                // sirf text nonblank tha: restore
+                // 100k kaam, hadd-lamba text aur dohri
+                // id la sakta tha (done/delete sirf
+                // pehle match par lagta tha).
                 val array = stagedOrgArray(fresh)
-                array != null && (array.length() == 0 ||
+                if (array == null || array.length() > 100) {
+                    false
+                } else {
+                    val ids = HashSet<String>()
                     (0 until array.length()).all { i ->
-                        array.optJSONObject(i)
-                            ?.optString("text")
-                            ?.isNotBlank() == true
-                    })
+                        val o = array.optJSONObject(i)
+                        val id = o?.opt("id")
+                        val text = o?.opt("text")
+                        o != null && id is String &&
+                            id.isNotBlank() &&
+                            id.length <= 64 &&
+                            text is String &&
+                            text.isNotBlank() &&
+                            text.length <= 300 &&
+                            ids.add(id)
+                    }
+                }
             }
             "usage.json" -> {
                 if (!fresh.isFile ||

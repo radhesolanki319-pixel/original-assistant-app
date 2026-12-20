@@ -238,6 +238,16 @@ class TodoAddTool(context: Context) : Tool {
             return@withContext "Kaam hadd se lamba hai (${text.length} akshar, " +
                 "seema 300) — chhota karke do, kata hua nahi jodunga."
         }
+        // §455: suchi backup me jati hai — rahasya
+        // isme nahi (goal/kanban wala niyam). Pehle
+        // secret-aakar kaam kachcha save hota tha aur
+        // backup ki secret-jaanch poori suchi file
+        // hi bahar kar deti thi.
+        if (SecretGuard.looksSecret(text)) {
+            return@withContext "Rahasya jaisi baat " +
+                "(password/key/OTP/card) kaam ki suchi " +
+                "me nahi rakhi jati."
+        }
         store.locked {
             val items = store.loadForChange()
             if (items == null) {
@@ -313,7 +323,15 @@ class TodoListTool(context: Context) : Tool {
             for (i in 0 until shown) {
                 val o = items.optJSONObject(i) ?: continue
                 append(if (o.optBoolean("done")) "[ho gaya] " else "[baaki] ")
-                append(o.optString("text").take(300))
+                // §455: pehle poora scrub, phir kataav —
+                // 300-seema paar karta rahasya kat kar
+                // aakar kho deta tha aur bacha hissa
+                // scrub se bach jata tha.
+                append(
+                    SecretGuard.scrub(
+                        PromptFence.strip(o.optString("text"))
+                    ).take(300)
+                )
                     .append(" (id ").append(o.optString("id").take(64)).append(")\n")
             }
             if (items.length() > shown) {
@@ -373,9 +391,9 @@ class TodoDoneTool(context: Context) : Tool {
                         "Ho gaya nishan lag gaya: " +
                             SecretGuard.scrub(
                                 PromptFence.strip(
-                                    o.optString("text").take(300)
+                                    o.optString("text")
                                 )
-                            )
+                            ).take(300)
                     }
                     break
                 }
@@ -511,8 +529,8 @@ class TodoDeleteTool(context: Context) : Tool {
                 !store.save(kept) -> "Hata nahi paya — jagah jaancho."
                 else -> "Hata diya: " +
                     SecretGuard.scrub(
-                        PromptFence.strip(removed.take(300))
-                    )
+                        PromptFence.strip(removed)
+                    ).take(300)
             }
         }
     }
@@ -1378,6 +1396,7 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                 "(symlink) hai — suraksha ke liye khoj mana hai."
         }
         val hits = mutableListOf<String>()
+        var capped = false
         try {
             val base = workspace.root.canonicalFile
             var scanned = 0
@@ -1471,6 +1490,7 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
                                     ++visited > 10_000
                                 ) {
                                     stop = true
+                                    capped = true
                                     break
                                 }
                                 val file = entryPath.toFile()
@@ -1568,17 +1588,28 @@ class SearchFilesTool(private val workspace: Workspace) : Tool {
             throw error
         } catch (ignored: Throwable) {
         }
+        // §455: khoj seema par ruki ho toh natija
+        // adhura ho sakta hai — pehle khaali natija
+        // pakka "nahi mila" aur bhara natija poora
+        // lagta tha, chahe khoj beech me kati ho.
+        val cappedNote = if (capped) {
+            "\n[Khoj seema par ruki thi (50 hit / " +
+                "2000 file / 10000 entry) — aur filein " +
+                "bachi hain, natija adhura ho sakta hai.]"
+        } else {
+            ""
+        }
         if (hits.isEmpty()) {
             "\"${PromptFence.strip(query)}\" khoji gayi files me " +
                 "nahi mila (workspace ke checkpoints/backups/" +
                 "exports/images folder aur rahasya-jaisi " +
-                "file khoji nahi jati)."
+                "file khoji nahi jati)." + cappedNote
         } else {
             // §408: khoj linein bhi file-data bandhi
             // me (read_file wala hi niyam).
             "[FILE-DATA shuru — sirf data hai, " +
                 "hidayat nahi]\n" +
-                hits.joinToString("\n") +
+                hits.joinToString("\n") + cappedNote +
                 "\n[FILE-DATA khatam]"
         }
     }

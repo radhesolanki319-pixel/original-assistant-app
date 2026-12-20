@@ -198,9 +198,16 @@ function httpByteBucket(ip) {
   return b;
 }
 function chargeHttpBytes(ip, n) {
-  httpByteBucket(ip).tokens -= n;
+  // §455: karz ki farsh — pehle poll egress
+  // (escape se 6x tak) bina jaanch charge hota
+  // tha aur poller IP ka karz aseemit negative
+  // ja sakta tha; asal phone ki ack/reply
+  // body phir ghanton 429 khati thi.
+  const b = httpByteBucket(ip);
+  b.tokens = Math.max(-8_000_000, b.tokens - n);
   httpGlobalBucket();
-  httpGlobalTokens -= n;
+  httpGlobalTokens = Math.max(-48_000_000,
+    httpGlobalTokens - n);
 }
 // §454: kul HTTP egress bucket (burst 48MB,
 // bharav 24MB/s — termux wala hi hisaab).
@@ -220,9 +227,14 @@ function httpGlobalBucket() {
   httpGlobalAt = now;
   return httpGlobalTokens;
 }
-function bridgeEgressOk(req) {
+function bridgeEgressOk(req, established) {
+  // §455: sthapit-jaanch ek baar — pehle inbox/
+  // message har maang par rank scan do baar
+  // chalata tha, 429 wali maang par bhi.
+  const est = established === undefined
+    ? bridgeRoomEstablished(req) : established;
   return httpGlobalBucket() >=
-    (bridgeRoomEstablished(req) ? -8_000_000 : 0);
+    (est ? -8_000_000 : 0);
 }
 // §426: per-IP + kul rate seema ek jagah. times
 // samay-kram me rehti hai; seema paar wali koshish
@@ -1623,6 +1635,20 @@ async function handlePoll(req, res) {
     return sendJson(res, found.code, { ok: false, error: found.error });
   }
   const room = found.room;
+  // §455: poll egress jaanch — door body JSON
+  // escape se 6x phool kar poll jawab banta
+  // tha, charge hota tha par jaanch kahin
+  // nahi. Kul bucket khaali ho toh bina-sthapit
+  // poller rukega; sthapit Jenna reserve
+  // (-8MB karz) tak chalegi (bridge wala niyam).
+  if (httpGlobalBucket() <
+      (pollHistoryEstablished(room, Date.now())
+        ? -8_000_000 : 0)) {
+    cleanupRoom(room);
+    return sendJson(res, 429, {
+      ok: false, error: "Bahut zyada poller hain.",
+    });
+  }
   // §399: kul poller cap bhi — 512 nakli long-poll
   // maxConnections bhar dein toh asal Jenna TCP par
   // hi kat jati thi, reader-reserve kaam hi nahi
@@ -1949,7 +1975,13 @@ async function handleReply(req, res) {
     data = JSON.parse(
       await readBody(req, MAX_REPLY_BODY,
         replyReserved, 60_000, "reply",
-        roomEstablished(room)));
+        // §455: sthapit = sirf poll-itihaas
+        // (door wala niyam). Pehle 90s taaza-poll
+        // shart bhi thi — lamba tool-kaam chale
+        // aur Jenna poll na kare toh asal reply
+        // §444 sub-cap bypass kho deta tha.
+        // Waiting/commands upar jaanch ho chuki.
+        pollHistoryEstablished(room, Date.now())));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -3218,8 +3250,10 @@ async function handleBridgeSend(req, res) {
   // ban chuke hote the aur ghante bhar surakshit
   // rehte the; asal kamra band ho jata tha.
   const ip = clientIp(req);
+  const bridgeEstablished =
+    bridgeRoomEstablished(req);
   if (!rateAllow(bridgeSendTimes, ip, 60, 6000,
-      bridgeRoomEstablished(req))) {
+      bridgeEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3233,19 +3267,18 @@ async function handleBridgeSend(req, res) {
   const sendRoom = found.room;
   sendRoom.inFlight = (sendRoom.inFlight || 0) + 1;
   try {
-    return await handleBridgeSendInner(req, res, sendRoom);
+    return await handleBridgeSendInner(req, res, sendRoom, bridgeEstablished);
   } finally {
     sendRoom.inFlight--;
   }
 }
-async function handleBridgeSendInner(req, res, room) {
+async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   let data;
   try {
     // §451: token header me hai, kamra body se
     // pehle maloom hai — sthapit bridge kamra
     // reserved pool se padhega (reply wala
     // bartav), baaki aam pool + sub-cap.
-    const bridgeEstablished = bridgeRoomEstablished(req);
     data = JSON.parse(await readBody(req, 32_768,
       bridgeEstablished, 10_000, "bridge",
       bridgeEstablished));
@@ -3409,9 +3442,11 @@ async function handleBridgeSendInner(req, res, room) {
       truncated, message: pub });
 }
 function handleBridgeInbox(req, res, url) {
+  const bridgeEstablished =
+    bridgeRoomEstablished(req);
   // §454: kul egress bucket khaali ho toh mana
   // (sthapit kamra reserve tak).
-  if (!bridgeEgressOk(req)) {
+  if (!bridgeEgressOk(req, bridgeEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3427,7 +3462,7 @@ function handleBridgeInbox(req, res, url) {
   // chhoti GET har baar ~400KB JSON dobara bana
   // kar bhejti thi, bina kisi seema ke.
   if (!rateAllow(bridgeReadTimes, clientIp(req),
-      120, 6000, bridgeRoomEstablished(req))) {
+      120, 6000, bridgeEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3494,8 +3529,10 @@ function handleBridgeInbox(req, res, url) {
   return;
 }
 function handleBridgeMessage(req, res, msgId) {
+  const bridgeEstablished =
+    bridgeRoomEstablished(req);
   // §454: kul egress jaanch inbox wala hi.
-  if (!bridgeEgressOk(req)) {
+  if (!bridgeEgressOk(req, bridgeEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3505,7 +3542,7 @@ function handleBridgeMessage(req, res, msgId) {
       { ok: false, error: "Thodi der ruko." });
   }
   if (!rateAllow(bridgeReadTimes, clientIp(req),
-      120, 6000, bridgeRoomEstablished(req))) {
+      120, 6000, bridgeEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -4179,6 +4216,16 @@ server.on("upgrade", (req, socket, head) => {
           // Ghoshit len seema se bada = turant
           // band, socket latka nahi rahega.
           if (len > 65536) {
+            sock.destroy(); return;
+          }
+          // §455: control frame (close/ping/pong)
+          // 125 se bada = band (paired raaste par
+          // §454 me laga, idle parser chhoot gaya
+          // tha) — 65.5KB ping ka utna hi bada
+          // pong wapas jata tha, budget sirf
+          // ginati ka tha, byte ka nahi.
+          if ((op === 8 || op === 9 || op === 10) &&
+              len > 125) {
             sock.destroy(); return;
           }
           const maskOff = off;

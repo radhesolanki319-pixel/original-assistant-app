@@ -490,10 +490,21 @@ object McpServerEndpoint {
                     CrashRecorder.cleanMessage(error.message)
                 ).ifBlank { error.javaClass.simpleName }) to true
         }
-        return callResult(
-            BoundedRead.takeSafe(text, MAX_RESULT_CHARS),
-            isError = isError
-        )
+        // §455: kataav chup-chaap nahi — bahari
+        // client 12k prefix ko poora natija maan
+        // sakta tha (read_file 40k tak deta hai).
+        // Note seema ke andar hi rahega.
+        val shown = if (text.length > MAX_RESULT_CHARS) {
+            val note = "\n... [natija lamba tha " +
+                "(${text.length} akshar), yahi kata " +
+                "gaya — poora nahi hai]"
+            BoundedRead.takeSafe(
+                text, MAX_RESULT_CHARS - note.length
+            ) + note
+        } else {
+            text
+        }
+        return callResult(shown, isError = isError)
     }
 
     private fun callResult(text: String, isError: Boolean): JSONObject =

@@ -18,6 +18,7 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UrlShown
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -614,6 +615,11 @@ class OpenAppTool(
             withContext(Dispatchers.IO) {
                 resolveApp(wanted, wantedPackage)
             }
+        } catch (error: CancellationException) {
+            // §455: kataav aam galti nahi — nigalne
+            // par loop agla tool chala deta tha aur
+            // cancel ke baad bhi kaam likh jata tha.
+            throw error
         } catch (error: Throwable) {
             return "App nahi khula: " +
                 PromptFence.strip(
@@ -908,6 +914,8 @@ class ClipboardTool(private val context: Context) : Tool {
                 else -> "action sirf read ya write hoga, mila: " +
                     PromptFence.strip(action)
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Throwable) {
             "Clipboard kaam fail: ${PromptFence.strip(CrashRecorder.cleanMessage(error.message)).ifBlank { error.javaClass.simpleName }}"
         }

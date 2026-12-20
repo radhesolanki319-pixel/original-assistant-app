@@ -3565,13 +3565,26 @@ object SmartMemoryBackup {
                     })
             }
             "jenna-todo.json" -> {
+                // §455: BackupTools wala hi niyam —
+                // ginati/text/id seema + dohri id nahi.
                 val array = orgArray()
-                array != null && (array.length() == 0 ||
+                if (array == null || array.length() > 100) {
+                    false
+                } else {
+                    val ids = HashSet<String>()
                     (0 until array.length()).all { i ->
-                        array.optJSONObject(i)
-                            ?.optString("text")
-                            ?.isNotBlank() == true
-                    })
+                        val o = array.optJSONObject(i)
+                        val id = o?.opt("id")
+                        val text = o?.opt("text")
+                        o != null && id is String &&
+                            id.isNotBlank() &&
+                            id.length <= 64 &&
+                            text is String &&
+                            text.isNotBlank() &&
+                            text.length <= 300 &&
+                            ids.add(id)
+                    }
+                }
             }
             "usage.json" -> {
                 if (bytes.size > 1_000_000) {

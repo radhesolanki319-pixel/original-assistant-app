@@ -299,12 +299,27 @@ class SkillStore(context: Context) {
                 // jaal se nahi bachegi, aur restore se
                 // aayi skill ka rahasya model ko verbatim
                 // nahi jayega.
-                BoundedRead.takeSafe(
-                    SecretGuard.scrub(
-                        BoundedRead.fileText(file, 65_536)
-                    ),
-                    MAX_SKILL_CHARS
+                // §455: restore/haath-rakhi skill
+                // seema se lambi ho toh kataav-note
+                // lazmi — pehle aadha tareeka poora
+                // lagta tha, beech ke kadam chup-chaap
+                // chhoot jate the.
+                val scrubbed = SecretGuard.scrub(
+                    BoundedRead.fileText(file, 65_536)
                 )
+                if (scrubbed.length > MAX_SKILL_CHARS) {
+                    val note = "\n\n[Skill yahi kati " +
+                        "hai — poora tareeka seema " +
+                        "($MAX_SKILL_CHARS akshar) se " +
+                        "lamba tha, aage ke kadam " +
+                        "nahi dikhe.]"
+                    BoundedRead.takeSafe(
+                        scrubbed,
+                        MAX_SKILL_CHARS - note.length
+                    ) + note
+                } else {
+                    scrubbed
+                }
             }
         } catch (ignored: Throwable) {
             null

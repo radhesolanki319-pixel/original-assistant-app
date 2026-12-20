@@ -24230,3 +24230,76 @@ same-URL DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §455 Do-agent audit jaal 9 (2026-12-20 dopahar, 14:33 run)
+
+Android 5 + relay 4 jaal band, design/boli/persona achhuta:
+- **Todo rahasya + restore seema:** todo_add par
+  looksSecret mana (goal/kanban niyam) — pehle
+  secret-aakar kaam kachcha save hota tha aur
+  backup ki secret-jaanch poori suchi file hi
+  bahar kar deti thi. Restore jaanch dono
+  raaston (BackupTools + Drive) me ginati 100 /
+  text 300 / id 64 / dohri-id mana (cron niyam);
+  pehle restore 100k kaam la sakta tha.
+  List/done/delete me scrub kataav se pehle.
+- **Cancel ke baad commit:** open_app/clipboard
+  CancellationException nigalte the — loop agla
+  bina-suspension tool chala kar cancel ke baad
+  bhi likh sakta tha. Dono rethrow + agent loop
+  har tool se pehle ensureActive.
+- **Kataav-note teen jagah:** MCP server natija
+  12k, skill_read 12k (restore wali lambi skill),
+  search_files seema (50 hit/2000 file/10000
+  entry) — pehle teeno chup-chaap kate natije
+  ko poora/pakka "nahi mila" jaisa dikhate the.
+- **Relay idle control frame:** 125 se bada
+  close/ping/pong idle parser par bhi band
+  (§454 paired raaste par laga tha, idle chhoota
+  tha) — 65.5KB ping ka utna bada pong, budget
+  sirf ginati ka tha.
+- **Poll egress + karz farsh:** kul bucket
+  khaali ho toh bina-sthapit poller 429, sthapit
+  Jenna -8MB reserve tak (door body escape se
+  6x phool kar poll jawab banta tha, jaanch
+  kahin nahi thi). chargeHttpBytes karz farsh
+  per-IP -8MB / kul -48MB — poller IP ka karz
+  aseemit negative jaakar asal ack/reply ko
+  ghanton 429 nahi dega.
+- **Reply sthapit pehchan:** sirf poll-itihaas
+  (door niyam) — 90s taaza-poll shart lamba
+  tool-kaam chalne par asal reply ka §444
+  sub-cap bypass kho deti thi.
+- **Bridge sthapit scan ek baar:** send/inbox/
+  message har maang par rank scan do baar
+  chalata tha, 429 wali par bhi — ab ek baar
+  gin kar dono jaanchon ko milta hai.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1493 class, sirf
+purani warning. Relay node --check saaf;
+smoke pass (bada ping band, pong nahi gaya;
+chhota ping par pong). git diff --check saaf,
+saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§455 agle ek-saath
+build me jayenge.
+Bache jaal: MCP client-side cancelled +
+plugin/MCP enqueue DNS (phone test), termux
+forward backpressure do-malik race + drain
+listener jama; asal-aakar kai-IP farm,
+poll-credit 15s phone jaanch, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive
+resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.
