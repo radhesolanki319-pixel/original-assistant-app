@@ -694,8 +694,67 @@ internal object ProcessTreeKill {
         }
     }
 
+    /**
+     * /proc/<pid>/task/<tid>/children se vanshaj —
+     * poora /proc scan kiye bina. Har thread ke
+     * children padhte hain (sirf main thread ke
+     * nahi: dusre thread se fork hua bachcha main
+     * wali file me nahi aata). Koi bhi padhai
+     * fail ho (process beech me mar gaya, file
+     * nahi mili) toh null — bulane wala purana
+     * poora scan chalega, aadhi suchi par kill
+     * nahi hoga.
+     */
+    private fun descendantsViaChildren(
+        rootPid: Int
+    ): List<Int>? {
+        val out = mutableListOf<Int>()
+        val seen = HashSet<Int>()
+        seen.add(rootPid)
+        val stack = java.util.ArrayDeque<Int>()
+        stack.addLast(rootPid)
+        while (stack.isNotEmpty()) {
+            val parent = stack.removeLast()
+            val tasks = try {
+                java.io.File("/proc/$parent/task")
+                    .listFiles()
+            } catch (ignored: Throwable) {
+                null
+            } ?: return null
+            val fresh = mutableListOf<Int>()
+            for (task in tasks) {
+                val tid = task.name.toIntOrNull()
+                    ?: continue
+                val raw = try {
+                    java.io.File(
+                        "/proc/$parent/task/$tid/children"
+                    ).readText(Charsets.UTF_8)
+                } catch (ignored: Throwable) {
+                    return null
+                }
+                for (token in raw.trim()
+                    .split(Regex("\\s+"))) {
+                    if (token.isEmpty()) continue
+                    val pid = token.toIntOrNull()
+                        ?: return null
+                    if (pid > 1 && seen.add(pid)) {
+                        fresh.add(pid)
+                    }
+                }
+            }
+            out.addAll(fresh)
+            for (child in fresh.asReversed()) {
+                stack.addLast(child)
+            }
+        }
+        return out
+    }
+
     /** rootPid ke saare vanshaj, malik-se-bachche kram me. */
     internal fun descendantsOf(rootPid: Int): List<Int> {
+        descendantsViaChildren(rootPid)?.let {
+            return it
+        }
         val childrenByParent = HashMap<Int, MutableList<Int>>()
         val procDir = java.io.File("/proc")
         val entries = try {

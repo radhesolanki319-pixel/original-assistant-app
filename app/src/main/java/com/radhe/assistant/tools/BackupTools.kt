@@ -731,6 +731,27 @@ private fun journalWrite(dir: File, lines: List<String>): Boolean =
  *  waisa ka waisa dobara banta hai, target ki copy
  *  nahi aati. Koi file fail ho toh poora false —
  *  aadhi purani copy rollback ke kaam ki nahi. */
+/**
+ * Copy ke liye byte budget: manzil wali disk ki
+ * khaali jagah me se suraksha-kinara chhod kar.
+ * Kinara 256MB ya khaali jagah ka 10%, jo chhota
+ * ho — bhari disk par bhi chhoti copy bekaar
+ * nahi rukegi, aur badi copy disk poori bhar
+ * kar app/system nahi girayegi. Jagah maloom hi
+ * na ho (usableSpace 0) toh koi bandish nahi —
+ * purani fail-wali raah waisi hi hai.
+ */
+private fun copyByteBudget(to: File): Long {
+    var dir: File? = to.absoluteFile
+    while (dir != null && !dir.exists()) {
+        dir = dir.parentFile
+    }
+    val usable = dir?.usableSpace ?: 0L
+    if (usable <= 0L) return Long.MAX_VALUE
+    val margin = minOf(256L * 1024 * 1024, usable / 10)
+    return (usable - margin).coerceAtLeast(0L)
+}
+
 private fun copyTreeNoFollow(
     from: File,
     to: File,
@@ -741,7 +762,9 @@ private fun copyTreeNoFollow(
     // adhura maan kar restore shuru hi nahi hota,
     // live data achhuta rehta hai.
     budget: IntArray = intArrayOf(MAX_VISITED),
-    depth: Int = 0
+    depth: Int = 0,
+    byteBudget: LongArray =
+        longArrayOf(copyByteBudget(to))
 ): Boolean =
     try {
         when {
@@ -769,7 +792,8 @@ private fun copyTreeNoFollow(
                                 if (!copyTreeNoFollow(
                                         child,
                                         File(to, child.name),
-                                        budget, depth + 1
+                                        budget, depth + 1,
+                                        byteBudget
                                     )
                                 ) {
                                     ok = false
@@ -781,12 +805,50 @@ private fun copyTreeNoFollow(
                 }
             }
             from.isFile -> {
-                to.parentFile?.mkdirs()
-                from.copyTo(to, overwrite = true)
-                java.io.FileOutputStream(to, true).use {
-                    it.fd.sync()
+                // Byte budget: pehle lambai se, phir
+                // copy ke beech gin kar (file beech
+                // me badh jaye toh bhi seema nahi
+                // tootegi). Paar = false, snapshot
+                // adhura maan kar restore shuru hi
+                // nahi hota (upar wala niyam).
+                if (from.length() > byteBudget[0]) {
+                    false
+                } else {
+                    to.parentFile?.mkdirs()
+                    var copied = 0L
+                    var withinBudget = true
+                    from.inputStream().use { input ->
+                        java.io.FileOutputStream(to)
+                            .use { out ->
+                                val buffer =
+                                    ByteArray(64 * 1024)
+                                while (true) {
+                                    val read =
+                                        input.read(buffer)
+                                    if (read < 0) break
+                                    copied += read
+                                    if (copied >
+                                        byteBudget[0]
+                                    ) {
+                                        withinBudget = false
+                                        break
+                                    }
+                                    out.write(
+                                        buffer, 0, read
+                                    )
+                                }
+                                if (withinBudget) {
+                                    out.fd.sync()
+                                }
+                            }
+                    }
+                    if (!withinBudget) {
+                        false
+                    } else {
+                        byteBudget[0] -= copied
+                        to.length() == from.length()
+                    }
                 }
-                to.length() == from.length()
             }
             else -> false
         }
@@ -2197,10 +2259,12 @@ class BackupRestoreTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val name = ToolArgs.string(ToolArgs.parse(argsJson), "name")
-        val shownName = if (name.length > 300) {
-            name.take(300) + "… (kul ${name.length} akshar)"
+        val flatName = dialogOneLine(name)
+        val shownName = if (flatName.length > 300) {
+            flatName.take(300) +
+                "… (kul ${flatName.length} akshar)"
         } else {
-            name
+            flatName
         }
         val head = "Backup wapas lana hai (maujooda data " +
             "badal jayega): $shownName" +

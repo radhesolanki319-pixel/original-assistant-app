@@ -141,7 +141,8 @@ class Workspace(private val context: Context) {
             // §446: kata asal raasta kul ginati ke
             // saath — warna kata hissa hi poori file
             // lagta tha.
-            "\nAsal file: " + rel.take(300) +
+            "\nAsal file: " +
+                dialogOneLine(rel).take(300) +
                 if (rel.length > 300) {
                     "… (kul ${rel.length} akshar)"
                 } else {
@@ -516,7 +517,9 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         // pehle aage ki khaali jagah/slash kataav ko
         // kha jati thi aur dabbe me asal file chhup
         // jati thi, haan andhi lagti thi.
-        val cleanPath = path.trim().trimStart('/')
+        val cleanPath = dialogOneLine(
+            path.trim().trimStart('/')
+        )
         val shownPath = if (cleanPath.length > 300) {
             cleanPath.take(300) +
                 "… (kul ${cleanPath.length} akshar)"
@@ -697,7 +700,9 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
         // (write_file wala hi niyam) — aage ki khaali
         // jagah/slash asal file ko dabbe me chhupa
         // nahi sakti.
-        val cleanPath = path.trim().trimStart('/')
+        val cleanPath = dialogOneLine(
+            path.trim().trimStart('/')
+        )
         val shown = if (cleanPath.length > 300) {
             cleanPath.take(300) +
                 "… (kul ${cleanPath.length} akshar)"

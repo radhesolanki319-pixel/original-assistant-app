@@ -1171,7 +1171,9 @@ class DownloadFileTool(private val context: Context) : Tool {
             Workspace(context).relative(it)
         } ?: path.ifBlank { "(raasta theek nahi)" }
         return "Download this file into the workspace as " +
-            BoundedRead.takeSafe(shownPath, 1_000) +
+            BoundedRead.takeSafe(
+                dialogOneLine(shownPath), 1_000
+            ) +
             " (redirect sirf usi site ke andar chalega, " +
             "dusri site par gaya toh rok diya jayega)" +
             if (path.length > MAX_PATH_CHARS) {
@@ -1179,7 +1181,9 @@ class DownloadFileTool(private val context: Context) : Tool {
                     "par bhi nahi chalega)"
             } else {
                 ""
-            } + ":\n" + BoundedRead.takeSafe(url, MAX_URL_CHARS) +
+            } + ":\n" + BoundedRead.takeSafe(
+                dialogOneLine(url), MAX_URL_CHARS
+            ) +
             if (url.length > MAX_URL_CHARS) {
                 "\n… (kul ${url.length} akshar, seema " +
                     "$MAX_URL_CHARS — haan par bhi nahi chalega)"

@@ -15,6 +15,7 @@ import com.radhe.assistant.tools.ApprovalGate
 import com.radhe.assistant.tools.PreparedApproval
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
+import com.radhe.assistant.tools.dialogOneLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -1246,8 +1247,18 @@ class PluginInstallTool(context: Context) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Plugin jodu? (${ToolArgs.string(ToolArgs.parse(argsJson), "url")})"
+    override fun approvalSummary(argsJson: String): String {
+        val flatUrl = dialogOneLine(
+            ToolArgs.string(ToolArgs.parse(argsJson), "url")
+        )
+        val shownUrl = if (flatUrl.length > 300) {
+            flatUrl.take(300) +
+                "… (kul ${flatUrl.length} akshar)"
+        } else {
+            flatUrl
+        }
+        return "Plugin jodu? ($shownUrl)"
+    }
 
     override suspend fun run(argsJson: String): String {
         val url = ToolArgs.string(ToolArgs.parse(argsJson), "url").trim()

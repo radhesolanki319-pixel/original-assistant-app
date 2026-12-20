@@ -25980,3 +25980,70 @@ termux waiting-socket data cap (low).
 brain key/Google login, LAN door faisla, §426 background-
 music + §470 file darwaza phone proof. 'Sab chalta hai'
 proof se pehle nahi.
+
+## §481 Do-agent audit jaal 11 (2026-12-21 raat, 03:33 run)
+
+Android 5 + relay 6 jaal band, design/boli/persona achhuta:
+- **Approval newline:** ek-line field (path/rel, restore naam,
+  plugin/skill URL-naam, cron/calendar title, alarm message,
+  memory/search/web query-URL, download path-URL, export path)
+  dabbe me kachche jate the — nakli suraksha-line asal jaisi
+  dikh sakti thi. Ab dialogOneLine se sikude; multiline
+  content/prompt/code/SMS body achhuta. Plugin URL dabbe me
+  300 akshar seema bhi.
+- **Tool rescan:** har tool call par MCP+plugin disk scan hota
+  tha. find() ab pehle base tools, external scan sirf na mile
+  tab (power-filter natija waisa hi). Cache nahi lagaya —
+  stale-tool risk.
+- **Attach photo race:** bounds/decode/EXIF teen alag open the;
+  beech me file badle toh galat sample par badi bitmap/OOM.
+  Ab ek fd, rewind karke teeno; seek fail par purana raasta.
+- **Restore snapshot byte-seema:** copyTree me ginati/depth tha,
+  byte nahi — bada live data disk bhar sakta tha taale pakde.
+  Ab usableSpace minus margin budget, counted copy, paar par
+  snapshot fail (restore shuru nahi). Fixed chhota cap nahi.
+- **Terminal /proc scan:** har 100/300ms poora /proc padha jata
+  tha. Ab pehle har thread ki children file se vanshaj-ped,
+  koi fail = purana poora scan fallback.
+- **Relay JSON teh + String():** bridge/pair/ack parse par
+  depth jaanch nahi thi aur nested array String() CPU khata
+  tha. Ab saare 5 JSON.parse deep-checked, field typeof string.
+- **Relay command stock:** entry overhead ginati se bahar tha
+  (~131k entry ~79MB heap 0 gina). Counter + cap 32768
+  (sthapit kamra 40960), saare delete ek raaste se, sweeper
+  recount.
+- **Relay pair-register CGNAT:** per-IP mine>=3 par sthapit
+  headroom nahi tha. Apni chaabi ka kamra poll-sthapit ho toh
+  cap 5, warna 3.
+- **Relay per-IP bucket farsh:** -8MB farsh sthapit gate -7MB
+  se neeche pin hota tha (§478 ka bacha bhai). Farsh -7MB.
+- **Relay tombstone eviction:** sajha IP par sabse purani entry
+  marti thi — farm asal Jenna ki pehchan mita sakta tha. Ab
+  sabse chhoti-itihaas entry marti hai.
+- **Relay pre-request socket:** header-adhura socket kisi cap
+  me nahi tha. Set cap 256 drop-oldest; request de chuka
+  socket kabhi nahi chhoota.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1513 class, sirf purani warning. Relay
+node --check saaf; smoke healthz/bridge/pair/pre-request
+stock pass. git diff --check saaf. Local commit sirf is
+kaam ki fileon ka, push/APK nahi — §381–§481 agle ek-saath
+build me jayenge.
+Bache jaal: Anthropic cache-write premium (system block
+baant, phone test), sasta-chhoot aggregate bucket, bridge
+readUpTo client-saboot, bridge pehli-baar kamra band,
+plugin/MCP enqueue DNS raasta (phone test), Jobs HATAO
+confirm (UI, user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode (workflow web
+UI), Drive resumable upload (phone test pehle), Google
+login pakka port (safe sabit, phone test bina badlav nahi),
+user-faisla wale (LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone jaanch,
+termux waiting-socket data cap (low).
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426 background-
+music + §470 file darwaza phone proof. 'Sab chalta hai'
+proof se pehle nahi.

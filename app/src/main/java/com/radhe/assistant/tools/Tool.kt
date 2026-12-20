@@ -174,6 +174,18 @@ class EmptyToolRegistry : ToolRegistry {
  * dabba turn ko hamesha ke liye nahi rokega.
  */
 /**
+ * Dabbe ke ek-line hisse (raasta/naam/pata/query/
+ * title): andar ka newline nakli kataar ("Note:
+ * surakshit hai") bana kar asal baat ke neeche
+ * jhoothi line ghusa sakta tha. Saara whitespace
+ * ek jagah me sikudo. Sirf ek-line hisso par —
+ * content/prompt/code/SMS body jaisa asal
+ * multiline text waisa hi dikhega.
+ */
+internal fun dialogOneLine(text: String): String =
+    text.replace(Regex("\\s+"), " ").trim()
+
+/**
  * Dabbe ka text saaf: disha-badalne wale (bidi),
  * zero-width aur control akshar hatao (\n/\t bache).
  * Command/URL/code me U+202E jaisa akshar daal kar

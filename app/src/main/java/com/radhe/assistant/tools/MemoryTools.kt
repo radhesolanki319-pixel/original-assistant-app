@@ -132,9 +132,9 @@ class MemorySearchTool(
     override val cronReadAllowed = true
 
     override fun approvalSummary(argsJson: String): String {
-        val query = ToolArgs.string(
+        val query = dialogOneLine(ToolArgs.string(
             ToolArgs.parse(argsJson), "query"
-        ).trim()
+        ))
         return "Yaad aur purani baatcheet me khoju: \"" +
             query.take(500) + "\"" +
             if (query.length > 500) {
@@ -458,8 +458,10 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val given = ToolArgs.string(args, "name").trim()
-        val url = ToolArgs.string(args, "url")
+        val given = dialogOneLine(
+            ToolArgs.string(args, "name")
+        )
+        val url = dialogOneLine(ToolArgs.string(args, "url"))
         return "Bahar se skill laani hai: " +
             url.take(MAX_URL_CHARS) +
             if (url.length > MAX_URL_CHARS) {
@@ -526,10 +528,12 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             // manzil bhi chhupi thi. Ab poora text + antim
             // pata dikha kar haan; toolKey null = yaad wali
             // haan bhi nahi chalegi.
-            val detail = "Skill: " + skillName.take(100) +
-                "\nPata: " + url +
+            val detail = "Skill: " +
+                dialogOneLine(skillName).take(100) +
+                "\nPata: " + dialogOneLine(url) +
                 if (finalUrl != url) {
-                    "\nRedirect ke baad asal pata: " + finalUrl
+                    "\nRedirect ke baad asal pata: " +
+                        dialogOneLine(finalUrl)
                 } else {
                     ""
                 } +

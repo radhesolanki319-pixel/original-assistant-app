@@ -432,7 +432,8 @@ class WebTools {
                     !ApprovalGate.request(
                         "Permission needed",
                         "Personal/ajnabi content ke " +
-                            "baad web khoj:\n" + query,
+                            "baad web khoj:\n" +
+                            dialogOneLine(query),
                         toolKey = null
                     )
                 ) {
@@ -578,7 +579,8 @@ class WebTools {
                     !ApprovalGate.request(
                         "Permission needed",
                         "Personal/ajnabi content ke " +
-                            "baad web page:\n" + url,
+                            "baad web page:\n" +
+                            dialogOneLine(url),
                         toolKey = null
                     )
                 ) {

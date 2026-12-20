@@ -5883,62 +5883,129 @@ class JennaActivity : Activity() {
     private fun encodeAttachPhoto(
         uri: android.net.Uri
     ): Pair<String, String>? {
-        val bounds = android.graphics.BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
+        var decodedOrNull: android.graphics.Bitmap? = null
+        var rotation = 0f
+        fun exifRotation(stream: java.io.InputStream): Float {
+            val exif = android.media.ExifInterface(stream)
+            return when (
+                exif.getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL
+                )
+            ) {
+                android.media.ExifInterface
+                    .ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface
+                    .ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface
+                    .ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
         }
-        contentResolver.openInputStream(uri)?.use { stream ->
-            android.graphics.BitmapFactory.decodeStream(
-                stream, null, bounds
-            )
-        } ?: return null
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            return null
+        fun rotationFromFreshStream(): Float = try {
+            contentResolver.openInputStream(uri)
+                ?.use { stream -> exifRotation(stream) } ?: 0f
+        } catch (ignored: Throwable) {
+            0f
         }
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 1280 ||
-            bounds.outHeight / (sample * 2) >= 1280
-        ) {
-            sample *= 2
+        fun sampleFor(
+            bounds: android.graphics.BitmapFactory.Options
+        ): Int {
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 1280 ||
+                bounds.outHeight / (sample * 2) >= 1280
+            ) {
+                sample *= 2
+            }
+            return sample
         }
-        val options = android.graphics.BitmapFactory.Options().apply {
-            inSampleSize = sample
+        // Ek hi file descriptor: bounds/decode/EXIF
+        // teeno padhai channel rewind karke — pehle
+        // har padhai par naya openInputStream khulta
+        // tha (provider round-trip x3). Seek na ho
+        // (pipe wala provider) toh neeche purana
+        // teen-open wala raasta waisa hi chalega.
+        // Stream/channel alag se band nahi karte:
+        // pfd.use() hi asal fd band karega.
+        try {
+            contentResolver.openFileDescriptor(uri, "r")
+                ?.use { pfd ->
+                    val channel = java.io.FileInputStream(
+                        pfd.fileDescriptor
+                    ).channel
+                    val stream = java.nio.channels.Channels
+                        .newInputStream(channel)
+                    val bounds =
+                        android.graphics.BitmapFactory
+                            .Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                    android.graphics.BitmapFactory
+                        .decodeStream(stream, null, bounds)
+                    if (bounds.outWidth <= 0 ||
+                        bounds.outHeight <= 0
+                    ) {
+                        return null
+                    }
+                    val options =
+                        android.graphics.BitmapFactory
+                            .Options().apply {
+                                inSampleSize = sampleFor(bounds)
+                            }
+                    channel.position(0)
+                    decodedOrNull = android.graphics
+                        .BitmapFactory.decodeStream(
+                            stream, null, options
+                        )
+                    if (decodedOrNull == null) return null
+                    rotation = try {
+                        channel.position(0)
+                        exifRotation(stream)
+                    } catch (ignored: Throwable) {
+                        rotationFromFreshStream()
+                    }
+                }
+        } catch (ignored: Exception) {
+            // Open/seek fail — decodedOrNull khaali
+            // rahe toh purana raasta chalega.
         }
-        var bitmap = contentResolver.openInputStream(uri)?.use {
-            stream ->
-            android.graphics.BitmapFactory.decodeStream(
-                stream, null, options
-            )
-        } ?: return null
+        if (decodedOrNull == null) {
+            val bounds = android.graphics.BitmapFactory
+                .Options().apply {
+                    inJustDecodeBounds = true
+                }
+            contentResolver.openInputStream(uri)
+                ?.use { stream ->
+                    android.graphics.BitmapFactory
+                        .decodeStream(stream, null, bounds)
+                } ?: return null
+            if (bounds.outWidth <= 0 ||
+                bounds.outHeight <= 0
+            ) {
+                return null
+            }
+            val options = android.graphics.BitmapFactory
+                .Options().apply {
+                    inSampleSize = sampleFor(bounds)
+                }
+            decodedOrNull = contentResolver
+                .openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory
+                        .decodeStream(stream, null, options)
+                } ?: return null
+            rotation = rotationFromFreshStream()
+        }
+        var bitmap = decodedOrNull ?: return null
         try {
             try {
-                val rotation = contentResolver.openInputStream(uri)
-                    ?.use { stream ->
-                        val exif = android.media.ExifInterface(stream)
-                        when (
-                            exif.getAttributeInt(
-                                android.media.ExifInterface
-                                    .TAG_ORIENTATION,
-                                android.media.ExifInterface
-                                    .ORIENTATION_NORMAL
-                            )
-                        ) {
-                            android.media.ExifInterface
-                                .ORIENTATION_ROTATE_90 -> 90f
-                            android.media.ExifInterface
-                                .ORIENTATION_ROTATE_180 -> 180f
-                            android.media.ExifInterface
-                                .ORIENTATION_ROTATE_270 -> 270f
-                            else -> 0f
-                        }
-                    } ?: 0f
                 if (rotation != 0f) {
-                    val matrix = android.graphics.Matrix().apply {
-                        postRotate(rotation)
-                    }
-                    val rotated = android.graphics.Bitmap.createBitmap(
-                        bitmap, 0, 0, bitmap.width, bitmap.height,
-                        matrix, true
-                    )
+                    val matrix = android.graphics.Matrix()
+                        .apply { postRotate(rotation) }
+                    val rotated = android.graphics.Bitmap
+                        .createBitmap(
+                            bitmap, 0, 0, bitmap.width,
+                            bitmap.height, matrix, true
+                        )
                     if (rotated !== bitmap) {
                         bitmap.recycle()
                         bitmap = rotated

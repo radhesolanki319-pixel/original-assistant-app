@@ -54,7 +54,9 @@ class SetAlarmTool(private val context: Context) : Tool {
         // asal naam chhup jata tha aur dabba bina-seema
         // phoolta tha (timer wala hi niyam). run() bhi
         // trim karke hi lagata hai.
-        val message = ToolArgs.string(args, "message").trim()
+        val message = dialogOneLine(
+            ToolArgs.string(args, "message")
+        )
         // Naam seema (100) se bada ho toh run() mana karta
         // hai — dabbe me poora lakhon-akshar naam nahi.
         return "Alarm lagana hai: %02d:%02d".format(hour, minute) +
@@ -119,7 +121,9 @@ class SetTimerTool(private val context: Context) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
-        val message = ToolArgs.string(args, "message").trim()
+        val message = dialogOneLine(
+            ToolArgs.string(args, "message")
+        )
         val seconds = ToolArgs.long(args, "seconds", 0)
         return "Timer lagana hai: " +
             seconds + " second" +
@@ -219,14 +223,15 @@ class CalendarEventTool(private val context: Context) : Tool {
             return "Calendar event seema se bada hai " +
                 "(title 200, description 2,000 akshar) — " +
                 "haan par bhi nahi banega.\n$whenText\n\n" +
-                title.take(200) + "\n\n" +
+                dialogOneLine(title).take(200) + "\n\n" +
                 description.take(2_000)
         }
         if (title.isEmpty()) {
             return "Calendar event ka title khaali hai — " +
                 "haan par bhi nahi banega.\n$whenText"
         }
-        return "Calendar event banana hai: " + title +
+        return "Calendar event banana hai: " +
+            dialogOneLine(title) +
             "\n$whenText" +
             if (description.isNotEmpty()) "\n\n$description" else ""
     }

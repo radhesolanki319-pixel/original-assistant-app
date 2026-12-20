@@ -232,34 +232,65 @@ class BuiltinToolRegistry(
         } catch (ignored: Throwable) {
             emptyList()
         }
-        val store = settings
         // Dohra tool naam (plugin ke andar do baar, ya
         // saaf-naam takraav) teeno provider par poori
         // maang 400 kar deta tha — pehla wala rakho.
         return (base + external).distinctBy { it.name }
-            .filter { tool ->
-            val power = powerOf(tool.name)
-            if (power == null || store == null) {
-                // Bina-shreni wala auzaar hamesha chalu;
-                // settings hi na ho toh purana vyavhaar.
-                true
-            } else {
-                try {
-                    store.isPowerEnabled(power)
-                } catch (ignored: Throwable) {
-                    // Settings padhai gire toh shreni wala
-                    // auzaar band maano: pehle galti par
-                    // sab khul jata tha — user ne band
-                    // ki power (terminal/file/web) galti
-                    // ke pal chup-chaap chalu ho jati thi.
-                    false
-                }
+            .filter { tool -> powerEnabled(tool) }
+    }
+
+    private fun powerEnabled(tool: Tool): Boolean {
+        val store = settings
+        val power = powerOf(tool.name)
+        return if (power == null || store == null) {
+            // Bina-shreni wala auzaar hamesha chalu;
+            // settings hi na ho toh purana vyavhaar.
+            true
+        } else {
+            try {
+                store.isPowerEnabled(power)
+            } catch (ignored: Throwable) {
+                // Settings padhai gire toh shreni wala
+                // auzaar band maano: pehle galti par
+                // sab khul jata tha — user ne band
+                // ki power (terminal/file/web) galti
+                // ke pal chup-chaap chalu ho jati thi.
+                false
             }
         }
     }
 
     override fun find(name: String): Tool? = try {
-        all().firstOrNull { it.name == name }
+        // Pehle apne (lazy) auzaar: har find par
+        // MCP/plugin suchi dobara padhna (file IO +
+        // parse) bekaar tha jab naam apna hi ho.
+        // Apna auzaar mile par power band ho toh
+        // jawab null hi hai (all() me distinctBy
+        // pehle apna rakhta, phir filter use
+        // hatata — bahari wahi-naam wala bhi nahi
+        // aata tha), isliye bahari scan tab bhi
+        // nahi hoga.
+        val base = try {
+            tools
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        val own = base.firstOrNull { it.name == name }
+        if (own != null) {
+            if (powerEnabled(own)) own else null
+        } else {
+            val external = try {
+                mcpRemoteTools(appContext)
+            } catch (ignored: Throwable) {
+                emptyList()
+            } + try {
+                pluginTools(appContext)
+            } catch (ignored: Throwable) {
+                emptyList()
+            }
+            external.firstOrNull { it.name == name }
+                ?.takeIf { powerEnabled(it) }
+        }
     } catch (ignored: Throwable) {
         null
     }

@@ -78,10 +78,12 @@ class SessionExportTool(
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
         // Lamba raasta dabba atka sakta hai — seema-band dikhao.
-        val shown = if (path.length > 300) {
-            path.take(300) + "… (kul ${path.length} akshar)"
+        val flatPath = dialogOneLine(path)
+        val shown = if (flatPath.length > 300) {
+            flatPath.take(300) +
+                "… (kul ${flatPath.length} akshar)"
         } else {
-            path
+            flatPath
         }
         // Workspace folder khud symlink ho toh copy bahar
         // jayegi — dabbe me saaf kaho, haan par bhi nahi

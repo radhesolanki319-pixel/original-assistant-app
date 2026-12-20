@@ -315,7 +315,11 @@ function chargeHttpBytes(ip, n, ingress) {
   // ja sakta tha; asal phone ki ack/reply
   // body phir ghanton 429 khati thi.
   const b = httpByteBucket(ip);
-  b.tokens = Math.max(-8_000_000, b.tokens - n);
+  // Per-IP farsh bhi sthapit gate (-7MB) par —
+  // -8MB par pin bucket sthapit ko har gate par
+  // 429 deta tha (kul bucket wala §478 jaal,
+  // per-IP par bacha tha).
+  b.tokens = Math.max(-7_000_000, b.tokens - n);
   httpGlobalBucket();
   // §465: karz ki farsh reserve (-8MB) par hi —
   // pehle -48MB thi, isliye bina-gate ingress
@@ -576,8 +580,37 @@ const pollTombstones = new Map();
 // tak bacha hai jab tak sab IP ek-ek par na
 // aa jayein (usse aage pehchan phir kamani
 // padegi, svikaar kinara).
-function tombstoneMakeRoom(map, ip, cap, perIp) {
+// rank(t) = itihaas ki lambai ke ank (chhota =
+// chhota itihaas, pehle udega). Pehle sabse
+// purani-ghusi entry udti thi: bheed apni
+// taaza-chhoti-itihaas entry ghuma-ghuma kar
+// asal lambi-itihaas wali purani entry uda
+// deti thi. Ab usi IP ki sabse chhoti-itihaas
+// wali jayegi; barabari par pehle marne wali.
+function tombstoneMakeRoom(map, ip, cap, perIp, rank) {
   const now = Date.now();
+  const rankOf = rank || ((t) => [t.expiresAt || 0]);
+  const shortestOf = (entries) => {
+    let victim = null, victimRank = null;
+    for (const [h, t] of entries) {
+      const r = rankOf(t);
+      let less = victim === null;
+      if (!less) {
+        for (let i = 0; i < Math.max(r.length,
+            victimRank.length); i++) {
+          const a = r[i] || 0, b = victimRank[i] || 0;
+          if (a !== b) { less = a < b; break; }
+        }
+        if (!less && r.every((v, i) =>
+            v === (victimRank[i] || 0))) {
+          less = (t.expiresAt || 0) <
+            (victim[1].expiresAt || 0);
+        }
+      }
+      if (less) { victim = [h, t]; victimRank = r; }
+    }
+    return victim;
+  };
   // Mari entry tabhi ghumo jab jagah ki tangi
   // ho — har note par poora map scan CPU jaal
   // ban sakta tha.
@@ -588,10 +621,12 @@ function tombstoneMakeRoom(map, ip, cap, perIp) {
   }
   const mine = [];
   for (const [h, t] of map) {
-    if (t.ip === ip) mine.push(h);
+    if (t.ip === ip) mine.push([h, t]);
   }
   while (mine.length >= perIp) {
-    map.delete(mine.shift());
+    const victim = shortestOf(mine);
+    map.delete(victim[0]);
+    mine.splice(mine.indexOf(victim), 1);
   }
   while (map.size >= cap) {
     const counts = new Map();
@@ -602,9 +637,10 @@ function tombstoneMakeRoom(map, ip, cap, perIp) {
     for (const [k, n] of counts) {
       if (n > maxN) { maxN = n; maxIp = k; }
     }
-    for (const [h, t] of map) {
-      if (t.ip === maxIp) { map.delete(h); break; }
-    }
+    const victim = shortestOf(
+      [...map].filter(([, t]) => t.ip === maxIp));
+    if (!victim) break;
+    map.delete(victim[0]);
   }
 }
 function pollHistoryEstablished(room, now) {
@@ -632,7 +668,9 @@ function notePollTombstone(room) {
   // Asal Jenna ka ek hi kamra hai — per-IP 4
   // kaafi margin hai (§441 ke 8 se kam, bheed
   // ke liye zyada IP chahiye).
-  tombstoneMakeRoom(pollTombstones, ip, 512, 4);
+  tombstoneMakeRoom(pollTombstones, ip, 512, 4,
+    (t) => [t.pollCount || 0,
+      (t.lastPollAt || 0) - (t.firstPollAt || 0)]);
   pollTombstones.set(room.hash, {
     firstPollAt: room.firstPollAt,
     pollCount: room.pollCount,
@@ -1270,6 +1308,26 @@ function trackBigResponse(res, bodyLen) {
 // socket band hone par khud reconnect kar
 // lega, sthapit raasta band nahi hoga.
 const idleHttpSockets = new Set();
+// Pehli maang se pehle ke socket: partial-header
+// stock kisi subsystem cap me gin-ta nahi tha
+// (headersTimeout 5s hi bandish thi — 1024
+// maxConnections tak latke socket asal judai
+// band kar sakte the). Judte hi suchi me,
+// pehli request/upgrade/band hone par bahar;
+// 256 paar ho toh sabse purana band. Maang
+// de chuka (sthapit/held) socket suchi me
+// kabhi nahi aata, isliye woh kabhi is
+// raaste se nahi katega.
+const preRequestSockets = new Set();
+function notePreRequestSocket(sock) {
+  preRequestSockets.add(sock);
+  while (preRequestSockets.size > 256) {
+    const oldest =
+      preRequestSockets.values().next().value;
+    preRequestSockets.delete(oldest);
+    try { oldest.destroy(); } catch (e) {}
+  }
+}
 function noteIdleHttpSocket(sock) {
   if (!sock || sock.destroyed) return;
   idleHttpSockets.delete(sock);
@@ -1391,6 +1449,17 @@ const commandLookupTimes = []; // {t, ip}
 // (prune/sweeper/cap) ghat-ti hai; sweeper har
 // minute asal ginati se mila bhi deta hai.
 let commandDoneBytes = 0;
+// Kul command entry ginati: kamra-seema (64)
+// ke saath kul seema bhi — 2048 kamre x 64 =
+// 131k entry bina kul bandish ke reh sakti thi
+// (done-byte cap sirf bade jawab bandhta hai,
+// chhoti/pending entry nahi). Ginati ek hi
+// set-jagah par badhti, deleteCommand se
+// ghat-ti hai; sweeper asal ginati se mila
+// bhi deta hai.
+let commandEntries = 0;
+const COMMAND_MAX_ENTRIES = 32_768;
+const COMMAND_MAX_ENTRIES_ESTABLISHED = 40_960;
 // §476: 64MB -> 32MB (neeche bridge wala
 // hi hisaab — kul stock box se bada tha).
 const COMMAND_DONE_MAX_BYTES = 32_000_000;
@@ -1400,7 +1469,12 @@ function deleteCommand(room, id) {
     commandDoneBytes = Math.max(0,
       commandDoneBytes - cmdBodyBytes(c));
   }
-  return room.commands ? room.commands.delete(id) : false;
+  const removed = room.commands
+    ? room.commands.delete(id) : false;
+  if (removed) {
+    commandEntries = Math.max(0, commandEntries - 1);
+  }
+  return removed;
 }
 function enforceCommandCap() {
   if (commandDoneBytes <= COMMAND_DONE_MAX_BYTES) return;
@@ -2513,9 +2587,13 @@ async function handleAck(req, res) {
     const ackReserved =
       Date.now() - room.lastPollAt < 120_000 ||
       pollHistoryEstablished(room, Date.now());
-    data = JSON.parse(
-      await readBody(req, 4096, ackReserved, 5000, "ack",
-        pollHistoryEstablished(room, Date.now())));
+    const rawAck = await readBody(req, 4096,
+      ackReserved, 5000, "ack",
+      pollHistoryEstablished(room, Date.now()));
+    if (jsonTooDeep(rawAck, 64)) {
+      throw new Error("ack teh gehri");
+    }
+    data = JSON.parse(rawAck);
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -2673,7 +2751,7 @@ async function handleReply(req, res) {
       // karti aur asal kaam kabhi chalta hi nahi.
       // Command hatao: GET /commands par 404/410 =
       // kabhi shuru nahi hua, retry surakshit hai.
-      room.commands.delete(data.id);
+      deleteCommand(room, data.id);
       cleanupRoom(room);
       return sendJson(res, 200, { ok: true });
     }
@@ -2753,7 +2831,7 @@ async function handleReply(req, res) {
       // chaabi se retry asal kaam chalayegi.
       // Purane phone flag bhejte hi nahi, unka
       // bartav pehle jaisa hi rahega.
-      room.commands.delete(data.id);
+      deleteCommand(room, data.id);
     } else if (cmd) {
       cmd.state = "done"; cmd.code = code; cmd.body = body;
       cmd.bodyBytes = bodyBytes;
@@ -3004,11 +3082,24 @@ async function handleDoor(req, res, url) {
         ok: false, error: "Command store bhara hai, thodi der ruko.",
       });
     }
+    // Kul entry seema: sthapit kamre ko reserve
+    // hissa (32768 ke upar 40960 tak) — bheed
+    // kul bhar de toh asal Jenna ka naya
+    // command band nahi hoga.
+    if (commandEntries >= (doorEstablished
+        ? COMMAND_MAX_ENTRIES_ESTABLISHED
+        : COMMAND_MAX_ENTRIES)) {
+      cleanupRoom(room);
+      return sendJson(res, 429, {
+        ok: false, error: "Command store bhara hai, thodi der ruko.",
+      });
+    }
     room.commands.set(id, {
       hash: reqHash, state: "pending", code: 0,
       body: "", bodyBytes: 0,
       expiresAt: Date.now() + COMMAND_TTL_MS,
     });
+    commandEntries++;
     createdCommand = true;
   } else {
     id = crypto.randomUUID();
@@ -3026,7 +3117,7 @@ async function handleDoor(req, res, url) {
     if (createdCommand) {
       const cmd = room.commands.get(id);
       if (cmd && cmd.state === "pending") {
-        room.commands.delete(id);
+        deleteCommand(room, id);
       }
     }
     cleanupRoom(room);
@@ -3057,7 +3148,7 @@ async function handleDoor(req, res, url) {
     // par chal raha ho sakta hai — cancel khabar
     // bhejo, warna fail ke baad bhi asar hoga.
     if (wasAcked) noteCancelled(room, id);
-    else if (room.commands) room.commands.delete(id);
+    else if (room.commands) deleteCommand(room, id);
     cleanupRoom(room);
   }, WAIT_MS);
   addWaiting(room, id, {
@@ -3077,7 +3168,7 @@ async function handleDoor(req, res, url) {
       // turant). Bina-ack maang kataar se hati,
       // kaam shuru hi nahi hua tha.
       if (w && (w.acked || w.delivered)) noteCancelled(room, id);
-      else if (room.commands) room.commands.delete(id);
+      else if (room.commands) deleteCommand(room, id);
       if (w && w.ackTimer) clearTimeout(w.ackTimer);
       if (w && w.replyTimer) clearTimeout(w.replyTimer);
       const i = room.queue.indexOf(item);
@@ -3192,9 +3283,11 @@ if (pairSweeper.unref) pairSweeper.unref();
 const roomSweeper = setInterval(() => {
   try {
     let totalBytes = 0;
+    let totalEntries = 0;
     for (const room of [...rooms.values()]) {
       pruneCommands(room);
       if (room.commands) {
+        totalEntries += room.commands.size;
         for (const [id, c] of room.commands) {
           if (c.state === "done" && c.body) {
             totalBytes += cmdBodyBytes(c);
@@ -3204,6 +3297,11 @@ const roomSweeper = setInterval(() => {
       cleanupRoom(room);
     }
     commandDoneBytes = totalBytes;
+    // Ginati asal haalat se milao — koi raasta
+    // ginati se bhatke toh minute bhar me
+    // khud theek ho jayegi, hamesha ka jhootha
+    // bhara/ khaali nahi rahega.
+    commandEntries = totalEntries;
     // §442: sweeper apna oldest-only kram chalata
     // tha — enforceCommandCap ka fair kram bypass
     // karke kai-IP bheed asal done yahi se uda
@@ -3351,16 +3449,22 @@ async function handlePairRegister(req, res) {
     // band kar dete the. Body ~20 byte hai,
     // header ke saath hi aati hai; 750ms par
     // 11 IP chahiye honge.
-    data = JSON.parse(await readBody(
+    const rawRegister = await readBody(
       req, 4096, registerExempt, 750,
-      "pair-register", registerExempt));
+      "pair-register", registerExempt);
+    if (jsonTooDeep(rawRegister, 64)) {
+      throw new Error("pair teh gehri");
+    }
+    data = JSON.parse(rawRegister);
   } catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
     }
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
-  const hash = data && pairCodeHash(data.code);
+  const hash = data &&
+    typeof data.code === "string" &&
+    pairCodeHash(data.code);
   if (!hash) {
     return sendJson(res, 400, { ok: false, error: "Code samajh nahi aaya." });
   }
@@ -3399,13 +3503,23 @@ async function handlePairRegister(req, res) {
   if (existing && existing.chaabi !== chaabi) {
     return sendJson(res, 409, { ok: false, error: "Yeh code pehle se chalu hai, naya code banao." });
   }
+  // Apni chaabi ka kamra poll-itihaas se sthapit
+  // ho toh per-IP cap 5, warna 3: sajha CGNAT IP
+  // par padosi ki pairing asal Jenna ko band
+  // nahi karegi. Pehchan sirf apne kamre ki hai
+  // — safal-claim IP wali pehchan yaha nahi
+  // chalegi (woh IP kisi aur ka bhi ho sakta
+  // hai, aur cap usi IP ki ginati par hai).
+  const ownRoom = roomPeekPure(req.headers.authorization);
+  const ownEstablished = !!(ownRoom &&
+    pollHistoryEstablished(ownRoom, now));
   // §377: ek IP se seema-band pairing — ajnabi nakli
   // register bhar kar asal pairing band nahi karega.
   let mine = 0;
   for (const p of pairings.values()) {
     if (p.ip === ip) mine++;
   }
-  if (mine >= 3) {
+  if (mine >= (ownEstablished ? 5 : 3)) {
     return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
   }
   // §450: aakhri 128 jagah sthapit ke liye
@@ -3419,9 +3533,8 @@ async function handlePairRegister(req, res) {
   // sthapit register par, woh bhi pool poora
   // 2048 bhara ho tab — bina-sthapit 1920 par
   // victim hata kar andar nahi ghusega.
-  const ownRoom = roomPeekPure(req.headers.authorization);
   const pairEstablished = pairClaimIpEstablished(ip) ||
-    !!(ownRoom && pollHistoryEstablished(ownRoom, now));
+    ownEstablished;
   const pairCap = pairEstablished ? 2048 : 2048 - 128;
   if (pairings.size >= pairCap && !pairEstablished) {
     return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
@@ -3564,9 +3677,13 @@ async function handlePairClaim(req, res) {
   // bhi unhi koshishon me jal jata tha.
   const claimEstablished = pairClaimIpEstablished(ip);
   try {
-    data = JSON.parse(await readBody(
+    const rawClaim = await readBody(
       req, 4096, claimEstablished, 750,
-      "pair-claim", claimEstablished));
+      "pair-claim", claimEstablished);
+    if (jsonTooDeep(rawClaim, 64)) {
+      throw new Error("pair teh gehri");
+    }
+    data = JSON.parse(rawClaim);
   }
   catch (e) {
     if (isReaderCap(e)) {
@@ -3578,7 +3695,9 @@ async function handlePairClaim(req, res) {
   // Expiry jaanch body ke baad ke samay se — dheere
   // body bhej kar mari code zinda nahi hogi.
   const now = Date.now();
-  const hash = data && pairCodeHash(data.code);
+  const hash = data &&
+    typeof data.code === "string" &&
+    pairCodeHash(data.code);
   const entry = hash ? pairings.get(hash) : null;
   if (!entry || entry.expiresAt <= now) {
     if (hash) pairings.delete(hash);
@@ -3604,7 +3723,8 @@ async function handlePairClaim(req, res) {
   // gaya) — client pehle claim me ek nonce bhejta
   // hai, grace wala claim wahi nonce maangta hai.
   // Sirf code dekhne wala grace me nahi le payega.
-  const nonce = String((data && data.nonce) || "");
+  const nonce = data &&
+    typeof data.nonce === "string" ? data.nonce : "";
   const nonceHash = nonce.length >= 16
     ? crypto.createHash("sha256").update(nonce)
         .digest("hex")
@@ -3845,7 +3965,9 @@ function noteBridgeTombstone(hash, room) {
   // Asal bridge kamra ek hai — per-IP 4 aur
   // kul 256 par fair kram (tombstoneMakeRoom),
   // bheed asal pehchan nahi udayegi.
-  tombstoneMakeRoom(bridgeTombstones, ip, 256, 4);
+  tombstoneMakeRoom(bridgeTombstones, ip, 256, 4,
+    (t) => [t.countedMsgs || 0,
+      (t.lastMsgAt || 0) - (t.firstMsgAt || 0)]);
   bridgeTombstones.set(hash, {
     firstMsgAt: room.firstMsgAt,
     lastMsgAt: room.lastMsgAt,
@@ -4178,9 +4300,13 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
     // pehle maloom hai — sthapit bridge kamra
     // reserved pool se padhega (reply wala
     // bartav), baaki aam pool + sub-cap.
-    data = JSON.parse(await readBody(req, 32_768,
+    const rawBridge = await readBody(req, 32_768,
       bridgeEstablished, 10_000, "bridge",
-      bridgeEstablished));
+      bridgeEstablished);
+    if (jsonTooDeep(rawBridge, 64)) {
+      throw new Error("bridge teh gehri");
+    }
+    data = JSON.parse(rawBridge);
   } catch (e) {
     if (isReaderCap(e)) {
       return sendJson(res, 429, { ok: false,
@@ -4193,9 +4319,27 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
     return sendJson(res, 400,
       { ok: false, error: "Message samajh nahi aaya." });
   }
-  const to = String(data.to || "");
-  const from = String(data.from || "unknown");
-  const text = String(data.text || "");
+  // String() zabardasti badlav band: object/array
+  // wala to/from/text "[object Object]" ban kar
+  // dedupe/route ghuma sakta tha. Asal client
+  // flat string bhejta hai; galat aakar = 400.
+  if ((data.to !== undefined &&
+        typeof data.to !== "string") ||
+      (data.from !== undefined &&
+        typeof data.from !== "string") ||
+      (data.text !== undefined &&
+        typeof data.text !== "string") ||
+      (data.topic !== undefined &&
+        typeof data.topic !== "string") ||
+      (!req.headers["x-idempotency-key"] &&
+        data.msg_id !== undefined &&
+        typeof data.msg_id !== "string")) {
+    return sendJson(res, 400,
+      { ok: false, error: "Message samajh nahi aaya." });
+  }
+  const to = data.to || "";
+  const from = data.from || "unknown";
+  const text = data.text || "";
   if ((to !== "anti" && to !== "kiwi") ||
       (from !== "anti" && from !== "kiwi" &&
        from !== "unknown") || !text.trim()) {
@@ -4204,9 +4348,9 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   }
   // §433: lamba key kat kar do alag message ek
   // id par takra sakte the — kaato mat, mana karo.
-  const rawKey = String(
+  const rawKey =
     req.headers["x-idempotency-key"] || data.msg_id ||
-    crypto.randomUUID());
+    crypto.randomUUID();
   if (rawKey.length > 128) {
     return sendJson(res, 400,
       { ok: false, error: "msg_id bahut lamba hai." });
@@ -4235,10 +4379,10 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   };
   const cutText = safeSlice(text, 8000);
   const cutTopic = safeSlice(
-    String(data.topic || "general"), 80);
+    data.topic || "general", 80);
   const truncated = cutText.length < text.length ||
     cutTopic.length <
-      String(data.topic || "general").length;
+      (data.topic || "general").length;
   // §453: dedupe compare kata text/topic par
   // tha — pehle 8000 akshar (ya topic ke 80)
   // ek jaise hon aur aage ka hissa alag ho toh
@@ -4250,7 +4394,7 @@ async function handleBridgeSendInner(req, res, room, bridgeEstablished) {
   // §454: lambai-prefix — sirf "\0" jodne par
   // text/topic ke andar ka "\0" seema ghula
   // deta tha, alag message deduped kha jata tha.
-  const topicRaw = String(data.topic || "general");
+  const topicRaw = data.topic || "general";
   const fullHash = crypto.createHash("sha256")
     .update(String(text.length)).update(":")
     .update(text)
@@ -4491,6 +4635,7 @@ const server = http.createServer(async (req, res) => {
     // socket band; asal keep-alive client
     // (poll/door) khud reconnect kar lega.
     const sock = req.socket;
+    preRequestSockets.delete(sock);
     sock._reqCount = (sock._reqCount || 0) + 1;
     if (sock._reqCount > 1000) {
       try { sock.destroy(); } catch (e) {}
@@ -4681,7 +4826,9 @@ function noteTermuxTombstone(room) {
   if (expiresAt <= now) return;
   const ip = room.connectIp || room.creatorIp || "?";
   termuxTombstones.delete(room.hash);
-  tombstoneMakeRoom(termuxTombstones, ip, 256, 4);
+  tombstoneMakeRoom(termuxTombstones, ip, 256, 4,
+    (t) => [(t.lastSeenAt || 0) -
+      (t.firstSeen || 0)]);
   termuxTombstones.set(room.hash, {
     firstSeen: room.firstSeen,
     lastSeenAt: room.lastSeenAt,
@@ -5299,6 +5446,7 @@ server.on("upgrade", (req, socket, head) => {
     // §478: upgrade socket termux cap me ginega,
     // khaali keep-alive stock me nahi.
     idleHttpSockets.delete(socket);
+    preRequestSockets.delete(socket);
     const ip = clientIp(req);
     // §468: kharab URL / galat token-key-raasta
     // rate ginati se pehle hi kat jata tha —
@@ -5991,7 +6139,9 @@ server.on("connection", (socket) => {
   // sabse zyada kaam ki hai).
   socket.once("close", () => {
     idleHttpSockets.delete(socket);
+    preRequestSockets.delete(socket);
   });
+  notePreRequestSocket(socket);
   if (process.env.TRUST_CF_IP === "1") return;
   const ip = normalizeIp(socket.remoteAddress || "?");
   const n = (rawConnByIp.get(ip) || 0) + 1;
