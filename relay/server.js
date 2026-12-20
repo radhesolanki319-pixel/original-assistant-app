@@ -400,15 +400,33 @@ function rateAllow(times, ip, perIp, globalCap,
     if (ov && now - ov.at >= 60_000) {
       // §454: khidki ghumao, ginati pichli
       // khidki me rakho (do-khidki hisaab).
-      ov = { n: 0, at: now,
-        prev: now - ov.at >= 120_000 ? 0 : ov.n };
+      // §473: ghumav der se ho toh at=now rakhne
+      // se mari ginati phir zinda ho jati thi —
+      // t0+119s par live ginati ~0, ghumav ke
+      // baad prev poora n aur decay ghadi nayi,
+      // maang bina wajah 429. Ab at asal khidki-
+      // seema par rehta hai, decay wahi se ginta
+      // hai jahan hona chahiye tha.
+      const age = now - ov.at;
+      ov = { n: 0,
+        at: ov.at + 60_000 * Math.floor(age / 60_000),
+        prev: age >= 120_000 ? 0 : ov.n };
       times._overflow.set(ip, ov);
     }
     if (!ov) {
       if (times._overflow.size >= 4096) {
-        for (const [k, v] of times._overflow) {
-          if (now - v.at >= 60_000) {
-            times._overflow.delete(k);
+        // §473: poora 4096 scan har naye IP ki
+        // maang par bina throttle chalta tha —
+        // baaki sweeps par 5s throttle hai, yaha
+        // bhi wahi; beech me seedha sabse purani
+        // entry hati (neeche wala raasta).
+        if (now - (times._overflowSweepAt || 0) >=
+            5_000) {
+          times._overflowSweepAt = now;
+          for (const [k, v] of times._overflow) {
+            if (now - v.at >= 60_000) {
+              times._overflow.delete(k);
+            }
           }
         }
         // §442: bhara overflow map lauti asal
@@ -1101,10 +1119,46 @@ function armFlushDeadline(res) {
   res.once("finish", () => clearTimeout(timer));
   res.once("close", () => clearTimeout(timer));
 }
+// §473: HTTP jawab ka writable stock bina budget
+// tha — byte bucket sirf flow rate bandhta hai,
+// ek saath latke bade jawabon ka stock nahi.
+// Slow-reader kai IP se bade jawab (bridge inbox
+// ~1.6MB, lookup/poll ~0.8-1.2MB) maangein toh
+// 30s flush deadline ki khidki me stock sainkadon
+// MB tak ja sakta tha (termux plane par 40MB
+// budget hai, HTTP par koi nahi tha). Ab 64KB se
+// bade jawab tracked hain; kul latka stock 40MB
+// paar ho toh sabse purana slow jawab band —
+// naya (asal) jawab hamesha jayega.
+const bigResponses = new Set();
+function trackBigResponse(res, bodyLen) {
+  if (bodyLen <= 65_536) return;
+  bigResponses.add(res);
+  const drop = () => bigResponses.delete(res);
+  res.once("finish", drop);
+  res.once("close", drop);
+  let stock = bodyLen;
+  for (const other of bigResponses) {
+    if (other === res) continue;
+    stock += (other.socket &&
+      other.socket.writableLength) || 0;
+  }
+  for (const other of bigResponses) {
+    if (stock <= 40_000_000) break;
+    if (other === res) continue;
+    stock -= (other.socket &&
+      other.socket.writableLength) || 0;
+    bigResponses.delete(other);
+    try {
+      if (other.socket) other.socket.destroy();
+    } catch (e) {}
+  }
+}
 function sendJson(res, code, obj) {
   if (res.writableEnded || res.destroyed) return;
   armFlushDeadline(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
+  trackBigResponse(res, body.length);
   const req = res.req;
   if (req) chargeHttpBytes(clientIp(req), body.length);
   const unread = unreadBody(req);
@@ -1304,6 +1358,7 @@ function commandId(room, key) {
 function sendStored(res, code, body) {
   if (res.writableEnded || res.destroyed) return;
   armFlushDeadline(res);
+  trackBigResponse(res, Buffer.byteLength(body));
   // §432: sendJson wala unread-body jaal yaha
   // chhoota tha — GET /commands/<key> ke saath
   // bheji body keep-alive par agli request ki
@@ -2406,6 +2461,7 @@ async function handleReply(req, res) {
       // slow-read socket connection hamesha
       // bandhe rakhta tha (§433 wala jaal).
       armFlushDeadline(waiter.res);
+      trackBigResponse(waiter.res, bodyBytes);
       if (waiter.res.req) {
         chargeHttpBytes(
           clientIp(waiter.res.req), bodyBytes);
@@ -4781,9 +4837,20 @@ function wsDecode(socket, onData, onClose, room) {
         // hokar OOM kar deta tha. 1MB se zyada
         // latka ho toh socket band (§432: kul
         // cap nahi tha, 128 socket x 4MB).
+        // §473: pong kul 40MB writable budget ke
+        // bahar tha — 118 paired + 64 idle socket
+        // har ek 1MB tak pong stock jama kar sakte
+        // the (~180MB, forward budget ke upar).
+        // 64KB se zyada latka ho toh pong chhod do
+        // (socket band nahi — data backlog wala
+        // sehatmand pair na mare; backlog ghate
+        // hi agla pong jayega).
         if (socket.writableLength > 1_048_576) {
           socket.destroy();
           return onClose && onClose();
+        }
+        if (socket.writableLength > 65_536) {
+          continue;
         }
         socket.write(wsFrame(payload, 10)); continue;
       }
@@ -5014,6 +5081,12 @@ server.on("upgrade", (req, socket, head) => {
               if (sock.writableLength >
                   1_048_576) {
                 sock.destroy(); return;
+              }
+              // §473: idle pong bhi wahi stock jaal
+              // (upar paired wala) — 64KB paar latka
+              // ho toh pong chhodo, socket zinda.
+              if (sock.writableLength > 65_536) {
+                continue;
               }
               let payload = frame.subarray(
                 off, off + len);

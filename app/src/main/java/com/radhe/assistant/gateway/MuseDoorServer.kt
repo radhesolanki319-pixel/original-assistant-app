@@ -2294,8 +2294,13 @@ object MuseDoorServer {
     // §472: ek file par ek samay ek hi likhai —
     // samanantar tukde ghul-mil kar file bigaad
     // dete the, jawab phir bhi ok aata tha.
-    private val fileWriteLocks =
-        java.util.concurrent.ConcurrentHashMap<String, Any>()
+    // §473: pehle har alag raaste ka taala hamesha
+    // ke liye map me rehta tha — lambi umar wale
+    // darwaze me alag-alag naam mint karke memory
+    // bina seema badhti thi (mana hone wali likhai
+    // par bhi entry banti thi). Ab 64 patti-taale:
+    // ek file hamesha ek hi patti par, ginati bandhi.
+    private val fileWriteStripes = Array(64) { Any() }
 
     private fun fileWrite(
         json: JSONObject,
@@ -2307,9 +2312,10 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {
             target.absolutePath
         }
-        val lock = fileWriteLocks.computeIfAbsent(lockKey) {
-            Any()
-        }
+        val lock = fileWriteStripes[
+            (lockKey.hashCode() and Int.MAX_VALUE) %
+                fileWriteStripes.size
+        ]
         return synchronized(lock) {
             fileWriteLocked(json, target, alive)
         }
@@ -2381,8 +2387,90 @@ object MuseDoorServer {
         }
         target.parentFile?.mkdirs()
         return try {
-            java.io.FileOutputStream(target, append)
-                .use { it.write(bytes) }
+            // §473: overwrite seedha target par hota
+            // tha — beech me fail (jagah khatam, app
+            // mara, revoke) toh purani file bhi gayi
+            // aur nayi aadhi bachi, jawab phir bhi
+            // galti wala. Ab tmp+fsync+rename: purani
+            // file tabhi badalti hai jab nayi poori
+            // taiyaar ho. Canonical raasta isliye ki
+            // storage ke andar ka symlink-folder bhi
+            // pehle jaisa chale (safePath jaanch chuka).
+            // Append me fail par lambai wapas purani
+            // par kaat dete hain — aadha tukda chipka
+            // nahi rehta.
+            if (append) {
+                val raf = java.io.RandomAccessFile(
+                    target, "rw"
+                )
+                val origLen = raf.length()
+                try {
+                    raf.seek(origLen)
+                    raf.write(bytes)
+                    raf.fd.sync()
+                } catch (failure: Throwable) {
+                    try {
+                        raf.setLength(origLen)
+                        raf.fd.sync()
+                    } catch (ignored: Throwable) {
+                    }
+                    throw failure
+                } finally {
+                    try {
+                        raf.close()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            } else {
+                val canon = target.canonicalFile
+                val parent = canon.parentFile
+                    ?: return fileError(
+                        "File nahi likhi gayi — anumati " +
+                            "ya jagah jaancho."
+                    )
+                parent.mkdirs()
+                var tmp: File? = null
+                for (n in 0 until 100) {
+                    val candidate = File(
+                        parent,
+                        ".jenna-tmp-" +
+                            java.util.UUID.randomUUID() +
+                            ".tmp"
+                    )
+                    if (candidate.createNewFile()) {
+                        tmp = candidate
+                        break
+                    }
+                }
+                val ready = tmp ?: return fileError(
+                    "File nahi likhi gayi — anumati " +
+                        "ya jagah jaancho."
+                )
+                try {
+                    java.io.FileOutputStream(ready)
+                        .use { stream ->
+                            stream.write(bytes)
+                            stream.flush()
+                            try {
+                                stream.fd.sync()
+                            } catch (ignored: Throwable) {
+                            }
+                        }
+                    if (!ready.renameTo(canon)) {
+                        ready.delete()
+                        return fileError(
+                            "File nahi likhi gayi — " +
+                                "anumati ya jagah jaancho."
+                        )
+                    }
+                } catch (failure: Throwable) {
+                    try {
+                        ready.delete()
+                    } catch (ignored: Throwable) {
+                    }
+                    throw failure
+                }
+            }
             JSONObject().put("ok", true)
                 .put("path", target.absolutePath)
                 .put("size", target.length())
@@ -2618,12 +2706,31 @@ object MuseDoorServer {
                 conn.setRequestProperty(
                     "User-Agent", "JennaDoor/1.0"
                 )
-                val body = conn.inputStream.use {
-                    String(it.readBytes(), StandardCharsets.UTF_8)
+                // §473: API jawab bandha hua — bina
+                // seema readBytes() bade/kharab jawab
+                // par memory bhar deta tha.
+                val body = conn.inputStream.use { input ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(16_384)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        buf.write(chunk, 0, n)
+                        if (buf.size() > 1_000_000) {
+                            throw java.io.IOException(
+                                "api-too-big"
+                            )
+                        }
+                    }
+                    String(
+                        buf.toByteArray(),
+                        StandardCharsets.UTF_8
+                    )
                 }
                 val assets = JSONObject(body)
                     .optJSONArray("assets")
                 var apkUrl = ""
+                var apkSize = -1L
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val a = assets.optJSONObject(i)
@@ -2634,6 +2741,7 @@ object MuseDoorServer {
                             apkUrl = a.optString(
                                 "browser_download_url"
                             )
+                            apkSize = a.optLong("size", -1L)
                             break
                         }
                     }
@@ -2650,9 +2758,48 @@ object MuseDoorServer {
                     "Jenna-update.apk"
                 )
                 dest.parentFile?.mkdirs()
-                val tmp = File(
-                    dest.parentFile, "Jenna-update.apk.tmp"
-                )
+                // §473: tmp ka pakka naam user ki usi
+                // naam wali file kuchal/mita deta tha;
+                // download bina byte-seema aur bina kul
+                // samay-seema tha — bada asset storage
+                // bhar deta, dheema-drip server update
+                // ko hamesha "downloading" par atka
+                // deta (agla update kabhi shuru hi
+                // nahi). Ab andaza-na-lage tmp naam,
+                // asset size (+slack) ya 1.2GB chhat,
+                // 30 minute kul seema, jagah pehle
+                // jaanchi hui.
+                val byteCap = if (apkSize > 0L) {
+                    apkSize + 1_000_000L
+                } else {
+                    1_200_000_000L
+                }
+                val usable = try {
+                    dest.parentFile?.usableSpace ?: -1L
+                } catch (ignored: Throwable) {
+                    -1L
+                }
+                if (usable in 1 until byteCap) {
+                    updateState = "failed:space"
+                    return@Thread
+                }
+                var tmp: File? = null
+                for (n in 0 until 100) {
+                    val candidate = File(
+                        dest.parentFile,
+                        ".jenna-tmp-update-" +
+                            java.util.UUID.randomUUID() +
+                            ".tmp"
+                    )
+                    if (candidate.createNewFile()) {
+                        tmp = candidate
+                        break
+                    }
+                }
+                val tmpFile = tmp ?: run {
+                    updateState = "failed:tmp"
+                    return@Thread
+                }
                 val dl = java.net.URL(apkUrl)
                     .openConnection()
                     as java.net.HttpURLConnection
@@ -2661,25 +2808,71 @@ object MuseDoorServer {
                 dl.setRequestProperty(
                     "User-Agent", "JennaDoor/1.0"
                 )
-                dl.inputStream.use { input ->
-                    tmp.outputStream().use { out ->
-                        input.copyTo(out)
+                try {
+                    dl.inputStream.use { input ->
+                        tmpFile.outputStream().use { out ->
+                            val chunk = ByteArray(65_536)
+                            var total = 0L
+                            val deadline =
+                                System.currentTimeMillis() +
+                                    30 * 60_000L
+                            while (true) {
+                                val n = input.read(chunk)
+                                if (n < 0) break
+                                total += n
+                                if (total > byteCap ||
+                                    System.currentTimeMillis() >
+                                    deadline
+                                ) {
+                                    throw java.io.IOException(
+                                        "update-too-big-or-slow"
+                                    )
+                                }
+                                out.write(chunk, 0, n)
+                            }
+                        }
                     }
+                } catch (failure: Throwable) {
+                    try {
+                        tmpFile.delete()
+                    } catch (ignored: Throwable) {
+                    }
+                    throw failure
                 }
-                if (tmp.length() < 100_000L) {
-                    tmp.delete()
+                if (tmpFile.length() < 100_000L) {
+                    tmpFile.delete()
                     updateState = "failed:small"
                     return@Thread
                 }
                 // §472: revoke ke baad update dest
                 // nahi badlega.
                 if (epoch >= 0L && epoch != doorEpoch) {
-                    tmp.delete()
+                    tmpFile.delete()
                     updateState = "failed:revoked"
                     return@Thread
                 }
-                if (dest.exists()) dest.delete()
-                updateState = if (tmp.renameTo(dest)) {
+                // §473: pehle dest mita kar rename
+                // hota tha — rename fail toh purana
+                // achha APK bhi gaya. Ab atomic
+                // badlav, fail par dest achhuta aur
+                // tmp saaf.
+                val moved = try {
+                    java.nio.file.Files.move(
+                        tmpFile.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption
+                            .REPLACE_EXISTING
+                    )
+                    true
+                } catch (ignored: Throwable) {
+                    tmpFile.renameTo(dest)
+                }
+                if (!moved) {
+                    try {
+                        tmpFile.delete()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+                updateState = if (moved) {
                     "ready:" + dest.absolutePath
                 } else {
                     "failed:rename"
@@ -3057,6 +3250,12 @@ object MuseDoorServer {
     private val SECRET_NAME = Regex(
         "(?i)(key|token|secret|password|passwd|credential" +
             "|\\.env|keystore|\\.pem|\\.key$|auth\\." +
+            // §473: asal keystore file ke aam naam
+            // (release.jks, upload.p12...) "keystore"
+            // shabd bina aate hain — BackupTools wali
+            // hi suchi, warna chaabi download/delete
+            // ho jati thi.
+            "|\\.(jks|p12|pfx|p8|ppk|kdbx|keystore)$" +
             "|cookie|session\\.|id_rsa|id_ed25519" +
             "|^pass\\.|^env\\.)"
     )

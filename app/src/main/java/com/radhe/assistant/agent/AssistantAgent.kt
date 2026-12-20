@@ -3952,6 +3952,10 @@ class AssistantAgent(
             // alag ginne jate hain (runToolQuietly).
             "screen_read", "transcribe_file",
             "terminal_run", "process_output",
+            // §473: process_list me kachchi command
+            // line aati hai (scrub bina) — uske baad
+            // web khoj anumati dabbe se hi jayegi.
+            "process_list",
             "cloud_run", "javascript_run"
         )
         /** Ajnabi content laane wale auzaar: inke
@@ -3968,6 +3972,13 @@ class AssistantAgent(
             "cloud_run", "terminal_run",
             "process_output", "javascript_run",
             "transcribe_file", "clipboard",
+            // §473: mcp/plugin/tool suchi me bahari
+            // server/plugin ke diye naam-varnan aate
+            // hain, process_list me kachchi command
+            // — inke baad pakki likhai anumati
+            // dabbe se hi hogi.
+            "mcp_list", "plugin_list", "tool_search",
+            "process_list",
             "delegate_task", "ask_models", "make_plan"
         )
         private const val MAX_META_TOOL_PER_TURN = 2

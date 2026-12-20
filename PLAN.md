@@ -25411,3 +25411,77 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof
 se pehle nahi.
+
+## §473 Do-agent audit jaal 8 (2026-12-20 raat, 23:33 run)
+
+Android 5 + relay 3 jaal band, design/boli/persona achhuta:
+- **Door chaabi-file naam:** SECRET_NAME "keystore"
+  shabd rokta tha par asal naam (release.jks,
+  upload.p12, .pfx/.p8/.ppk/.kdbx) nahi — Download
+  me padi signing chaabi list/download/overwrite/
+  delete ho sakti thi. Ab BackupTools wali suchi.
+- **Update download bandha:** API jawab bina seema
+  readBytes, APK bina byte/samay seema (bada asset
+  storage bhare, dheema-drip update hamesha
+  "downloading" atka), tmp ka pakka naam user ki
+  file kuchalta tha, rename se pehle purana achha
+  APK mit jata tha. Ab 1MB API cap, asset-size/
+  1.2GB chhat, 30-min kul seema, jagah jaanch,
+  andaza-na-lage tmp, atomic badlav.
+- **Door likhai atomic:** overwrite seedha target
+  par — beech me fail toh purani file bhi gayi,
+  nayi aadhi. Ab tmp+fsync+rename (canonical
+  raasta, symlink-folder pehle jaisa); append
+  fail par lambai purani par wapas.
+- **Taala map leak:** har alag raaste ka taala
+  hamesha map me rehta tha (mana likhai par bhi).
+  Ab 64 patti-taale, ginati bandhi.
+- **Taint suchi:** process_list (kachchi command)
+  PERSONAL_READS me nahi tha; mcp_list/plugin_list/
+  tool_search/process_list UNTRUSTED me nahi the —
+  inke baad web/pakki likhai anumati dabba chhod
+  sakti thi. Chaaro jud gaye.
+- **Relay HTTP writable stock:** byte bucket flow
+  bandhta tha, latke bade jawabon ka stock nahi —
+  slow-reader 30s khidki me sainkadon MB. Ab 64KB+
+  jawab tracked, kul 40MB paar par sabse purana
+  slow jawab band, naya hamesha jayega.
+- **Relay pong stock:** pong 40MB writable budget
+  ke bahar tha (118 paired + 64 idle x 1MB ~
+  180MB). Ab 64KB paar latka ho toh pong chhoda
+  jata hai, socket zinda (backlog wala pair na
+  mare).
+- **Relay overflow ghumav:** der se ghumav mari
+  ginati phir zinda kar deta tha (t0+119s par
+  bina wajah 429); 4096 scan bina throttle tha.
+  Ab at asal khidki-seema par, scan 5s throttle.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1511
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200, bina-chaabi bridge
+inbox 401. git diff --check saaf. Local commit
+sirf is kaam ki fileon ka, push/APK nahi —
+§381–§473 agle ek-saath build me jayenge.
+Bache jaal: relay reply-reader byte stock +
+pair-vs-pair reader reserve, sasta-chhoot
+aggregate bucket + poll/waiter egress gate,
+bridge readUpTo client-saboot, bridge pehli-baar
+kamra band (fairness), per-IP concurrency
+sthapit reserve, plugin/MCP enqueue DNS raasta
+(phone test), acked waiter-global, pong
+data-kataar peeche, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN HTTP
+chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof
+se pehle nahi.
