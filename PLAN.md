@@ -25193,3 +25193,73 @@ share-draft, same-URL DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §470 File/install/download/upload/update darwaza (2026-12-20 raat, user order)
+
+User: "Sab kuch Dekh na chahiye read delete create
+sab kuch" + "Install download update upload sab
+kuch". Pehle /muse/files sirf Download/Documents
+ke andar band tha (path=Download matlab
+Download/Download, isliye "Folder nahi mila").
+Ab:
+- **List:** GET /muse/files?path= phone storage
+  jad (/storage/emulated/0) se — path=Download,
+  path=DCIM, khaali path = poori jad. Purana
+  root=download/documents bhi chalta hai. Jawab
+  me path + all_files_access imaandar haalat.
+- **Read/download:** GET /muse/file text (200KB
+  tak) ya format=base64&offset=&max= tukde
+  (120KB/tukda, next_offset/done/truncated) —
+  badi/binary file tukda-tukda Kiwi tak.
+- **Write/upload/create:** POST /muse/file
+  {action:write,path,text|base64,append,
+  overwrite} tukdo me append = badi upload;
+  {action:mkdir}. Pehle se ho toh overwrite/
+  append bina mana (galti se kuchal nahi).
+- **Delete:** {action:delete,recursive} —
+  khaali na ho toh recursive lazmi, ginati
+  jawab me, storage jad + Android folder kabhi
+  nahi mitega.
+- **Rename/move:** {action:rename|move,path,to,
+  overwrite}.
+- **Install:** {action:install,path:.apk} —
+  cache/install copy + ApkProvider (read-only,
+  exported=false) se system installer khulta
+  hai; needs_user_tap sach — aakhri Install tap
+  user ka hi hai, Android bina tap nahi deta.
+  Unknown-apps anumati band ho toh wahi
+  settings khul jati hai, imaandar jawab.
+- **Update:** {action:update} GitHub latest
+  release APK peeche Download/Jenna-update.apk
+  me utarta hai (maang turant laut ti hai),
+  {action:update_status} haalat/size, fir
+  install action. Roz wala UpdateCheckWorker
+  khabar waisa hi hai.
+- **Anumati:** MANAGE_EXTERNAL_STORAGE +
+  REQUEST_INSTALL_PACKAGES manifest me; asal
+  All-files-access user Settings > Muse
+  Connection > "File anumati" se khud dega,
+  dabbe me haalat saaf dikhti hai. Bina anumati
+  folder imaandar mana, jhootha "ho gaya" nahi.
+- **Seema jo rakhi:** chaabi jaisi file
+  (key/token/secret/.env/keystore naam) darwaze
+  se band rahi; raasta storage ke andar bandha
+  (canonical + symlink jaanch); sab chaabi ke
+  peeche, POST /muse/file side-effect dedup me.
+  Relay badla nahi (generic /muse/* forward,
+  200KB body isliye tukde).
+- Design/boli/persona achhuta.
+
+Jaanch: 108 Kotlin file standalone kotlinc
+(JDK 21, android-34, .compile-jars +
+ListenableFuture stub) exit 0, 1504 class, sirf
+purani warning. Relay node --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§470 agle ek-saath build
+me jayenge.
+**WAITING_USER (phone proof):** naya build lagne
+par All-files-access anumati, Download list,
+tukda download/upload, delete/create, APK
+installer tap, update download+install — sab
+phone par sabit karna baki. 'Sab chalta hai'
+proof se pehle nahi.

@@ -4227,7 +4227,24 @@ class JennaActivity : Activity() {
             // screenshot se leak ho jati thi. Kiwi ko
             // jodne ke liye ek-baar pairing code hai
             // (Chaabi dabba -> Kiwi ko jodo).
-            val message = stateText + addressText +
+            // §470: file anumati ki imaandar haalat.
+            val filesText = try {
+                if (android.os.Build.VERSION.SDK_INT >= 30 &&
+                    android.os.Environment
+                        .isExternalStorageManager()
+                ) {
+                    "\n\nFile anumati: chalu hai — Kiwi " +
+                        "phone ki file dekh/padh/likh/" +
+                        "mita sakti hai."
+                } else {
+                    "\n\nFile anumati: band hai — Kiwi " +
+                        "sab folder nahi dekh payegi. " +
+                        "\"File anumati\" dabakar chalu karo."
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+            val message = stateText + addressText + filesText +
                 "\n\nKiwi ko jodna ho toh Chaabi dabao, " +
                 "fir \"Kiwi ko jodo\" — ek chhota code " +
                 "milega, wahi Kiwi ko do. Chaabi kabhi " +
@@ -4288,6 +4305,34 @@ class JennaActivity : Activity() {
                 // nayi banao. Nayi banne par purani
                 // turant bekaar — chat me gayi chaabi ke
                 // liye yahi ilaaj hai.
+                .setNegativeButton("File anumati") { _, _ ->
+                    try {
+                        if (!museActionAllowed()) {
+                            return@setNegativeButton
+                        }
+                        val intent = if (
+                            android.os.Build.VERSION.SDK_INT >= 30
+                        ) {
+                            android.content.Intent(
+                                android.provider.Settings
+                                    .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                android.net.Uri.parse(
+                                    "package:" + packageName
+                                )
+                            )
+                        } else {
+                            android.content.Intent(
+                                android.provider.Settings
+                                    .ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse(
+                                    "package:" + packageName
+                                )
+                            )
+                        }
+                        startActivity(intent)
+                    } catch (ignored: Throwable) {
+                    }
+                }
                 .setNeutralButton("Chaabi") { _, _ ->
                     try {
                         if (!museActionAllowed()) {

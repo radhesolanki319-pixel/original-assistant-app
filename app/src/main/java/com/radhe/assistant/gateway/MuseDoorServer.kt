@@ -8,6 +8,10 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.SystemClock
 import android.os.Environment
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Base64
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.CrashRecorder
@@ -55,8 +59,15 @@ import java.nio.charset.StandardCharsets
  * - POST /muse/music         {action} music_control se
  * - POST /muse/open-app      {name, package?} app kholo
  * - GET  /muse/notifications anumati ho toh taaza suchna
- * - GET  /muse/files?path=   Download/Documents suchi
- * - GET  /muse/file?path=    chhoti text file padho
+ * - GET  /muse/files?path=   phone storage suchi
+ *   (path storage root se; root=download/documents bhi)
+ * - GET  /muse/file?path=    file padho (text, ya
+ *   format=base64&offset=&max= tukdo me download)
+ * - POST /muse/file          {action: write|mkdir|
+ *   delete|rename|install|update|update_status, ...}
+ *   write text/base64 (append tukdo me upload),
+ *   install system installer kholta hai (user tap),
+ *   update naya release APK peeche download karta hai
  * - POST /muse/message       {text} Jenna ko bolo, jawab lo
  * - POST /muse/screen        {action} screen padho/chalao
  *   (read|tap_text|tap_xy|type|scroll|global; Accessibility
@@ -1022,7 +1033,8 @@ object MuseDoorServer {
         val sideEffect = method == "POST" && path in
             setOf(
                 "/muse/music", "/muse/open-app",
-                "/muse/message", "/muse/screen"
+                "/muse/message", "/muse/screen",
+                "/muse/file"
             )
         val idemKey = idempotencyKey.trim()
         if (idemKey.length > 200) {
@@ -1257,6 +1269,10 @@ object MuseDoorServer {
                 DispatchResult(200, files(query).toString())
             method == "GET" && path == "/muse/file" ->
                 DispatchResult(200, fileRead(query).toString())
+            method == "POST" && path == "/muse/file" ->
+                DispatchResult(
+                    200, fileAction(context, body).toString()
+                )
             method == "POST" && path == "/muse/message" ->
                 DispatchResult(
                     200,
@@ -1278,7 +1294,8 @@ object MuseDoorServer {
                         ". Sahi raaste: GET /muse/status, " +
                         "POST /muse/music, POST /muse/open-app, " +
                         "GET /muse/notifications, " +
-                        "GET /muse/files, POST /muse/message, " +
+                        "GET /muse/files, GET/POST /muse/file, " +
+                        "POST /muse/message, " +
                         "POST /muse/screen."
                 )
             )
@@ -1843,63 +1860,112 @@ object MuseDoorServer {
             .put("notifications", array)
     }
 
-    /** Sirf Download aur Documents — poora phone nahi. */
+    /**
+     * §470 user order: sab kuch dikhna chahiye.
+     * Root phone storage hai (/storage/emulated/0);
+     * download/documents purane naam bhi chalte hain.
+     * Chaabi jaisi file (SECRET_NAME) phir bhi band —
+     * woh user ki suraksha hai, seema report me saaf.
+     * Asal anumati Android deta hai: All files access
+     * na ho toh kuch folder khulenge hi nahi, jawab
+     * imaandar hoga (all_files_access khana).
+     */
     private fun safeRoot(name: String): File? {
-        val type = when (name.lowercase()) {
-            "download", "downloads" -> Environment.DIRECTORY_DOWNLOADS
-            "documents", "document" -> Environment.DIRECTORY_DOCUMENTS
-            else -> return null
-        }
         return try {
-            Environment.getExternalStoragePublicDirectory(type)
+            when (name.lowercase()) {
+                "", "storage", "phone", "root" ->
+                    Environment.getExternalStorageDirectory()
+                "download", "downloads" ->
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS
+                    )
+                "documents", "document" ->
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOCUMENTS
+                    )
+                else -> null
+            }
         } catch (ignored: Throwable) {
             null
         }
     }
 
-    private fun safeFile(query: String): File? {
-        val params = query.split('&').mapNotNull {
+    private fun allFilesAccess(): Boolean {
+        return try {
+            Build.VERSION.SDK_INT < 30 ||
+                Environment.isExternalStorageManager()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
+    private fun queryParams(query: String): Map<String, String> {
+        return query.split('&').mapNotNull {
             val kv = it.split('=', limit = 2)
             if (kv.size == 2) {
-                URLDecoder.decode(kv[0], "UTF-8") to
-                    URLDecoder.decode(kv[1], "UTF-8")
+                try {
+                    URLDecoder.decode(kv[0], "UTF-8") to
+                        URLDecoder.decode(kv[1], "UTF-8")
+                } catch (ignored: Throwable) {
+                    null
+                }
             } else {
                 null
             }
         }.toMap()
-        val root = safeRoot(params["root"] ?: "download") ?: return null
-        val rel = (params["path"] ?: "").trim().trimStart('/')
-        // Chhupi/chaabi jaisi file kabhi nahi.
+    }
+
+    /** Raasta storage ke andar bandho; chaabi-file band. */
+    private fun safePath(rootName: String, rawRel: String): File? {
+        val root = safeRoot(rootName) ?: return null
+        var rel = rawRel.trim().replace('\\', '/')
+        // Poora pata diya ho toh storage wala hissa kaato.
+        val rootPath0 = try {
+            root.canonicalPath
+        } catch (ignored: Throwable) {
+            return null
+        }
+        if (rel == rootPath0) rel = ""
+        if (rel.startsWith(rootPath0 + "/")) {
+            rel = rel.removePrefix(rootPath0 + "/")
+        }
+        rel = rel.trimStart('/')
         if (rel.split('/').any {
-                it.startsWith(".") || it.contains("..") ||
-                    SECRET_NAME.containsMatchIn(it)
+                it == ".." || SECRET_NAME.containsMatchIn(it)
             }
         ) {
             return null
         }
         val target = if (rel.isBlank()) root else File(root, rel)
-        val rootPath = root.canonicalPath
-        val targetPath = target.canonicalPath
-        if (targetPath != rootPath &&
-            !targetPath.startsWith(rootPath + File.separator)
+        val targetPath = try {
+            target.canonicalPath
+        } catch (ignored: Throwable) {
+            return null
+        }
+        if (targetPath != rootPath0 &&
+            !targetPath.startsWith(rootPath0 + File.separator)
         ) {
             return null
         }
-        // Link (symlink) ke paar wala asal naam bhi
-        // wahi jaanch: notes.txt -> .env jaisa alias
-        // chhupi/chaabi file nahi kholega.
-        if (targetPath != rootPath) {
+        if (targetPath != rootPath0) {
             val asalRel = targetPath
-                .removePrefix(rootPath + File.separator)
+                .removePrefix(rootPath0 + File.separator)
             if (asalRel.split(File.separator).any {
-                    it.startsWith(".") ||
-                        SECRET_NAME.containsMatchIn(it)
+                    SECRET_NAME.containsMatchIn(it)
                 }
             ) {
                 return null
             }
         }
         return target
+    }
+
+    private fun safeFile(query: String): File? {
+        val params = queryParams(query)
+        return safePath(
+            params["root"] ?: "storage",
+            params["path"] ?: ""
+        )
     }
 
     private fun files(query: String): JSONObject {
@@ -1936,9 +2002,7 @@ object MuseDoorServer {
                     }
                     val name = path.fileName?.toString()
                         ?: continue
-                    if (name.startsWith(".") ||
-                        SECRET_NAME.containsMatchIn(name)
-                    ) {
+                    if (SECRET_NAME.containsMatchIn(name)) {
                         continue
                     }
                     eligible++
@@ -1962,11 +2026,20 @@ object MuseDoorServer {
                 }
             }
         } catch (ignored: Throwable) {
-            return JSONObject().put("ok", false).put(
-                "error",
-                "Folder padha nahi gaya — khaali hai, " +
-                    "yeh pakka nahi hai."
-            )
+            return JSONObject().put("ok", false)
+                .put("all_files_access", allFilesAccess())
+                .put(
+                    "error",
+                    if (allFilesAccess()) {
+                        "Folder padha nahi gaya — khaali " +
+                            "hai, yeh pakka nahi hai."
+                    } else {
+                        "Folder nahi khula — Jenna ko " +
+                            "All files access anumati nahi " +
+                            "hai. Settings > Muse " +
+                            "Connection se anumati do."
+                    }
+                )
         }
         val children = top
             .sortedByDescending { it.second }
@@ -1980,31 +2053,91 @@ object MuseDoorServer {
             )
         }
         return JSONObject().put("ok", true)
+            .put("path", dir.absolutePath)
+            .put("all_files_access", allFilesAccess())
             .put("count", array.length())
             .put("truncated", scanCapped || eligible > 100)
             .put("files", array)
     }
 
+    /**
+     * File padho / download karo. Chhoti text file
+     * seedhi; badi/binary format=base64&offset=&max=
+     * tukdo me (har tukda seema-band, kata-note ke
+     * saath next_offset) — poori file tukda-tukda
+     * Kiwi tak aa sakti hai.
+     */
     private fun fileRead(query: String): JSONObject {
+        val params = queryParams(query)
         val file = safeFile(query)
             ?: return JSONObject().put("ok", false)
                 .put("error", "Yeh file darwaze ke bahar hai.")
         if (!file.isFile) {
             return JSONObject().put("ok", false)
+                .put("all_files_access", allFilesAccess())
                 .put("error", "File nahi mili.")
         }
-        if (file.length() > MAX_FILE_BYTES) {
+        val size = file.length()
+        if (params["format"]?.lowercase() == "base64") {
+            val offset = params["offset"]?.toLongOrNull()
+                ?.coerceAtLeast(0L) ?: 0L
+            val max = (params["max"]?.toIntOrNull()
+                ?: MAX_CHUNK_BYTES)
+                .coerceIn(1, MAX_CHUNK_BYTES)
+            if (offset > size) {
+                return JSONObject().put("ok", false)
+                    .put("error", "Offset file se aage hai.")
+            }
+            return try {
+                val bytes = java.io.RandomAccessFile(
+                    file, "r"
+                ).use { raf ->
+                    raf.seek(offset)
+                    val want = minOf(
+                        max.toLong(), size - offset
+                    ).toInt()
+                    val buf = ByteArray(want)
+                    var got = 0
+                    while (got < want) {
+                        val n = raf.read(buf, got, want - got)
+                        if (n < 0) break
+                        got += n
+                    }
+                    if (got == want) buf else buf.copyOf(got)
+                }
+                val next = offset + bytes.size
+                JSONObject().put("ok", true)
+                    .put("name", file.name)
+                    .put("path", file.absolutePath)
+                    .put("size", size)
+                    .put("offset", offset)
+                    .put("bytes", bytes.size)
+                    .put("next_offset", next)
+                    .put("done", next >= size)
+                    .put("truncated", next < size)
+                    .put(
+                        "base64",
+                        Base64.encodeToString(
+                            bytes, Base64.NO_WRAP
+                        )
+                    )
+            } catch (ignored: Throwable) {
+                JSONObject().put("ok", false)
+                    .put("all_files_access", allFilesAccess())
+                    .put("error", "File padhi nahi gayi.")
+            }
+        }
+        if (size > MAX_FILE_BYTES) {
             return JSONObject().put("ok", false)
-                .put("error", "File bahut badi hai, darwaze se nahi jayegi.")
+                .put("size", size)
+                .put(
+                    "error",
+                    "File badi hai — format=base64 ke " +
+                        "tukdo me download karo."
+                )
         }
         val text = try {
-            // Seema jaanch ke baad file badh jaye toh
-            // bhi seema se zyada kabhi nahi padhenge.
             file.inputStream().use { input ->
-                // §420: readNBytes API 33+ hai, minSdk 26
-                // par NoSuchMethodError se file hamesha
-                // fail hoti thi — haath wala seema-band
-                // padhna (BoundedRead wala andaaz).
                 val cap = (MAX_FILE_BYTES + 1).toInt()
                 val buffer = java.io.ByteArrayOutputStream()
                 val chunk = ByteArray(8192)
@@ -2021,8 +2154,8 @@ object MuseDoorServer {
                     return JSONObject().put("ok", false)
                         .put(
                             "error",
-                            "File bahut badi hai, darwaze " +
-                                "se nahi jayegi."
+                            "File bahut badi hai, tukdo " +
+                                "me download karo."
                         )
                 }
                 String(bytes, StandardCharsets.UTF_8)
@@ -2032,7 +2165,412 @@ object MuseDoorServer {
                 .put("error", "File padhi nahi gayi (text file hai na?).")
         }
         return JSONObject().put("ok", true)
-            .put("name", file.name).put("text", text)
+            .put("name", file.name)
+            .put("path", file.absolutePath)
+            .put("size", size).put("text", text)
+    }
+
+    private fun fileError(msg: String): JSONObject =
+        JSONObject().put("ok", false)
+            .put("all_files_access", allFilesAccess())
+            .put("error", msg)
+
+    /**
+     * §470 file kaam: write (upload, append tukde),
+     * mkdir, delete, rename/move, install, update.
+     * Sab chaabi ke peeche (dispatch pehle jaanchta
+     * hai) aur side-effect dedup me hai — dohra
+     * retry wahi kaam dobara nahi karega.
+     */
+    private fun fileAction(
+        context: Context,
+        body: String
+    ): JSONObject {
+        val json = try {
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            return fileError("File ka kaam samajh nahi aaya.")
+        }
+        val action = json.optString("action")
+            .trim().lowercase()
+        if (action == "update") return startUpdate(context)
+        if (action == "update_status") {
+            return updateStatus(context)
+        }
+        val rootName = json.optString("root", "storage")
+        val target = safePath(
+            rootName, json.optString("path")
+        ) ?: return fileError("Yeh jagah darwaze ke bahar hai.")
+        return try {
+            when (action) {
+                "write" -> fileWrite(json, target)
+                "mkdir" -> {
+                    if (target.isDirectory) {
+                        JSONObject().put("ok", true)
+                            .put("path", target.absolutePath)
+                            .put("note", "Folder pehle se hai.")
+                    } else if (target.mkdirs()) {
+                        JSONObject().put("ok", true)
+                            .put("path", target.absolutePath)
+                    } else {
+                        fileError(
+                            "Folder nahi bana — anumati " +
+                                "ya raasta jaancho."
+                        )
+                    }
+                }
+                "delete" -> fileDelete(json, target)
+                "rename", "move" -> {
+                    val dest = safePath(
+                        rootName,
+                        json.optString("to")
+                    ) ?: return fileError(
+                        "Nayi jagah darwaze ke bahar hai."
+                    )
+                    if (!target.exists()) {
+                        fileError("File/folder nahi mila.")
+                    } else if (dest.exists() &&
+                        !json.optBoolean("overwrite")
+                    ) {
+                        fileError(
+                            "Wahan pehle se hai — " +
+                                "overwrite sach karo."
+                        )
+                    } else {
+                        dest.parentFile?.mkdirs()
+                        if (dest.exists()) dest.delete()
+                        if (target.renameTo(dest)) {
+                            JSONObject().put("ok", true)
+                                .put("path", dest.absolutePath)
+                        } else {
+                            fileError("Naam/jagah nahi badli.")
+                        }
+                    }
+                }
+                "install" -> fileInstall(context, target)
+                else -> fileError(
+                    "File ka yeh kaam samajh nahi aaya."
+                )
+            }
+        } catch (ignored: Throwable) {
+            fileError("File ka kaam pura nahi hua.")
+        }
+    }
+
+    private fun fileWrite(
+        json: JSONObject,
+        target: File
+    ): JSONObject {
+        if (target.isDirectory) {
+            return fileError("Yeh folder hai, file nahi.")
+        }
+        val append = json.optBoolean("append")
+        if (target.exists() && !append &&
+            !json.optBoolean("overwrite")
+        ) {
+            return fileError(
+                "File pehle se hai — overwrite ya " +
+                    "append sach karo."
+            )
+        }
+        val bytes: ByteArray = when {
+            json.has("base64") -> try {
+                Base64.decode(
+                    json.optString("base64"),
+                    Base64.DEFAULT
+                )
+            } catch (ignored: Throwable) {
+                return fileError("Base64 samajh nahi aaya.")
+            }
+            json.has("text") ->
+                json.optString("text")
+                    .toByteArray(StandardCharsets.UTF_8)
+            else -> return fileError(
+                "Likhne ko kuch nahi diya (text/base64)."
+            )
+        }
+        if (bytes.size > MAX_CHUNK_BYTES) {
+            return fileError(
+                "Ek tukda bahut bada hai — chhote " +
+                    "tukdo me append karo."
+            )
+        }
+        target.parentFile?.mkdirs()
+        return try {
+            java.io.FileOutputStream(target, append)
+                .use { it.write(bytes) }
+            JSONObject().put("ok", true)
+                .put("path", target.absolutePath)
+                .put("size", target.length())
+                .put("written", bytes.size)
+        } catch (ignored: Throwable) {
+            fileError(
+                "File nahi likhi gayi — anumati " +
+                    "ya jagah jaancho."
+            )
+        }
+    }
+
+    private fun fileDelete(
+        json: JSONObject,
+        target: File
+    ): JSONObject {
+        val storage = safeRoot("storage")
+        // Storage jad aur Android folder kabhi nahi —
+        // ek galat maang poora phone saaf na kare.
+        if (storage != null &&
+            (target.canonicalPath == storage.canonicalPath ||
+                target.canonicalPath == File(
+                    storage, "Android"
+                ).canonicalPath)
+        ) {
+            return fileError("Yeh jagah mitayi nahi jayegi.")
+        }
+        if (!target.exists()) {
+            return fileError("File/folder nahi mila.")
+        }
+        if (target.isDirectory &&
+            !json.optBoolean("recursive")
+        ) {
+            val empty = target.list()?.isEmpty() ?: false
+            if (!empty) {
+                return fileError(
+                    "Folder khaali nahi hai — andar " +
+                        "samet mitana ho toh recursive " +
+                        "sach karo."
+                )
+            }
+        }
+        var count = 0
+        var failed = 0
+        fun wipe(f: File) {
+            if (count + failed > 20_000) return
+            if (f.isDirectory) {
+                f.listFiles()?.forEach { wipe(it) }
+            }
+            if (f.delete()) count++ else failed++
+        }
+        wipe(target)
+        return if (!target.exists()) {
+            JSONObject().put("ok", true)
+                .put("path", target.absolutePath)
+                .put("deleted", count)
+        } else {
+            fileError(
+                "Poora nahi mita ($count mite, " +
+                    "$failed bache) — anumati jaancho."
+            ).put("deleted", count)
+        }
+    }
+
+    /**
+     * APK install: system installer khulta hai,
+     * aakhri tap user ka hi hoga — Android bina
+     * tap install nahi deta, jawab imaandar hai.
+     * Anumati (unknown apps) na ho toh wahi
+     * settings khul jati hai.
+     */
+    private fun fileInstall(
+        context: Context,
+        target: File
+    ): JSONObject {
+        if (!target.isFile ||
+            !target.name.endsWith(".apk", true)
+        ) {
+            return fileError("APK file nahi mili.")
+        }
+        val canInstall = try {
+            Build.VERSION.SDK_INT < 26 ||
+                context.packageManager
+                    .canRequestPackageInstalls()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!canInstall) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings
+                            .ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse(
+                            "package:" + context.packageName
+                        )
+                    ).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                )
+            } catch (ignored: Throwable) {
+            }
+            return fileError(
+                "Install anumati band hai — settings " +
+                    "khol di hai, Jenna ko anumati " +
+                    "dekar phir bolo."
+            ).put("needs_user_tap", true)
+        }
+        return try {
+            // Installer ko sirf cache/install ki copy
+            // milegi (ApkProvider, read-only).
+            val dir = File(context.cacheDir, "install")
+            dir.mkdirs()
+            val copy = File(dir, target.name)
+            target.inputStream().use { input ->
+                copy.outputStream().use { input.copyTo(it) }
+            }
+            val uri = Uri.parse(
+                "content://" + context.packageName +
+                    ".apk/" + Uri.encode(copy.name)
+            )
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(
+                        uri,
+                        "application/vnd.android" +
+                            ".package-archive"
+                    )
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+            )
+            JSONObject().put("ok", true)
+                .put("path", target.absolutePath)
+                .put("needs_user_tap", true)
+                .put(
+                    "note",
+                    "Installer khul gaya — Install " +
+                        "dabana user ka kaam hai."
+                )
+        } catch (ignored: Throwable) {
+            fileError("Installer nahi khula.")
+        }
+    }
+
+    @Volatile
+    private var updateState: String = "idle"
+
+    /**
+     * Jenna update: GitHub latest release ka APK
+     * peeche Download/Jenna-update.apk me utarta
+     * hai; haalat update_status se, fir install
+     * action se installer (user tap). Download
+     * lamba hai isliye maang turant laut ti hai.
+     */
+    private fun startUpdate(context: Context): JSONObject {
+        synchronized(this) {
+            if (updateState == "downloading") {
+                return JSONObject().put("ok", true)
+                    .put("state", updateState)
+                    .put("note", "Update pehle se utar raha hai.")
+            }
+            updateState = "downloading"
+        }
+        val app = context.applicationContext
+        Thread {
+            try {
+                val api = java.net.URL(
+                    "https://api.github.com/repos/" +
+                        "radhesolanki319-pixel/" +
+                        "original-assistant-app/" +
+                        "releases/latest"
+                )
+                val conn = api.openConnection()
+                    as java.net.HttpURLConnection
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 30_000
+                conn.setRequestProperty(
+                    "Accept", "application/vnd.github+json"
+                )
+                conn.setRequestProperty(
+                    "User-Agent", "JennaDoor/1.0"
+                )
+                val body = conn.inputStream.use {
+                    String(it.readBytes(), StandardCharsets.UTF_8)
+                }
+                val assets = JSONObject(body)
+                    .optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i)
+                            ?: continue
+                        if (a.optString("name")
+                                .endsWith(".apk", true)
+                        ) {
+                            apkUrl = a.optString(
+                                "browser_download_url"
+                            )
+                            break
+                        }
+                    }
+                }
+                if (!apkUrl.startsWith("https://")) {
+                    updateState = "failed:no-apk"
+                    return@Thread
+                }
+                val dest = File(
+                    Environment
+                        .getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS
+                        ),
+                    "Jenna-update.apk"
+                )
+                dest.parentFile?.mkdirs()
+                val tmp = File(
+                    dest.parentFile, "Jenna-update.apk.tmp"
+                )
+                val dl = java.net.URL(apkUrl)
+                    .openConnection()
+                    as java.net.HttpURLConnection
+                dl.connectTimeout = 15_000
+                dl.readTimeout = 60_000
+                dl.setRequestProperty(
+                    "User-Agent", "JennaDoor/1.0"
+                )
+                dl.inputStream.use { input ->
+                    tmp.outputStream().use { out ->
+                        input.copyTo(out)
+                    }
+                }
+                if (tmp.length() < 100_000L) {
+                    tmp.delete()
+                    updateState = "failed:small"
+                    return@Thread
+                }
+                if (dest.exists()) dest.delete()
+                updateState = if (tmp.renameTo(dest)) {
+                    "ready:" + dest.absolutePath
+                } else {
+                    "failed:rename"
+                }
+            } catch (ignored: Throwable) {
+                updateState = "failed:network"
+            }
+        }.apply { isDaemon = true }.start()
+        return JSONObject().put("ok", true)
+            .put("state", "downloading")
+            .put(
+                "note",
+                "Naya APK peeche utar raha hai — " +
+                    "update_status se dekho, taiyaar " +
+                    "ho toh install bolo."
+            )
+    }
+
+    private fun updateStatus(context: Context): JSONObject {
+        val dest = File(
+            Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS
+            ),
+            "Jenna-update.apk"
+        )
+        return JSONObject().put("ok", true)
+            .put("state", updateState)
+            .put("apk_path", dest.absolutePath)
+            .put(
+                "apk_size",
+                if (dest.isFile) dest.length() else 0L
+            )
+            .put("needs_user_tap", true)
     }
 
     /** Jenna ko message bhejo, jawab lo — Muse kaam karwaye. */
@@ -2382,6 +2920,9 @@ object MuseDoorServer {
     )
     private const val MAX_BODY = 200_000L
     private const val MAX_FILE_BYTES = 200_000L
+    // Ek tukda: relay body 200KB hai, base64 phula
+    // kar bhi andar rahe.
+    private const val MAX_CHUNK_BYTES = 120_000
     private val slots = java.util.concurrent.Semaphore(16)
     // Pre-auth (chaabi jaanch se pehle) per-IP ginati.
     private val preAuthByIp = mutableMapOf<String, Int>()
