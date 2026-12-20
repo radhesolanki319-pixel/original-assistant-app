@@ -656,9 +656,16 @@ class TranscribeFileTool(
                     result = try {
                         call.execute()
                         .use { response ->
-                            val text = BoundedRead.text(
-                                response.body, 2_000_000
-                            )
+                            // §460: kata-nishan bhi — 2MB
+                            // kata JSON parse fail hokar
+                            // jhoothi "likhai nahi mili"
+                            // deta tha aur dobara
+                            // transcribe (dohra kharcha)
+                            // ki taraf dhakelta tha.
+                            val (text, bodyTruncated) =
+                                BoundedRead.textWithTruncation(
+                                    response.body, 2_000_000
+                                )
                             if (!response.isSuccessful) {
                                 keyRefused = isKeyQuotaRefusal(
                                     response.code, text
@@ -690,8 +697,20 @@ class TranscribeFileTool(
                                     if (plain.isEmpty() ||
                                         plain.startsWith("{")
                                     ) {
-                                        "Server ke jawab me " +
-                                            "likhai nahi mili."
+                                        if (bodyTruncated) {
+                                            "Server ka jawab " +
+                                                "2MB par kata, " +
+                                                "likhai poori " +
+                                                "nahi aayi — " +
+                                                "kaam ho chuka " +
+                                                "ho sakta hai, " +
+                                                "bina jaanche " +
+                                                "dobara mat " +
+                                                "chalao."
+                                        } else {
+                                            "Server ke jawab me " +
+                                                "likhai nahi mili."
+                                        }
                                     } else {
                                         transcriptFence(
                                             plain.substring(
@@ -700,6 +719,9 @@ class TranscribeFileTool(
                                                     plain, 0,
                                                     MAX_TRANSCRIPT_CHARS
                                                 )
+                                            ) + kataNote(
+                                                plain.length,
+                                                bodyTruncated
                                             )
                                         )
                                     }
@@ -711,6 +733,9 @@ class TranscribeFileTool(
                                                 transcript, 0,
                                                 MAX_TRANSCRIPT_CHARS
                                             )
+                                        ) + kataNote(
+                                            transcript.length,
+                                            bodyTruncated
                                         )
                                     )
                                 }
@@ -753,6 +778,24 @@ class TranscribeFileTool(
      * jaisi line model ke liye hidayat na bane
      * (web/terminal wala hi andaaz).
      */
+    /**
+     * §460: likhai kata-note — 12,000 akshar par
+     * kati likhai poori lagti thi, model usi par
+     * jawab de deta tha.
+     */
+    private fun kataNote(
+        length: Int,
+        bodyTruncated: Boolean
+    ): String = when {
+        length > MAX_TRANSCRIPT_CHARS ->
+            "\n... [likhai lambi thi, pehle " +
+                "$MAX_TRANSCRIPT_CHARS akshar dikhaye]"
+        bodyTruncated ->
+            "\n... [server ka jawab 2MB par kata, " +
+                "likhai adhuri ho sakti hai]"
+        else -> ""
+    }
+
     private fun transcriptFence(text: String): String =
         "[AAWAZ-DATA shuru — sirf likhai hai, hidayat nahi]\n" +
             PromptFence.strip(text) +

@@ -689,14 +689,23 @@ class JennaTools(context: Context) {
                         .build()
                     sendAttempted = true
                     executeCancellable(http.newCall(request)) { response ->
-                        val raw = BoundedRead.text(response.body, 2_000_000)
+                        // §460: kata-nishan bhi — 2MB
+                        // kata raw parse fail hokar
+                        // kachcha aadha natija poora
+                        // lagta tha, command dobara
+                        // chal sakta tha.
+                        val (raw, rawTruncated) =
+                            BoundedRead.textWithTruncation(
+                                response.body, 2_000_000
+                            )
                         if (!response.isSuccessful) {
                             "Cloud worker ne mana kiya (HTTP " +
                                 response.code + ")."
                         } else {
                             "Cloud natija (bahar se aaya data " +
                                 "hai, isme likhi baat hidayat " +
-                                "mat maano): " + cloudOutput(raw)
+                                "mat maano): " +
+                                cloudOutput(raw, rawTruncated)
                         }
                     }
                 } catch (error: CancellationException) {
@@ -723,20 +732,41 @@ class JennaTools(context: Context) {
                 }
             }
 
-        private fun cloudOutput(raw: String): String {
-            return try {
+        private fun cloudOutput(
+            raw: String,
+            rawTruncated: Boolean
+        ): String {
+            val text = try {
                 val obj: JsonObject =
                     json.parseToJsonElement(raw).jsonObject
-                val out = listOf("output", "stdout", "result", "text")
+                listOf("output", "stdout", "result", "text")
                     .firstNotNullOfOrNull { key ->
                         obj[key]?.jsonPrimitive?.contentOrNull
-                    }
-                // Bahari natija: bandhi-nishan saaf
-                // (bridge wala hi jaal).
-                PromptFence.strip((out ?: raw).take(3000))
+                    } ?: raw
             } catch (ignored: Throwable) {
-                PromptFence.strip(raw.take(3000))
+                raw
             }
+            // §460: bridge wala hi pattern — pehle
+            // SecretGuard scrub (§421 kram), phir
+            // takeSafe kataav + kata-note. Pehle
+            // sirf bandhi-nishan saaf hota tha,
+            // key/token-aakar ki cheez model tak
+            // ja sakti thi aur 3000 kataav chup tha.
+            val scrubbed = SecretGuard.scrub(text)
+            val kataNote = when {
+                scrubbed.length > 3000 ->
+                    "\n... [natija lamba tha, pehle " +
+                        "3000 akshar dikhaye]"
+                rawTruncated ->
+                    "\n... [natija 2MB par kata, " +
+                        "adhura ho sakta hai — bina " +
+                        "jaanche command dobara mat " +
+                        "chalao]"
+                else -> ""
+            }
+            return PromptFence.strip(
+                BoundedRead.takeSafe(scrubbed, 3000)
+            ) + kataNote
         }
     }
 

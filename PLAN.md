@@ -24568,3 +24568,59 @@ jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §460 Audit jaal 4 (2026-12-20 shaam)
+
+Relay 1 + Android 3 jaal band, design/boli/persona achhuta:
+- **Relay kul writable budget:** per-socket 1MB
+  cap tha par global counter nahi — 128 paired
+  socket kai-IP slow-reader farm se ~128MB tak
+  buffer jama kar sakte the. Ab forward dabav
+  par (dst 256KB paar) kul jod jaancha jata hai,
+  40MB paar ho toh woh pair band; asal SSH
+  kuch hi pair, use chhoota nahi. Idle pong/
+  keepalive ping chhote aur rate-bandhe hain,
+  budget se bahar waisi hi.
+- **WebTools kata-note:** 2MB body kata par
+  kata-nishan hi nahi tha — bada HTML kata toh
+  chhota/khaali text poora page lagta tha, khoj
+  me aadhe natije poore. Ab get() truncated
+  flag deta hai (ek byte parakh), fetch/khoj
+  dono me kata-note har haal me.
+- **Transcribe kata-note:** 12,000 akshar kati
+  likhai poori lagti thi; 2MB kata JSON jhoothi
+  "likhai nahi mili" dekar dobara transcribe
+  (dohra kharcha) ki taraf dhakelta tha. Ab
+  textWithTruncation + fence me kata-note,
+  kata par imaandar wajah + dobara-na-chalao.
+- **cloud_run scrub:** cloudOutput me
+  SecretGuard scrub hi nahi tha (bridge raaste
+  par tha), 3000 kataav chup tha, 2MB kata raw
+  aadha natija poora lagta tha. Ab bridge wala
+  pattern: scrub-pehle, takeSafe + kata-note,
+  raw kata par dobara-na-chalao note.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1499
+class, sirf purani warning. Relay node --check
+saaf; smoke 4/4 pass (healthz, pair forward
+dono taraf, 200KB frame). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§460 agle ek-saath
+build me jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta
+(phone test), acked waiter-global, pong
+data-kataar peeche, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

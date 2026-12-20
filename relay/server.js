@@ -3859,6 +3859,25 @@ function termuxPairedIpCount(ip) {
     if (s._termuxIp === ip) n++;
   return n;
 }
+// §460: kul writable budget — per-socket 1MB cap
+// tha par koi global counter nahi; 128 paired
+// socket kai-IP slow-reader farm se ~128MB tak
+// buffer jama kar sakte the (Render free ~512MB,
+// baaki kamre/bridge ke saath OOM kinara). Ab
+// forward dabav par (dst 256KB paar) kul jod
+// jaancha jata hai; 40MB paar ho toh woh pair
+// band — asal SSH kuch hi pair, har ek 512KB
+// pause-seema ke neeche rehta hai, use chhoota
+// nahi. Har frame par 128 socket gin-na mehenga
+// tha, isliye jaanch sirf dabav par; overshoot
+// ek frame per socket se bandha hai.
+const TERMUX_WRITABLE_BUDGET = 40 * 1024 * 1024;
+function termuxWritableTotal() {
+  let n = 0;
+  for (const s of termuxPaired)
+    n += s.writableLength || 0;
+  return n;
+}
 // Per-IP seema (§384): upgrade par token ki asal
 // jaanch nahi hoti (kamra hash se banta hai), isliye
 // bina per-IP cap ek hamlaawar 64 nakli token se
@@ -4584,6 +4603,15 @@ server.on("upgrade", (req, socket, head) => {
             // jud jata tha (per-dst ~1.31MB).
             if (dst.writableLength + d.length + 10 >
                 1_048_576) {
+              src.destroy(); dst.destroy(); return;
+            }
+            // §460: kul writable budget (upar
+            // termuxWritableTotal) — dabav par hi
+            // gin-te hain taaki aam behte SSH par
+            // kharch na pade.
+            if (dst.writableLength > 262144 &&
+                termuxWritableTotal() >
+                  TERMUX_WRITABLE_BUDGET) {
               src.destroy(); dst.destroy(); return;
             }
             // §459: pause sirf asal bharav par —

@@ -268,9 +268,20 @@ class WebTools {
     // Teesra hissa content-type hai: saada text/JSON
     // page ko HTML samajh kar tag-kaatna uska asal
     // text kha jata tha ("a < b > c" jaisi line).
+    // §460: kata-nishan bhi — 2MB par kata page
+    // chhota/khaali text de toh bhi model ko pata
+    // chale peeche ka hissa aaya hi nahi, warna
+    // aadha page poora lagta tha.
+    private data class WebPage(
+        val code: Int,
+        val text: String,
+        val contentType: String,
+        val truncated: Boolean
+    )
+
     private suspend fun get(
         startUrl: String
-    ): Triple<Int, String, String> {
+    ): WebPage {
         var url = startUrl
         var hops = 0
         val job = currentCoroutineContext()[Job]
@@ -302,7 +313,7 @@ class WebTools {
                         val location = response.header("Location")
                             ?.trim().orEmpty()
                         if (location.isBlank()) {
-                            return Triple(response.code, "", "")
+                            return WebPage(response.code, "", "", false)
                         }
                         return@use try {
                             URI(url).resolve(location).toString()
@@ -313,8 +324,9 @@ class WebTools {
                     // Seema-band padhai: bada page poora memory
                     // me nahi aayega, pehle 2 MB hi padhte hain.
                     val body = response.body
-                        ?: return Triple(response.code, "", "")
+                        ?: return WebPage(response.code, "", "", false)
                     val out = ByteArrayOutputStream()
+                    var truncated = false
                     body.byteStream().use { input ->
                         val buffer = ByteArray(32 * 1024)
                         while (out.size() < MAX_BODY_BYTES) {
@@ -325,6 +337,12 @@ class WebTools {
                             )
                             out.write(buffer, 0, take)
                         }
+                        // §460: seema bhari ho toh ek
+                        // byte parakh kar pakka karo
+                        // peeche kuch bacha tha ya nahi
+                        // (BoundedRead wala hi pattern).
+                        truncated = out.size() >=
+                            MAX_BODY_BYTES && input.read() >= 0
                     }
                     // Server ki batayi encoding use karo —
                     // hamesha UTF-8 maan lene se dusri
@@ -336,12 +354,13 @@ class WebTools {
                     } catch (ignored: Throwable) {
                         Charsets.UTF_8
                     }
-                    return Triple(
+                    return WebPage(
                         response.code,
                         out.toString(charset.name()),
                         body.contentType()?.let {
                             it.type + "/" + it.subtype
-                        } ?: ""
+                        } ?: "",
+                        truncated
                     )
                 }
             } catch (error: IOException) {
@@ -438,23 +457,34 @@ class WebTools {
             }
             try {
                 val encoded = URLEncoder.encode(query, "UTF-8")
+                // §460: khoj page 2MB par kata ho toh
+                // aadhe natije poore na lagein.
+                var searchTruncated = false
                 var results = try {
-                    val (code, html) = get("https://html.duckduckgo.com/html/?q=$encoded")
-                    if (code in 200..299) parseSearchResults(html) else emptyList()
+                    val page = get("https://html.duckduckgo.com/html/?q=$encoded")
+                    searchTruncated = page.truncated
+                    if (page.code in 200..299) parseSearchResults(page.text) else emptyList()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (ignored: Throwable) {
                     emptyList()
                 }
                 if (results.isEmpty()) {
-                    val (code, html) = get("https://www.bing.com/search?q=$encoded")
-                    if (code !in 200..299) {
-                        return@withContext "Khoj fail hui (HTTP $code). Thodi der baad phir koshish karo."
+                    val page = get("https://www.bing.com/search?q=$encoded")
+                    searchTruncated = searchTruncated || page.truncated
+                    if (page.code !in 200..299) {
+                        return@withContext "Khoj fail hui (HTTP ${page.code}). Thodi der baad phir koshish karo."
                     }
-                    results = parseBingResults(html)
+                    results = parseBingResults(page.text)
+                }
+                val kataNote = if (searchTruncated) {
+                    "\n... [khoj page 2MB par kata, peeche ke natije nahi aaye]"
+                } else {
+                    ""
                 }
                 if (results.isEmpty()) {
-                    "Khoj par kuch nahi mila: ${PromptFence.strip(query)}"
+                    "Khoj par kuch nahi mila: ${PromptFence.strip(query)}" +
+                        kataNote
                 } else {
                     // §379: khoj natijon ke pate hi peeche
                     // fetch ho sakenge; iske baad dusri
@@ -474,6 +504,7 @@ class WebTools {
                                 append("   ").append(result.snippet).append('\n')
                             }
                         }
+                        append(kataNote)
                     }.trimEnd())
                 }
             } catch (error: CancellationException) {
@@ -556,7 +587,7 @@ class WebTools {
                 }
             }
             try {
-                val (code, html, contentType) = get(url)
+                val (code, html, contentType, bodyTruncated) = get(url)
                 if (code !in 200..299) {
                     return@withContext "Page nahi khula (HTTP $code): $shownUrl"
                 }
@@ -576,17 +607,28 @@ class WebTools {
                 if (scope != null && scope.background) {
                     scope.markPageSeen()
                 }
+                // §460: body 2MB par kata ho toh
+                // kata-note har haal me — text
+                // chhota/khaali ho tab bhi, warna
+                // aadha page poora lagta tha.
+                val kataNote = if (bodyTruncated) {
+                    "\n... [page 2MB par kata, peeche ka hissa nahi aaya]"
+                } else {
+                    ""
+                }
                 if (text.isBlank()) {
-                    "Page khula par padhne layak text nahi mila: $shownUrl"
+                    "Page khula par padhne layak text nahi mila: $shownUrl" +
+                        kataNote
                 } else if (text.length > MAX_FETCH_CHARS) {
                     webFence(
                         text.substring(
                             0, BoundedRead.chunkEnd(text, 0, MAX_FETCH_CHARS)
                         ) +
-                            "\n... [page lamba hai, pehle $MAX_FETCH_CHARS akshar dikhaye]"
+                            "\n... [page lamba hai, pehle $MAX_FETCH_CHARS akshar dikhaye]" +
+                            kataNote
                     )
                 } else {
-                    webFence(text)
+                    webFence(text + kataNote)
                 }
             } catch (error: CancellationException) {
                 throw error
