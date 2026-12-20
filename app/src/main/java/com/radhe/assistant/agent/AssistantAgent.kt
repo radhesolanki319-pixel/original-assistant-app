@@ -1482,6 +1482,12 @@ class AssistantAgent(
         // bhi apne andar nigal leta tha.
         var attemptBaseLength = 0
         var attemptBaseClean = ""
+        // §447: kataav-nishan bhi round-shuru wala.
+        // Pehle reset use hamesha false kar deta tha —
+        // pichle round me kata jawab (preamble seema
+        // par) nayi khaali/mood-only koshish ke baad
+        // bina kataav-note ke poora lagta tha.
+        var attemptBaseTruncated = false
         // Aakhir me adhura tag ("[mood:khu", "<thi") ho toh
         // woh hissa abhi bahar mat bhejo: pehle woh bulbule
         // me dikh jata tha, aur tag pura hone par saaf text
@@ -1654,7 +1660,7 @@ class AssistantAgent(
             moodPending = StringBuilder()
             moodResolved = false
             fullText.setLength(attemptBaseLength)
-            fullTextTruncated = false
+            fullTextTruncated = attemptBaseTruncated
             lastCleanSent = attemptBaseClean
             // Kata adrishya hissa batch hisaab me bhi
             // gaya — agli koshish ka batch taaza.
@@ -1697,6 +1703,7 @@ class AssistantAgent(
             moodResolved = false
             attemptBaseLength = fullText.length
             attemptBaseClean = lastCleanSent
+            attemptBaseTruncated = fullTextTruncated
             val result = try {
                 streamWithBackupKey(
                     snap, messages, roundToolSpecs, onStatus,
@@ -1856,7 +1863,7 @@ class AssistantAgent(
                 // sirf round ke hisse ka, pehle round ki
                 // preamble aur uska dikha roop bacha rahe.
                 fullText.setLength(attemptBaseLength)
-                fullTextTruncated = false
+                fullTextTruncated = attemptBaseTruncated
                 lastCleanSent = attemptBaseClean
                 pendingSinceClean = 0
                 lastCleanAtMs = System.currentTimeMillis()

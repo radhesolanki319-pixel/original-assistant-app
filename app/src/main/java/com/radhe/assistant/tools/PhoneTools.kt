@@ -49,7 +49,12 @@ class SetAlarmTool(private val context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val hour = ToolArgs.long(args, "hour", -1)
         val minute = ToolArgs.long(args, "minute", -1)
-        val message = ToolArgs.string(args, "message")
+        // §447: saaf (trim) roop hi dabbe me — pehle
+        // kachcha naam jata tha, lakhon space ke peeche
+        // asal naam chhup jata tha aur dabba bina-seema
+        // phoolta tha (timer wala hi niyam). run() bhi
+        // trim karke hi lagata hai.
+        val message = ToolArgs.string(args, "message").trim()
         // Naam seema (100) se bada ho toh run() mana karta
         // hai — dabbe me poora lakhon-akshar naam nahi.
         return "Alarm lagana hai: %02d:%02d".format(hour, minute) +
@@ -60,11 +65,11 @@ class SetAlarmTool(private val context: Context) : Tool {
                 ""
             } +
             when {
-                message.isBlank() -> ""
-                message.trim().length > 100 ->
+                message.isEmpty() -> ""
+                message.length > 100 ->
                     " (naam seema 100 akshar se bada hai — " +
                         "haan par bhi nahi lagega: " +
-                        message.trim().take(100) + "…)"
+                        message.take(100) + "…)"
                 else -> " ($message)"
             }
     }

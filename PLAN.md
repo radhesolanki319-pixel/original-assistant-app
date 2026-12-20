@@ -23683,3 +23683,72 @@ sticker proof, Jenna brain key/Google
 login, LAN door faisla, §426 background-
 music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §447 Audit jaal 5 (2026-12-20 subah, 10:33 run)
+
+Android 5 jaal band (§446 ke runner-up),
+design/boli/persona achhuta, naya UI text
+nahi:
+- **fullText kataav reset:** resetForAttempt
+  aur khaali-jawab retry kataav-nishan hamesha
+  false kar dete the — pichle round ka kata
+  jawab nayi khaali/mood-only koshish ke baad
+  bina kataav-note ke poora lagta tha. Ab
+  nishan round-shuru wala (attemptBase) bachta
+  hai, dono reset wahi lautate hain.
+- **Alarm/todo dabbe bina-seema text:** alarm
+  dabbe me kachcha naam jata tha, lakhon space
+  ke peeche asal naam chhup jata tha — ab trim
+  roop (timer wala niyam). todo_add dabba
+  take(300) bina kataav-note ke tha (haan par
+  run mana karta tha), todo_done me kaam-text/
+  id bina seema tha — ab dono dialogShown se
+  (300/64, kataav-note samet).
+- **Active-session commit false nigla:**
+  chunav ke paanchon commit() ka natija nigla
+  jata tha — memory me naya chunav, restart par
+  purani baatcheet, switchTo jhoothi haan. Ab
+  writeActiveSession jaanch kar fail par memory
+  purani haalat par (§445 wala niyam);
+  switchTo/newSession/duplicate fail par
+  imaandar false/null, currentSessionId jawab
+  nahi rokta.
+- **Cron schedule main-thread 500ms:** Jobs
+  toggle main thread se schedule bulata tha,
+  haalat-jaanch 500ms tak screen atkati thi.
+  Ab toggle likhai+schedule peeche ke thread
+  par (natija/status wahi), aur workStates
+  main thread par intezaar hi nahi karta —
+  null par fail-safe APPEND, chalta turn
+  kabhi nahi katega.
+- **Anthropic/Gemini usage Int overflow:**
+  cache jod, input+cache aur candidates+
+  thoughts jod Int.MAX ke paas lapet kar
+  negative ho jata tha, ginati hisaab se gir
+  jati thi. Ab teeno jod hadd par atakte hain
+  (UsageLedger wala niyam).
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1484 class.
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§447 agle ek-saath
+build me jayenge.
+Bache jaal: asal-aakar kai-IP farm,
+poll-credit 15s phone jaanch, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive
+resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-
+POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive,
+sticker proof, Jenna brain key/Google
+login, LAN door faisla, §426 background-
+music phone proof.
+'Sab chalta hai' proof se pehle nahi.

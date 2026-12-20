@@ -1560,9 +1560,18 @@ class AnthropicClient : ModelClient {
         if (usage == null) return cacheSoFar
         fun count(name: String): Int? =
             usageInt(usage[name])?.takeIf { it >= 0 }
-        val cache = (count("cache_creation_input_tokens")
-            ?: 0) + (count("cache_read_input_tokens")
-            ?: 0)
+        // §447: jod hadd par atke, lapte nahi —
+        // banayi/proxy ginati Int.MAX ke paas ho toh
+        // cache/prompt jod negative hokar hisaab se
+        // gir jata tha (UsageLedger wala hi niyam).
+        fun satAdd(a: Int, b: Int): Int =
+            (a.toLong() + b.toLong())
+                .coerceIn(0L, Int.MAX_VALUE.toLong())
+                .toInt()
+        val cache = satAdd(
+            count("cache_creation_input_tokens") ?: 0,
+            count("cache_read_input_tokens") ?: 0
+        )
         val cacheTokens =
             if (cache > 0) cache else cacheSoFar
         val input = count("input_tokens")
@@ -1570,7 +1579,7 @@ class AnthropicClient : ModelClient {
             (cache > 0 && ledger.promptTokens == null)
         ) {
             ledger.promptTokens =
-                (input ?: 0) + cacheTokens
+                satAdd(input ?: 0, cacheTokens)
         }
         count("output_tokens")?.let {
             ledger.completionTokens = it

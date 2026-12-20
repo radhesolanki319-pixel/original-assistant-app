@@ -211,10 +211,15 @@ class TodoAddTool(context: Context) : Tool {
     // nahi khulta tha.
     override val backgroundAllowed = false
     override fun approvalSummary(argsJson: String): String {
+        // §447: dialogShown se — pehle take(300) bina
+        // kataav-note ke tha, seema se bada kaam dabbe
+        // me kata dikhta aur haan par run() mana kar
+        // deta tha; newline nakli kataar bhi banata tha.
         val text = ToolArgs.string(
             ToolArgs.parse(argsJson), "text"
-        ).trim().take(300)
-        return "Kaam ki suchi me jodu?\n$text"
+        )
+        return "Kaam ki suchi me jodu?\n" +
+            dialogShown(text, 300)
     }
     override val name = "todo_add"
     override val description =
@@ -330,8 +335,16 @@ class TodoDoneTool(context: Context) : Tool {
         // dikhte, andhi haan hoti thi.
         val id = ToolArgs.string(ToolArgs.parse(argsJson), "id").trim()
         val text = try { store.find(id) } catch (ignored: Throwable) { null }
+        // §447: kaam-text/id seema-band (todo_delete
+        // wala hi niyam) — restore file ka bada text
+        // ya lambi id dabba bina-seema phula deti thi.
         return "Suchi ke kaam par pura nishan lagau?\n\n" +
-            (text ?: "(id $id wala kaam suchi me nahi mila)")
+            if (text != null) {
+                dialogShown(text, 300)
+            } else {
+                "(id ${dialogShown(id, 64)} wala kaam " +
+                    "suchi me nahi mila)"
+            }
     }
     override val name = "todo_done"
     override val description = "Suchi ke kaam ko pura (done) nishan lagao, id se."

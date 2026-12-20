@@ -1107,8 +1107,15 @@ class GeminiClient(
             usage["thoughtsTokenCount"]
         )?.takeIf { it >= 0 } ?: 0
         if (candidates != null || thoughts > 0) {
+            // §447: jod hadd par atke, lapte nahi —
+            // banayi/proxy ginati Int.MAX ke paas ho
+            // toh jod negative hokar hisaab se gir
+            // jata tha (UsageLedger wala hi niyam).
             ledger.completionTokens =
-                (candidates ?: 0) + thoughts
+                ((candidates ?: 0).toLong() +
+                    thoughts.toLong())
+                    .coerceIn(0L, Int.MAX_VALUE.toLong())
+                    .toInt()
         }
         usageInt(usage["totalTokenCount"])
             ?.takeIf { it >= 0 }

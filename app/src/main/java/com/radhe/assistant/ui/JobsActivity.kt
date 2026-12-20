@@ -713,60 +713,81 @@ class JobsActivity : Activity() {
                     setTextColor(Theme.textPrimary)
                     background = Theme.rounded(Theme.agentBubble, 20f)
                     setOnClickListener {
-                        try {
-                            // Badlav taaza haalat par, ek hi
-                            // taale me: purani screen-copy se
-                            // hata hua kaam wapas nahi aayega,
-                            // aur likhai fail ho toh alarm bhi
-                            // nahi badlega. Haalat button wali
-                            // hi lagegi, taaza haalat ka ulta
-                            // nahi.
-                            val updated = CronStore(this@JobsActivity)
-                                .updateIfPresent(job.id) { cur ->
-                                    cur.copy(
-                                        enabled = intendedEnabled,
-                                        nextRunAt = if (intendedEnabled &&
-                                            !cur.enabled &&
-                                            cur.nextRunAt <
-                                            System.currentTimeMillis()
-                                        ) {
-                                            System.currentTimeMillis() +
-                                                60_000L
-                                        } else {
-                                            cur.nextRunAt
-                                        }
+                        // §447: likhai + schedule peeche ke
+                        // thread par — schedule ki haalat-
+                        // jaanch 500ms tak ruk sakti hai,
+                        // main thread par screen atakti thi.
+                        // Natija/status wahi, sirf thread
+                        // badla. Do baar dab jaye toh bhi
+                        // haalat button wali hi lagegi
+                        // (ulta nahi), dohra nuksan nahi.
+                        val appContext =
+                            this@JobsActivity.applicationContext
+                        val jobId = job.id
+                        Thread {
+                            var status: String? = null
+                            try {
+                                // Badlav taaza haalat par, ek hi
+                                // taale me: purani screen-copy se
+                                // hata hua kaam wapas nahi aayega,
+                                // aur likhai fail ho toh alarm bhi
+                                // nahi badlega. Haalat button wali
+                                // hi lagegi, taaza haalat ka ulta
+                                // nahi.
+                                val updated = CronStore(appContext)
+                                    .updateIfPresent(jobId) { cur ->
+                                        cur.copy(
+                                            enabled = intendedEnabled,
+                                            nextRunAt = if (intendedEnabled &&
+                                                !cur.enabled &&
+                                                cur.nextRunAt <
+                                                System.currentTimeMillis()
+                                            ) {
+                                                System.currentTimeMillis() +
+                                                    60_000L
+                                            } else {
+                                                cur.nextRunAt
+                                            }
+                                        )
+                                    }
+                                if (updated == null) {
+                                    status =
+                                        "Badlav nahi likha gaya — phir koshish karo."
+                                } else if (updated.enabled) {
+                                    // Alarm lagna fail ho toh suchi
+                                    // "Agla: ..." dikha kar jhoothi
+                                    // haan nahi degi (§259 wala hi
+                                    // niyam, toggle par bacha tha).
+                                    if (!CronScheduler.schedule(
+                                            appContext, updated
+                                        )
+                                    ) {
+                                        status =
+                                            "Kaam chalu likha gaya, par " +
+                                            "alarm nahi laga — Jenna " +
+                                            "band karke phir kholo, ya " +
+                                            "band karke phir chalu karo."
+                                    }
+                                } else {
+                                    CronScheduler.cancel(
+                                        appContext, jobId
                                     )
                                 }
-                            if (updated == null) {
-                                statusView.text =
-                                    "Badlav nahi likha gaya — phir koshish karo."
-                                refresh()
-                                return@setOnClickListener
+                            } catch (error: Throwable) {
+                                status = "Badlav nahi hua: " +
+                                    CrashRecorder.cleanMessage(error.message)
+                                        .ifBlank { error.javaClass.simpleName }
                             }
-                            if (updated.enabled) {
-                                // Alarm lagna fail ho toh suchi
-                                // "Agla: ..." dikha kar jhoothi
-                                // haan nahi degi (§259 wala hi
-                                // niyam, toggle par bacha tha).
-                                if (!CronScheduler.schedule(
-                                        this@JobsActivity, updated
-                                    )
-                                ) {
-                                    statusView.text =
-                                        "Kaam chalu likha gaya, par " +
-                                        "alarm nahi laga — Jenna " +
-                                        "band karke phir kholo, ya " +
-                                        "band karke phir chalu karo."
+                            runOnUiThread {
+                                try {
+                                    if (status != null) {
+                                        statusView.text = status
+                                    }
+                                    refresh()
+                                } catch (ignored: Throwable) {
                                 }
-                            } else {
-                                CronScheduler.cancel(this@JobsActivity, job.id)
                             }
-                            refresh()
-                        } catch (error: Throwable) {
-                            statusView.text = "Badlav nahi hua: " +
-                                CrashRecorder.cleanMessage(error.message)
-                                    .ifBlank { error.javaClass.simpleName }
-                        }
+                        }.apply { isDaemon = true; start() }
                     }
                 })
                 row.addView(Button(this).apply {

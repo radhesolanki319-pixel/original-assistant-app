@@ -29,6 +29,50 @@ class SessionStore(context: Context) {
         .getSharedPreferences("assistant_sessions", Context.MODE_PRIVATE)
 
     /**
+     * §447: chunav pakki likhai se, commit() ka natija
+     * jaanch kar (SettingsStore §445 wala hi niyam).
+     * Pehle false nigla jata tha: memory me naya chunav
+     * dikhta, restart par purani baatcheet khul jati
+     * aur bulane wala jhoothi safalta bolta tha. Fail
+     * par memory purani haalat par wapas, natija false
+     * — bulane wala imaandar rahega. [id] null = chunav
+     * saaf karo.
+     */
+    private fun writeActiveSession(id: Long?): Boolean {
+        val had = prefs.contains(KEY_ACTIVE_SESSION)
+        val old = prefs.getLong(KEY_ACTIVE_SESSION, 0L)
+        // Wahi chunav pehle se pakka hai toh likhai
+        // ki zaroorat hi nahi (khaali session dobara
+        // use wala raasta).
+        if (id != null && had && old == id) return true
+        if (id == null && !had) return true
+        val ok = try {
+            val editor = prefs.edit()
+            if (id == null) {
+                editor.remove(KEY_ACTIVE_SESSION)
+            } else {
+                editor.putLong(KEY_ACTIVE_SESSION, id)
+            }
+            editor.commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+        if (!ok) {
+            try {
+                val editor = prefs.edit()
+                if (had) {
+                    editor.putLong(KEY_ACTIVE_SESSION, old)
+                } else {
+                    editor.remove(KEY_ACTIVE_SESSION)
+                }
+                editor.commit()
+            } catch (ignored: Throwable) {
+            }
+        }
+        return ok
+    }
+
+    /**
      * Chalu session: user ne jo chuna wahi; woh mit gaya ho ya
      * kabhi chuna hi na ho toh aakhri session, na ho toh naya.
      * Galti par null — jawab phir bhi aayega.
@@ -62,7 +106,11 @@ class SessionStore(context: Context) {
             // me ja sakti thi.
             val id = dao.latestSession()?.id
                 ?: dao.insertSession(SessionEntity())
-            prefs.edit().putLong(KEY_ACTIVE_SESSION, id).commit()
+            // Likhai fail ho toh bhi yahi session
+            // khulega (jawab rukega nahi); chunav
+            // memory me purana hi raha, agli baar
+            // wahi aakhri session phir milega.
+            writeActiveSession(id)
             id
         }
     }
@@ -89,9 +137,10 @@ class SessionStore(context: Context) {
             else dao.insertSession(SessionEntity())
         // commit: apply wala chunav process marne par
         // kho sakta tha, chat purani baatcheet par
-        // wapas chali jati thi.
-        prefs.edit().putLong(KEY_ACTIVE_SESSION, id).commit()
-        id
+        // wapas chali jati thi. §447: likhai fail ho
+        // toh null — nayi baatcheet chalu hui hi nahi,
+        // jhoothi pehchan nahi jayegi.
+        if (writeActiveSession(id)) id else null
         }
     }
 
@@ -109,9 +158,8 @@ class SessionStore(context: Context) {
             if (dao.sessionById(sessionId) == null) {
                 false
             } else {
-                prefs.edit()
-                    .putLong(KEY_ACTIVE_SESSION, sessionId).commit()
-                true
+                // §447: likhai fail = badlav nahi hua.
+                writeActiveSession(sessionId)
             }
             }
         } ?: false
@@ -128,7 +176,12 @@ class SessionStore(context: Context) {
             val removed =
                 dao.deleteSessionWithMessages(sessionId) > 0
             if (prefs.getLong(KEY_ACTIVE_SESSION, 0L) == sessionId) {
-                prefs.edit().remove(KEY_ACTIVE_SESSION).commit()
+                // Saaf likhai fail ho toh chunav miti
+                // pehchan par rehta hai — currentSessionId
+                // use pehchan kar aakhri session par
+                // le jata hai, jhooth yaha nahi banta
+                // (mitna DB ka sach hai, wahi lautega).
+                writeActiveSession(null)
             }
             removed
             }
@@ -334,9 +387,10 @@ class SessionStore(context: Context) {
             SessionEntity(title = title, createdAt = now, updatedAt = now),
             2_000
         ) ?: return@withLock null
-        prefs.edit()
-            .putLong(KEY_ACTIVE_SESSION, newId).commit()
-        newId
+        // §447: chunav likhai fail ho toh copy suchi
+        // me hai par chalu nahi hui — null imaandar
+        // hai, purani baatcheet hi chalu rahegi.
+        if (writeActiveSession(newId)) newId else null
         }
     }
 

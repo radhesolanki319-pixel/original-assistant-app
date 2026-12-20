@@ -986,14 +986,27 @@ object CronScheduler {
     private fun workStates(
         context: Context,
         id: String
-    ): Set<WorkInfo.State>? = try {
+    ): Set<WorkInfo.State>? {
+        // §447: main thread par 500ms intezaar nahi —
+        // screen atakti thi (Jobs toggle). Null =
+        // jaanch nahi hui, bulane wala fail-safe
+        // APPEND lega (chalta turn kabhi nahi katega);
+        // Jobs toggle ab peeche ke thread se bulata
+        // hai, waha asal jaanch waisi hi hoti hai.
+        if (Looper.myLooper() ==
+            Looper.getMainLooper()
+        ) {
+            return null
+        }
+        return try {
         WorkManager.getInstance(context.applicationContext)
             .getWorkInfosForUniqueWork(workName(id))
             .get(500L, TimeUnit.MILLISECONDS)
             .map { info -> info.state }
             .toSet()
-    } catch (ignored: Throwable) {
-        null
+        } catch (ignored: Throwable) {
+            null
+        }
     }
 
     /** Is id ka worker abhi chal raha hai ya kataar me
