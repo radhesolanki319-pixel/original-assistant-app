@@ -29,6 +29,7 @@ import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UrlShown
+import com.radhe.assistant.voice.WakeWordEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1021,6 +1022,8 @@ class RecordAudioTool(private val context: Context) : Tool {
         }
 
         var recorder: MediaRecorder? = null
+        var wakeDeadline = 0L
+        var wakePaused = false
         return try {
             recorder = if (Build.VERSION.SDK_INT >= 31) {
                 MediaRecorder(context)
@@ -1038,6 +1041,20 @@ class RecordAudioTool(private val context: Context) : Tool {
             recorder.setAudioSamplingRate(44_100)
             recorder.setAudioEncodingBitRate(128_000)
             recorder.setOutputFile(part.absolutePath)
+            // §453: wake-word sunna recording se pehle
+            // roko — pehle SpeechRecognizer aur
+            // MediaRecorder ek saath mic pakadte the,
+            // recording khaali/kharab ho sakti thi aur
+            // beech me wake phrase "Haan, bolo" ghusa
+            // deta tha. Chat-mic/TTS wala hi raasta;
+            // finally me deadline-pehchan ke saath
+            // resume, taaki saath wali chat-mic pause
+            // na mite.
+            wakeDeadline = WakeWordEngine.pauseFor(
+                (seconds + 2) * 1000L,
+                WakeWordEngine.PauseReason.MIC
+            )
+            wakePaused = true
             recorder.prepare()
             recorder.start()
             delay(seconds * 1000)
@@ -1092,6 +1109,17 @@ class RecordAudioTool(private val context: Context) : Tool {
             "Recording nahi hui: " +
                 PromptFence.strip(CrashRecorder.cleanMessage(error.message))
                     .ifBlank { error.javaClass.simpleName }
+        } finally {
+            if (wakePaused) {
+                try {
+                    WakeWordEngine.resume(
+                        WakeWordEngine.PauseReason.MIC,
+                        300L,
+                        onlyIfDeadline = wakeDeadline
+                    )
+                } catch (ignored: Throwable) {
+                }
+            }
         }
     }
 }

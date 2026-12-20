@@ -246,7 +246,25 @@ function rateAllow(times, ip, perIp, globalCap,
   // asal Jenna (90s se purana poll = aam maang)
   // pehla poll hi 429 kha kar kabhi sthapit ban
   // hi nahi pati thi. Kul seema sirf aam ginati par.
-  if ((times._counts.get(ip) || 0) >= perIp ||
+  // §453: overflow ginati suchi drain hone par
+  // bhool jati thi — taaza IP overflow me poori
+  // per-IP seema lekar, suchi 12000 ke neeche
+  // aate hi aam raaste se dusri poori seema le
+  // leta tha (poll 300->600/min). Zinda overflow
+  // ginati upar wali jaanch me bhi judti hai;
+  // mari entry yahi saaf.
+  let ovLive = 0;
+  if (times._overflow) {
+    const ov0 = times._overflow.get(ip);
+    if (ov0) {
+      if (now - ov0.at >= 60_000) {
+        times._overflow.delete(ip);
+      } else {
+        ovLive = ov0.n;
+      }
+    }
+  }
+  if ((times._counts.get(ip) || 0) + ovLive >= perIp ||
       (!exemptGlobal &&
         times._nonExempt >= globalCap)) {
     return false;
@@ -2455,6 +2473,23 @@ function pairCodeHash(code) {
   if (norm.length < 12 || norm.length > 16) return null;
   return crypto.createHash("sha256").update(norm).digest("hex");
 }
+// §453: register/cancel kul bucket (3000/min)
+// se sthapit Jenna bahar nahi thi — 100 IP x
+// 30/min flood asal register aur khaas taur par
+// cancel (revoke) ko 429 deta tha, band darwaze
+// ka code poori 10-minute umar claimable rehta
+// tha. Chaabi header me hai, isliye rate jaanch
+// se pehle sthapit pehchan (poll-itihaas wala
+// kamra ya safal-claim IP) mil sakti hai —
+// baaki darwazo wala hi niyam, per-IP seema
+// sab par waisi hi.
+function pairRateExempt(req) {
+  const room = roomPeekPure(req.headers.authorization);
+  if (room && pollHistoryEstablished(room, Date.now())) {
+    return true;
+  }
+  return pairClaimIpEstablished(clientIp(req));
+}
 async function handlePairRegister(req, res) {
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
   // Chaabi 128 akshar se lambi nahi — pairing entry
@@ -2464,7 +2499,7 @@ async function handlePairRegister(req, res) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   if (!rateAllow(pairRegisterTimes, clientIp(req),
-      30, 3000)) {
+      30, 3000, pairRateExempt(req))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -2591,7 +2626,7 @@ async function handlePairCancel(req, res) {
     return sendJson(res, 401, { ok: false, error: "Chaabi gayab hai." });
   }
   if (!rateAllow(pairRegisterTimes, clientIp(req),
-      30, 3000)) {
+      30, 3000, pairRateExempt(req))) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3222,14 +3257,28 @@ async function handleBridgeSendInner(req, res, room) {
   const truncated = cutText.length < text.length ||
     cutTopic.length <
       String(data.topic || "general").length;
+  // §453: dedupe compare kata text/topic par
+  // tha — pehle 8000 akshar (ya topic ke 80)
+  // ek jaise hon aur aage ka hissa alag ho toh
+  // deduped ok mil jata tha, alag poonchh
+  // chup-chaap kho jati thi. Poore text+topic
+  // ka hash andar rakho (pub me nahi jata) aur
+  // wahi compare karo; purane bina-hash message
+  // par kata compare hi bachta hai.
+  const fullHash = crypto.createHash("sha256")
+    .update(text).update("\0")
+    .update(String(data.topic || "general"))
+    .digest("hex");
   const existing = room.byId.get(key);
   if (existing) {
     // §445: topic bhi compare — pehle wahi
     // msg_id alag topic par deduped ok mil jata
     // tha, dusra message chup-chaap kho jata tha.
     if (existing.to !== to || existing.from !== from ||
-        existing.text !== cutText ||
-        existing.topic !== cutTopic) {
+        (existing.fullHash
+          ? existing.fullHash !== fullHash
+          : existing.text !== cutText ||
+            existing.topic !== cutTopic)) {
       return sendJson(res, 409, { ok: false,
         error: "Yeh msg_id pehle se alag message par hai." });
     }
@@ -3254,6 +3303,7 @@ async function handleBridgeSendInner(req, res, room) {
     // Andar ka nishan (pub me nahi jata): deduped
     // retry par truncated batane ko.
     truncated,
+    fullHash,
   };
   // §430: asal byte ginati — emoji/CJK text
   // .length se aadha gina jata tha, kul seema
@@ -3303,7 +3353,7 @@ async function handleBridgeSendInner(req, res, room) {
       retryable: true, msg_id: key,
       error: "Bridge bhara hai, message rakha nahi gaya. Wahi msg_id se phir bhejo." });
   }
-  const { storedAt, bytes, truncated: _trunc, ...pub } = msg;
+  const { storedAt, bytes, truncated: _trunc, fullHash: _fh, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, deduped: false, msg_id: key,
       truncated, message: pub });
@@ -3371,7 +3421,7 @@ function handleBridgeInbox(req, res, url) {
   }
   sendJson(res, 200, { ok: true,
     messages: msgs.map(
-      ({ storedAt, bytes, truncated, ...m }) => m) });
+      ({ storedAt, bytes, truncated, fullHash, ...m }) => m) });
   // §445: padha-nishan jawab flush hone ke baad
   // hi lagega — pehle jawab raaste me kat jaye
   // toh bhi message padha gin liya jata tha aur
@@ -3408,7 +3458,7 @@ function handleBridgeMessage(req, res, msgId) {
     return sendJson(res, 404,
       { ok: false, error: "Message nahi mila." });
   }
-  const { storedAt, bytes, truncated, ...pub } = msg;
+  const { storedAt, bytes, truncated, fullHash: _fh2, ...pub } = msg;
   return sendJson(res, 200,
     { ok: true, state: "done", message: pub });
 }
@@ -3735,6 +3785,15 @@ function wsDecode(socket, onData, onClose) {
   // loop ko CPU me nahi atka sakti.
   let pongTokens = 10_000;
   let pongAt = Date.now();
+  // §453: paired ping par koi budget nahi tha
+  // (idle ping ko §452 me mila, pong ko §426
+  // me) — nakli token se self-pair karke ek IP
+  // ke 8 socket 2000 ping/s each = 16000 pong
+  // write/s, byte bucket chhote frame par trip
+  // hi nahi hota tha. Asal phone ping 25s me
+  // ek hai; burst 100, bharav 10/s kahin upar.
+  let pingTokens = 100;
+  let pingAt = Date.now();
   // §409: byte-rate seema — frame-rate cap ke
   // baavjud max-size frame pump karke ek socket
   // ~512MB/s tak relay CPU/egress kha sakta tha
@@ -3863,6 +3922,14 @@ function wsDecode(socket, onData, onClose) {
         socket.destroy(); return onClose && onClose();
       }
       if (op === 9) {
+        const nowPing = Date.now();
+        pingTokens = Math.min(100,
+          pingTokens + (nowPing - pingAt) * 0.01);
+        pingAt = nowPing;
+        if (--pingTokens < 0) {
+          socket.destroy();
+          return onClose && onClose();
+        }
         // Pong par bhi wahi backpressure jaal jo
         // forward par hai: na-padhne wala ping
         // bhejta rahe toh pong bina seema buffer

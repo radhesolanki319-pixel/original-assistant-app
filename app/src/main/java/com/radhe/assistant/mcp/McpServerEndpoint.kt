@@ -15,6 +15,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -63,6 +64,37 @@ object McpServerEndpoint {
     )
     private val ungated = setOf("web_search", "web_fetch")
 
+    // §453: chalti tools/call ka job request-id se
+    // bandha hai taaki notifications/cancelled sirf
+    // wahi call roke. Pehle bina-id wala har message
+    // nigal jata tha — cancel notification bhi —
+    // aur call disconnect-watch ya 2-minute timeout
+    // tak chalti rehti thi, anumati dabba samet.
+    // initialize register hi nahi hota, isliye spec
+    // ka "initialize cancel mat karo" apne aap
+    // surakshit hai. Auth gateway par pehle ho chuka
+    // hota hai, nayi satah nahi banti.
+    private val inFlight =
+        ConcurrentHashMap<String, Job>()
+
+    private fun idKey(raw: Any?): String? = when (raw) {
+        is String -> raw.takeIf {
+            it.isNotEmpty() && it.length <= 128
+        }
+        is Number -> {
+            val d = raw.toDouble()
+            if (d.isFinite() &&
+                d == kotlin.math.floor(d) &&
+                kotlin.math.abs(d) < 9.0e15
+            ) {
+                d.toLong().toString()
+            } else {
+                raw.toString()
+            }
+        }
+        else -> null
+    }
+
     private fun exposed(context: Context): List<Tool> = try {
         AssistantApp.from(context).tools.all().filter { tool ->
             tool.name in allowed
@@ -93,7 +125,24 @@ object McpServerEndpoint {
         }
         val id = if (request.has("id")) request.opt("id") else null
         val method = request.optString("method")
-        if (id == null) return "" // notification — jawab nahi
+        if (id == null) {
+            // §453: cancel notification asal me lagegi
+            // — sirf wahi id wali call rukegi, ajnabi/
+            // puri id chup-chaap ignore (spec).
+            if (method == "notifications/cancelled") {
+                val key = idKey(
+                    request.optJSONObject("params")
+                        ?.opt("requestId")
+                )
+                if (key != null) {
+                    try {
+                        inFlight[key]?.cancel()
+                    } catch (ignored: Throwable) {
+                    }
+                }
+            }
+            return "" // notification — jawab nahi
+        }
         return try {
             when (method) {
                 "initialize" -> result(
@@ -116,7 +165,7 @@ object McpServerEndpoint {
                 "tools/call" -> result(
                     id, toolsCall(
                         context, request.optJSONObject("params"),
-                        stillValid, onCallJob
+                        stillValid, onCallJob, idKey(id)
                     )
                 )
                 else -> error(
@@ -179,7 +228,8 @@ object McpServerEndpoint {
         context: Context,
         params: JSONObject?,
         stillValid: (() -> Boolean)? = null,
-        onCallJob: ((Job?) -> Unit)? = null
+        onCallJob: ((Job?) -> Unit)? = null,
+        requestKey: String? = null
     ): JSONObject {
         val name = params?.optString("name").orEmpty()
         val tool = exposed(context).firstOrNull { it.name == name }
@@ -261,8 +311,20 @@ object McpServerEndpoint {
                 // rehti thi. Client pehle hi gaya ho toh
                 // bandhte hi cancel lag jata hai, tool shuru
                 // hi nahi hota.
+                val callJob = currentCoroutineContext()[Job]
+                // §453: cancel notification ke liye
+                // register (seema-band; dohra id ho toh
+                // taaza call bandhti hai, purani ka
+                // finally compare-remove se nayi ka
+                // registration nahi udayega).
+                if (requestKey != null && callJob != null &&
+                    (inFlight.size < 128 ||
+                        inFlight.containsKey(requestKey))
+                ) {
+                    inFlight[requestKey] = callJob
+                }
                 try {
-                    onCallJob?.invoke(currentCoroutineContext()[Job])
+                    onCallJob?.invoke(callJob)
                 } catch (ignored: Throwable) {
                 }
                 try {
@@ -404,6 +466,10 @@ object McpServerEndpoint {
                             CrashRecorder.cleanMessage(error.message)
                         ).ifBlank { error.javaClass.simpleName }) to true
                 } finally {
+                    // §453: apna registration hi hatao.
+                    if (requestKey != null && callJob != null) {
+                        inFlight.remove(requestKey, callJob)
+                    }
                     // Kaam khatm — rakhwala ab is job ko na
                     // roke (jawab likhte waqt kataav bekaar hai).
                     try {

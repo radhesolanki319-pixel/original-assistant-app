@@ -24081,3 +24081,75 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN
 door faisla, §426 background-music phone
 proof. 'Sab chalta hai' proof se pehle nahi.
+
+## §453 Do-agent audit jaal 7 (2026-12-20 dopahar, 13:33 run)
+
+Relay 4 + Android 3 jaal band, design/boli/persona achhuta:
+- **Paired termux ping flood:** paired ping par budget nahi
+  tha (idle ko §452, pong ko §426 me mila) — nakli token
+  self-pair karke ek IP ke 8 socket 2000 ping/s each =
+  16000 pong write/s, byte bucket chhote frame par trip
+  nahi hota tha. Ab ping token bucket (burst 100, 10/s
+  bharav; asal phone ping 25s me ek), paar = socket band.
+- **Pair register/cancel sthapit chhoot:** kul bucket
+  3000/min se sthapit Jenna bahar nahi thi — 100 IP flood
+  asal register aur khaas cancel (revoke) ko 429 deta tha,
+  band darwaze ka code poori 10-minute umar claimable
+  rehta tha. Ab chaabi header se rate jaanch se pehle
+  sthapit pehchan (poll-itihaas kamra / safal-claim IP),
+  per-IP seema waisi hi. Claim waisa hi (6000 global,
+  pehchan body ke andar hai).
+- **rateAllow overflow bhoolna:** overflow ginati suchi
+  drain hone par bhool jati thi — taaza IP overflow me
+  poori per-IP seema lekar aam raaste se dusri poori
+  seema le leta tha. Ab zinda overflow ginati upar wali
+  jaanch me bhi judti hai.
+- **Bridge dedupe kata compare:** pehle 8000 akshar (topic
+  80) ek jaise, aage alag ho toh deduped ok mil jata tha,
+  alag poonchh chup-chaap kho jati thi. Ab poore
+  text+topic ka hash andar (pub me nahi jata) compare
+  hota hai; alag poonchh = 409.
+- **MCP notifications/cancelled (server side):** bina-id
+  wala har message nigal jata tha, cancel bhi — chalti
+  tools/call disconnect/2-minute timeout tak chalti thi.
+  Ab request-id se job registry (seema 128, compare-remove),
+  cancel sirf wahi call rokta hai; initialize register
+  hi nahi hota. Client-side notification + enqueue/DNS
+  raasta bache jaal me.
+- **browser_close der wala post:** main thread 2s se zyada
+  vyast ho toh "band nahi hua" ke baad kataar wala post
+  browser band kar deta tha. Ab eval wala postState CAS
+  yaha bhi; seema/kataav par chhoda post band nahi karega.
+- **record_audio wake takraav:** wake-word sunna recording
+  se pehle rukta nahi tha — SpeechRecognizer +
+  MediaRecorder ek saath mic, recording kharab/khaali,
+  wake phrase beech me ghus sakta tha. Ab pauseFor(MIC)
+  pehle, finally me deadline-pehchan resume; band haalat
+  ke 0-deadline par atka mic-session nishan bhi saaf
+  (chalu chat-mic pause surakshit).
+
+Jaanch: saari 107 Kotlin file standalone kotlinc 1.9.20
+(JDK 21, android-34, .compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1490 class, sirf purani warning. Relay
+node --check saaf; smoke 8/8 pass (bridge kata-poonchh
+409, dedupe, fullHash pub me nahi, pair register/cancel).
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK nahi —
+§381–§453 agle ek-saath build me jayenge.
+Bache jaal: ChatGPT rotation shortcut persist-retry kadi
+(HIGH, audit §453), Anthropic pause onDelta 8M budget,
+Google login generation sajha, MCP client-side cancelled
++ plugin/MCP enqueue DNS (phone test), bridge inbox kul
+egress bucket, cron enqueue timeout-anath, per-call
+OkHttp download/skill-fetch; asal-aakar kai-IP farm,
+poll-credit 15s phone jaanch, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI), Drive
+resumable upload (phone test pehle), user-faisla wale
+(LAN HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker proof, Jenna
+brain key/Google login, LAN door faisla, §426
+background-music phone proof. 'Sab chalta hai' proof se
+pehle nahi.

@@ -378,9 +378,20 @@ object WakeWordEngine {
         val now = System.currentTimeMillis()
         synchronized(pauseLock) {
             val current = deadlineOf(reason)
-            if (onlyIfDeadline >= 0L &&
+            // §453: pauseFor band haalat me 0 lautata
+            // hai par mic-session nishan laga deta
+            // hai — onlyIfDeadline=0 par purani mari
+            // deadline se mismatch karke resume laut
+            // jata tha aur nishan atka rehta tha.
+            // 0 tabhi mile jab koi chalu (bhavishya
+            // wali) deadline na ho — saath wali
+            // chat-mic pause phir bhi surakshit.
+            if (onlyIfDeadline > 0L &&
                 current != onlyIfDeadline
             ) {
+                return
+            }
+            if (onlyIfDeadline == 0L && current > now) {
                 return
             }
             if (reason == PauseReason.MIC) {

@@ -728,7 +728,20 @@ object BrowserBridge {
     ): String {
         val view = webView() ?: return CLOSED_MSG
         val done = CompletableDeferred<Boolean>()
+        // §453: eval/goBack wala postState yaha bhi
+        // — main thread 2s se zyada vyast ho toh
+        // tool "band nahi hua" bol deta tha, phir
+        // kataar wala post chal kar browser band
+        // kar deta tha, chahe user fail sunkar form
+        // me wapas likh raha ho. Seema/kataav par
+        // chhoda hua post band nahi karega.
+        // 0 = kataar me, 1 = chala, 2 = chhoda gaya.
+        val postState =
+            java.util.concurrent.atomic.AtomicInteger(0)
         main.post {
+            if (!postState.compareAndSet(0, 1)) {
+                return@post
+            }
             try {
                 if (view.url.orEmpty() == expectedUrl) {
                     BrowserActivity.requestClose()
@@ -740,7 +753,13 @@ object BrowserBridge {
                 done.complete(false)
             }
         }
-        val ok = withTimeoutOrNull(2_000) { done.await() }
+        val ok = try {
+            withTimeoutOrNull(2_000) { done.await() }
+        } catch (error: CancellationException) {
+            postState.compareAndSet(0, 2)
+            throw error
+        }
+        if (ok == null) postState.compareAndSet(0, 2)
         return if (ok == true) {
             "Browser band karne ko kaha gaya."
         } else {
