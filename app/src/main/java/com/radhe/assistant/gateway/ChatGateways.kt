@@ -1023,6 +1023,12 @@ object DiscordGateway {
             // channel me bilkul nahi jayega.
             val owner = settings.discordOwnerId
             if (owner.isBlank()) return
+            // §461: channel private pakka na ho toh
+            // due() hi mat lo — bina bheje defer
+            // attempts jalata tha aur jawab ~5
+            // ghante me drop ho jata tha, asal me
+            // ek bhi send nahi hua hota tha.
+            if (channelPublic != false) return
             val guard =
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
@@ -1060,6 +1066,19 @@ object DiscordGateway {
                     ReplyOutbox.remove(
                         context, entry.id, entry.lease
                     )
+                } else if (remaining == entry.text &&
+                    channelPublic != false
+                ) {
+                    // §461: beech me channel public/
+                    // maloom-na-ho gaya, ek tukda bhi
+                    // nahi gaya — defer se attempts
+                    // mat jalao, lease chhod kar ruko.
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
+                    break
                 } else {
                     anyFailed = true
                     ReplyOutbox.defer(
@@ -1854,6 +1873,10 @@ object SlackGateway {
             // channel me bilkul nahi jayega.
             val owner = settings.slackOwnerId
             if (owner.isBlank()) return
+            // §461: Discord wala hi niyam — channel
+            // private pakka na ho toh due() nahi,
+            // bina bheje attempts nahi jalenge.
+            if (channelPublic != false) return
             val guard =
                 ReplyOutbox.guardOf(token, channel, owner)
             var anySent = false
@@ -1891,6 +1914,19 @@ object SlackGateway {
                     ReplyOutbox.remove(
                         context, entry.id, entry.lease
                     )
+                } else if (remaining == entry.text &&
+                    channelPublic != false
+                ) {
+                    // §461: beech me channel public/
+                    // maloom-na-ho gaya, ek tukda bhi
+                    // nahi gaya — defer se attempts
+                    // mat jalao, lease chhod kar ruko.
+                    dueEntries.drop(idx).forEach {
+                        ReplyOutbox.release(
+                            context, it.id, it.lease
+                        )
+                    }
+                    break
                 } else {
                     anyFailed = true
                     ReplyOutbox.defer(

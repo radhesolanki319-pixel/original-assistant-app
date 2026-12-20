@@ -24624,3 +24624,73 @@ jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §461 Do-agent audit jaal 8 (2026-12-20 shaam, 17:33 run)
+
+Android 4 + relay 4 jaal band, design/boli/persona achhuta:
+- **Drive backup symlink:** workspace/backups ya
+  tmp naam link ho toh zip link ke paar wali file
+  kaat deta tha. Ab checked-dir jaanch (link +
+  canonical), uniqueTmp, likhne se pehle dobara
+  jaanch, target link sirf link hata kar.
+- **Backup depth kataav:** 64+ gehra folder andar
+  ki filein chup-chaap chhodta tha aur adhura
+  backup "poora" bankar mirror/Drive kuchal deta
+  tha. Ab khaali-na-ho toh skipped+capSkipped —
+  jawab adhura, mirror/Drive ruka.
+- **Discord/Slack outbox attempts:** channel
+  private pakka na ho toh bina bheje defer
+  attempts jalata tha, jawab ~5 ghante me drop.
+  Ab private pakka na ho toh due() hi nahi;
+  beech me public ho jaye aur ek tukda bhi na
+  gaya ho toh lease release, defer nahi.
+- **Clipboard/browser-title scrub-kataav:**
+  kataav scrub se pehle tha, seema par phansa
+  rahasya tukda pehchan se bach jata tha. Ab
+  seema+1024 khidki scrub, phir asal seema
+  (§457 pattern).
+- **Relay pair idle:** §459 ping write Node ke
+  setTimeout ko taaza kar deta tha, 30-min
+  khaali-pair band kabhi hota hi nahi tha. Ab
+  pairLastDataAt sirf data frame par, pairPing
+  interval hi 30-min khaali pair band karta hai.
+- **Relay upgrade chhoot:** sthapit kamra zinda
+  ho toh tombstone nahi hota, asal SSH upgrade
+  kai-IP churn me 429 khata tha. Ab zinda
+  sthapit kamre ko bhi kul bucket chhoot.
+- **Relay dohra reply:** pehla 200 kata, wahi
+  reply dobara aaye toh store natije par bhi
+  410 milta tha. Ab milan par deduped 200,
+  alag body par 409.
+- **Relay nonce-bina claim:** code jal jata tha,
+  grace banta hi nahi tha, jawab katne par
+  chaabi kho jati. Ab bina nonce 400, code
+  zinda; asal client nonce bhejta hai.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1499
+class, sirf purani warning. Relay node --check
+saaf; smoke pass (healthz 200, register 200,
+bina-nonce claim 400, nonce claim 200, grace
+claim 200). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§461 agle ek-saath build me jayenge.
+Bache jaal: bridge natija chup kataav
+(JennaTools:508/423), MorningWorker save-fail
+retry, ProactiveMessages khabar-fail,
+walkSnapshotTree unbounded listFiles,
+plugin/MCP enqueue DNS raasta (phone test),
+acked waiter-global, pong data-kataar peeche,
+Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

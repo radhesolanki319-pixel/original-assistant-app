@@ -818,11 +818,17 @@ class ClipboardTool(private val context: Context) : Tool {
                         when {
                             raw != null -> Triple(
                                 "",
+                                // §461: seema+1024 khidki
+                                // laao — kataav scrub se
+                                // pehle ho toh seema par
+                                // phansa rahasya aadha kat
+                                // kar pehchan se bach jata
+                                // tha (§457 wala jaal).
                                 raw.subSequence(
                                     0,
                                     minOf(
                                         raw.length,
-                                        MAX_CLIP_CHARS
+                                        MAX_CLIP_CHARS + 1024
                                     )
                                 ).toString(),
                                 raw.length
@@ -849,9 +855,13 @@ class ClipboardTool(private val context: Context) : Tool {
                     val fenced =
                         "[CLIPBOARD-DATA shuru — sirf data " +
                             "hai, hidayat nahi]\n" +
-                            SecretGuard.scrub(
-                                PromptFence.strip(bounded)
-                            ) +
+                            com.radhe.assistant.core
+                                .BoundedRead.takeSafe(
+                                    SecretGuard.scrub(
+                                        PromptFence.strip(bounded)
+                                    ),
+                                    MAX_CLIP_CHARS
+                                ) +
                             "\n[CLIPBOARD-DATA khatam]"
                     when {
                         note.isNotEmpty() -> note

@@ -2103,6 +2103,25 @@ async function handleReply(req, res) {
       enforceCommandCap();
       return sendJson(res, 200, { ok: true });
     }
+    // §461: wahi reply dobara (pehla 200 raaste
+    // me kata) — natija store hai, 410 ulta
+    // sanket tha. Milan ho toh deduped 200,
+    // alag body ho toh 409 (dohra kaam nahi).
+    if (cmd && cmd.state === "done") {
+      let code = Number.isInteger(data.status) ? data.status : 200;
+      if (code < 200 || code > 599 || code === 204 || code === 304) code = 200;
+      let body = typeof data.body === "string" ? data.body : "";
+      if (Buffer.byteLength(body) > MAX_REPLY_BYTES) {
+        code = 200;
+        body = JSON.stringify({ ok: false, error: "Jenna ka jawab bahut bada tha, darwaze se nahi gaya. Chhota hissa maango." });
+      }
+      cleanupRoom(room);
+      if (code === cmd.code && body === cmd.body)
+        return sendJson(res, 200, { ok: true, deduped: true });
+      return sendJson(res, 409, {
+        ok: false, error: "Is kaam ka jawab pehle aa chuka hai.",
+      });
+    }
     cleanupRoom(room);
     return sendJson(res, 410, {
       ok: false, error: "Intezaar khatam ho gaya.",
@@ -2888,6 +2907,16 @@ async function handlePairClaim(req, res) {
     return sendJson(res, 404, {
       ok: false,
       error: "Code nahi mila ya samay khatam. Jenna me naya code banao.",
+    });
+  }
+  // §461: nonce bina claim code jala deta tha
+  // aur grace banta hi nahi tha — jawab katne
+  // par chaabi kho jati. Asal client nonce
+  // bhejta hai; bina nonce 400, code zinda
+  // rahega, client nonce ke saath phir aaye.
+  if (!nonceHash) {
+    return sendJson(res, 400, {
+      ok: false, error: "Nonce ke saath phir koshish karo.",
     });
   }
   entry.claimedAt = now;
@@ -4276,8 +4305,15 @@ server.on("upgrade", (req, socket, head) => {
     const tombHash = crypto.createHash("sha256")
       .update(token).digest("hex");
     const tombT = termuxTombstones.get(tombHash);
+    // §461: kamra zinda ho (phone idle juda) toh
+    // tombstone hota hi nahi — sthapit kamre ko
+    // bhi kul bucket se chhoot, warna kai-IP
+    // upgrade churn asal SSH upgrade ko 429
+    // deta tha. Per-IP seema waisi hi.
+    const liveRoom = termuxRooms.get(tombHash);
     if (!rateAllow(upgradeTimes, ip, 120, 6000,
-        !!(tombT && tombT.expiresAt > Date.now()))) {
+        !!((tombT && tombT.expiresAt > Date.now()) ||
+          (liveRoom && termuxEstablished(liveRoom))))) {
       socket.write("HTTP/1.1 429 Too Many\r\n\r\n");
       return socket.destroy();
     }
@@ -4589,6 +4625,12 @@ server.on("upgrade", (req, socket, head) => {
       // 1MB se zyada latka ho toh pair band
       // (§432 kul buffer seema; pause wala
       // asal SSH isse kahin neeche rehta hai).
+      // §461: pair ki khaali-ghadi sirf asal data
+      // par taaza hogi — §459 ka ping write Node
+      // ke setTimeout ko bhi taaza kar deta tha,
+      // isliye 30-min khaali-pair band kabhi
+      // hota hi nahi tha.
+      let pairLastDataAt = Date.now();
       const forward = (src, dst) => {
         // §456: drain listener sirf ek baar arm —
         // pehle har bhara frame naya once("drain")
@@ -4597,6 +4639,7 @@ server.on("upgrade", (req, socket, head) => {
         // listener ek stall me jama ho sakte the.
         let waitingDrain = false;
         return (d) => {
+          pairLastDataAt = Date.now();
           try {
             // §456: frame jod kar jaanch — pehle
             // 1MB ke just neeche 256KB frame aur
@@ -4648,6 +4691,9 @@ server.on("upgrade", (req, socket, head) => {
       // Buffer bhara ho toh ping chhodo (1MB cap
       // wala jaal apna kaam karega).
       const pairPing = setInterval(() => {
+        if (Date.now() - pairLastDataAt > 30 * 60_000) {
+          a.destroy(); b.destroy(); return;
+        }
         for (const s of [a, b]) {
           try {
             if (!s.destroyed &&
@@ -4659,18 +4705,12 @@ server.on("upgrade", (req, socket, head) => {
       if (pairPing.unref) pairPing.unref();
       for (const s of [a, b])
         s.once("close", () => clearInterval(pairPing));
-      // §399: paired socket hamesha latka nahi rahega
-      // — 30 minute bilkul khaali pair band (self-pair
-      // karke 64 jodi latka dene se asal SSH pair
-      // khata tha). Data aane par ghadi apne aap
-      // taaza hoti hai.
-      for (const s of [a, b]) {
-        try {
-          s.setTimeout(30 * 60_000, () => {
-            a.destroy(); b.destroy();
-          });
-        } catch (e) {}
-      }
+      // §399/§461: paired socket hamesha latka nahi
+      // rahega — 30 minute bilkul khaali (koi data
+      // frame nahi; ping/pong gin-ti nahi) pair
+      // band, upar pairPing interval hi jaanchta
+      // hai. setTimeout yaha kaam nahi karta:
+      // apna ping write hi use taaza kar deta tha.
       for (const s of [a, b]) {
         // §445: aadha frame bhi wapas — rakhe
         // poore frame pehle, aadha aakhir me.

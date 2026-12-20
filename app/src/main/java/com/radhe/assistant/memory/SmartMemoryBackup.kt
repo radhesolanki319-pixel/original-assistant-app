@@ -13,6 +13,7 @@ import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.SecretGuard
+import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.core.UrlGuard
 import com.radhe.assistant.core.UsageStore
 import com.radhe.assistant.cron.CronScheduler
@@ -505,10 +506,39 @@ object SmartMemoryBackup {
         return try {
         val filesDir = context.filesDir
         val filesDirCanonical = filesDir.canonicalFile
-        val backupsDir = File(filesDir, "workspace/backups")
+        // §461: Drive backup symlink darwaze se
+        // bahar likh sakta tha — workspace/backups
+        // ya tmp naam link ho toh zip link ke paar
+        // wali file kaat deta tha. BackupTools
+        // wala checked-dir niyam yaha bhi: link
+        // mile toh imaandar mana, purana achhuta.
+        val workspaceDir = File(filesDir, "workspace")
+        val backupsDir = File(workspaceDir, "backups")
+        if (StoreGuard.isSymlink(workspaceDir) ||
+            StoreGuard.isSymlink(backupsDir)
+        ) {
+            lastDriveBuildProblem =
+                "backup ki jagah link hai, isliye " +
+                    "backup nahi bana — purana cloud " +
+                    "backup achhuta hai"
+            return null
+        }
         backupsDir.mkdirs()
+        val expectedBackups = File(
+            filesDirCanonical, "workspace/backups"
+        ).path
+        if (StoreGuard.isSymlink(workspaceDir) ||
+            StoreGuard.isSymlink(backupsDir) ||
+            !backupsDir.isDirectory ||
+            backupsDir.canonicalPath != expectedBackups
+        ) {
+            lastDriveBuildProblem =
+                "backup ki jagah sahi nahi hai, " +
+                    "isliye backup nahi bana — purana " +
+                    "cloud backup achhuta hai"
+            return null
+        }
         val target = File(backupsDir, "jenna-drive-backup.zip")
-        val tmp = File(backupsDir, "jenna-drive-backup.zip.tmp")
         // Saare store-hisse ek hi pal ki tasveer me:
         // pehle saare taale (BackupTools wala pakka
         // kram) pakad kar har file ke bytes RAM me,
@@ -622,6 +652,28 @@ object SmartMemoryBackup {
         }
         val seen = snap?.seen ?: HashSet()
         val visitedDirs = HashSet<String>()
+        // Likhne se thik pehle dobara jaanch:
+        // snapshot ke dauran jagah link ban gayi
+        // ho toh zip link ke paar nahi jayega.
+        if (StoreGuard.isSymlink(workspaceDir) ||
+            StoreGuard.isSymlink(backupsDir)
+        ) {
+            lastDriveBuildProblem =
+                "backup ki jagah link hai, isliye " +
+                    "backup nahi bana — purana cloud " +
+                    "backup achhuta hai"
+            return null
+        }
+        // Tmp naam pakka khaali (uniqueTmp): pakke
+        // naam par padi link/file kat-ti nahi.
+        val tmp = WorkspaceFileLock.uniqueTmp(
+            backupsDir, "jenna-drive-backup.zip"
+        ) ?: run {
+            lastDriveBuildProblem =
+                "backup ki asthayi jagah nahi mili, " +
+                    "isliye backup nahi bana"
+            return null
+        }
         ZipOutputStream(tmp.outputStream().buffered()).use { zip ->
             val buffer = ByteArray(16 * 1024)
             if (snap != null) {
@@ -727,6 +779,10 @@ object SmartMemoryBackup {
         // Pehle target mita kar rename karne se beech
         // me crash par purani achhi zip bhi jati thi —
         // rename seedha upar likhta hai, wahi pehle.
+        // Target link ho toh sirf link hatao —
+        // copyTo(overwrite) link ke paar likh
+        // deta tha; delete link ko hi mitata hai.
+        if (StoreGuard.isSymlink(target)) target.delete()
         if (!tmp.renameTo(target)) {
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {

@@ -474,9 +474,20 @@ object BrowserBridge {
         }
         return "Browser me khula hai: " +
             PromptFence.strip(
-                SecretGuard.scrub(
-                    currentTitle.take(200).ifBlank { "(bina naam)" }
-                )
+                // §461: 200+1024 khidki scrub, phir
+                // 200 kato — kataav pehle ho toh
+                // seema par phansa rahasya tukda
+                // scrub se bach jata tha.
+                com.radhe.assistant.core.BoundedRead
+                    .takeSafe(
+                        SecretGuard.scrub(
+                            com.radhe.assistant.core
+                                .BoundedRead.takeSafe(
+                                    currentTitle, 200 + 1024
+                                )
+                        ),
+                        200
+                    ).ifBlank { "(bina naam)" }
             ) + " — " +
             // Raaste me magic/reset token ho sakta
             // hai — naam-scrub use nahi pakadta,

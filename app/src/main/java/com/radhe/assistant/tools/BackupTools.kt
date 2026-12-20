@@ -1576,6 +1576,31 @@ class BackupCreateTool(private val context: Context) : Tool {
                                     relDir.startsWith(
                                         "workspace/exports/"
                                     )
+                                // §461: depth seema par
+                                // andar ki filein chup-
+                                // chaap chhoot jati thi
+                                // aur adhura backup
+                                // "poora" bankar mirror/
+                                // Drive kuchal deta tha.
+                                // Khaali gehra folder
+                                // adhura nahi hai.
+                                if (!pruned && depth >= 64) {
+                                    val hasChild = try {
+                                        java.nio.file.Files
+                                            .newDirectoryStream(
+                                                file.toPath()
+                                            ).use { entries ->
+                                                entries.iterator()
+                                                    .hasNext()
+                                            }
+                                    } catch (ignored: Throwable) {
+                                        true
+                                    }
+                                    if (hasChild) {
+                                        skipped++
+                                        capSkipped++
+                                    }
+                                }
                                 if (!pruned && depth < 64 &&
                                     seenDirs.add(
                                         file.canonicalPath
