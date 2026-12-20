@@ -108,21 +108,116 @@ object MuseRelayClient {
     private val cancelledIds =
         java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    // §450: cancel khabar ki pakki raseed — relay
+    // ab raseed maangega, warna wahi cancel khabar
+    // har poll par dohrati rahegi (ya kho jayegi).
+    // Jo id asal me cancelledIds me record ho
+    // jayein, woh yaha pending-ack me rehti hain;
+    // agla poll unhe x-cancel-ack-ids header me
+    // bhejta hai. Ack pending se tabhi hatega jab
+    // woh poll asal me safal 200 jawab le aaye —
+    // network fail par ack bacha rahega, relay
+    // cancel dobara bhejega aur phone dobara ack
+    // karega (idempotent: cancelledIds map wahi
+    // hai, dohra nishan nuksan nahi karta).
+    // Seema-band: ginati cap + 10 minute umar,
+    // header hamesha seema me (neeche snapshot).
+    // Purana relay yeh header ignore kar dega,
+    // koi nuksan nahi.
+    private val pendingCancelAck =
+        LinkedHashMap<String, Long>()
+
     private fun noteCancelled(ids: org.json.JSONArray) {
         val now = System.currentTimeMillis()
         cancelledIds.entries.removeAll {
             now - it.value > 600_000L
         }
+        val recorded = LinkedHashSet<String>()
         for (i in 0 until ids.length()) {
             val id = ids.optString(i)
             if (id.isNotBlank() && id.length <= 200) {
                 cancelledIds[id] = now
+                recorded.add(id)
             }
         }
         while (cancelledIds.size > 256) {
             val oldest = cancelledIds.entries
                 .minByOrNull { it.value }?.key ?: break
             cancelledIds.remove(oldest)
+        }
+        // §450: sirf wahi id ack ke liye rakho jo
+        // seema-trim ke baad bhi asal me record
+        // hain — jo nishan laga hi nahi, uski
+        // raseed jhooth hogi aur relay cancel
+        // bhejna band kar dega.
+        synchronized(pendingCancelAck) {
+            prunePendingCancelAckLocked(now)
+            for (id in recorded) {
+                if (cancelledIds.containsKey(id)) {
+                    // Dobara aayi khabar par umar
+                    // taaza aur kataar me peeche —
+                    // purani entry pehle ack hogi.
+                    pendingCancelAck.remove(id)
+                    pendingCancelAck[id] = now
+                }
+            }
+            while (pendingCancelAck.size > 256) {
+                val oldest = pendingCancelAck.keys
+                    .firstOrNull() ?: break
+                pendingCancelAck.remove(oldest)
+            }
+        }
+    }
+
+    /** pendingCancelAck taale ke andar bulao. */
+    private fun prunePendingCancelAckLocked(now: Long) {
+        // Umar khatam ack gir jaye toh nuksan nahi:
+        // relay cancel khabar dobara bhejega aur
+        // phone use phir record karke ack karega.
+        pendingCancelAck.entries.removeAll {
+            now - it.value > 600_000L
+        }
+    }
+
+    /**
+     * §450: is poll ke header me jaane wale ack
+     * id — header lambai seema me bandhe (id 200
+     * akshar tak ke ho sakte hain; bina seema
+     * header relay/proxy ki header-seema tod
+     * sakta tha). Seema se bahar bache id pending
+     * me rehte hain, agle poll par jayenge.
+     */
+    private fun pendingCancelAckSnapshot(): List<String> {
+        synchronized(pendingCancelAck) {
+            prunePendingCancelAckLocked(
+                System.currentTimeMillis()
+            )
+            val picked = ArrayList<String>()
+            var headerChars = 0
+            for (id in pendingCancelAck.keys) {
+                val extra = id.length +
+                    if (picked.isEmpty()) 0 else 1
+                if (headerChars + extra > 4_000) break
+                headerChars += extra
+                picked.add(id)
+            }
+            return picked
+        }
+    }
+
+    /**
+     * §450: poll safal 200 le aaya, toh sirf wahi
+     * ack pending se hatao jo us poll ke header
+     * me asal me gaye the — poll ke beech aaye
+     * naye cancel id is raseed me nahi the, woh
+     * agle poll par jayenge.
+     */
+    private fun confirmCancelAck(sentIds: List<String>) {
+        if (sentIds.isEmpty()) return
+        synchronized(pendingCancelAck) {
+            for (id in sentIds) {
+                pendingCancelAck.remove(id)
+            }
         }
     }
 
@@ -523,6 +618,16 @@ object MuseRelayClient {
         pendingPairCode = null
         pendingPairToken = null
         pendingPairAtMs = 0L
+        // §450: band/chaabi-badlav par pending
+        // cancel-ack bhi saaf — purani chaabi ke
+        // kamre ke id nayi chaabi ke poll par
+        // nahi jayenge. Nuksan nahi: wahi chaabi
+        // se phir judne par relay cancel khabar
+        // dobara bhejega (raseed mili hi nahi)
+        // aur phone phir record karke ack karega.
+        synchronized(pendingCancelAck) {
+            pendingCancelAck.clear()
+        }
         // Poll apne timeout (90s readTimeout) par
         // khud niklega aur generation badla dekh
         // kar band ho jayega; jawab gen-jaanch se
@@ -588,6 +693,23 @@ object MuseRelayClient {
      */
     private fun poll(base: String, token: String): JSONObject? {
         val conn = open("$base/door/poll", token, ack = true)
+        // §450: har poll par cancel-raseed ki
+        // capability batao, aur pending ack id
+        // header me bhejo. Purana relay dono header
+        // ignore kar dega. Ack pending se yaha
+        // nahi hat ta — sirf swikrit poll ke safal
+        // jawab (200/204, neeche) par, warna
+        // network fail par raseed kho jati aur
+        // relay cancel bhejna band kar deta jabki
+        // khabar phone tak pakki nahi thi.
+        conn.setRequestProperty("x-cancel-ack", "1")
+        val cancelAckIds = pendingCancelAckSnapshot()
+        if (cancelAckIds.isNotEmpty()) {
+            conn.setRequestProperty(
+                "x-cancel-ack-ids",
+                cancelAckIds.joinToString(",")
+            )
+        }
         conn.readTimeout = 90_000
         // Kul 120s: Render jagna + 25s hold + jawab
         // isme sama jata hai, slow-drip nahi latkega.
@@ -595,7 +717,17 @@ object MuseRelayClient {
         try {
             conn.outputStream.use { it.write(ByteArray(0)) }
             val code = conn.responseCode
-            if (code == 204) return null
+            if (code == 204) {
+                // §450: 204 bhi swikrit poll hai —
+                // relay ack hisaab poll swikar karte
+                // hi kar leta hai (409/429 par nahi),
+                // isliye 204 milna raseed pakki hai.
+                // Pehle ack sirf 200 par hat ta tha,
+                // khaali pollon par wahi ack 10 minute
+                // tak har baar dohrata rehta tha.
+                confirmCancelAck(cancelAckIds)
+                return null
+            }
             if (code == 409) {
                 throw IllegalStateException(
                     "relay-dusri-jenna-judi-hai"
@@ -627,8 +759,21 @@ object MuseRelayClient {
                 out.toByteArray()
             }
             val text = String(bytes, StandardCharsets.UTF_8)
-            if (text.isBlank()) return null
-            return JSONObject(text)
+            if (text.isBlank()) {
+                // §450: 200 asal me aa gaya, is poll
+                // ke header wale ack pakke hue.
+                confirmCancelAck(cancelAckIds)
+                return null
+            }
+            val parsed = JSONObject(text)
+            // §450: 200 jawab pura padha/parse hua,
+            // tabhi ack pending se hate — beech me
+            // kata jawab (network/parse fail) par
+            // ack bacha rahega aur agle poll par
+            // dobara jayega (relay ke liye dohra
+            // ack be-asar hai).
+            confirmCancelAck(cancelAckIds)
+            return parsed
         } finally {
             conn.disconnect()
         }

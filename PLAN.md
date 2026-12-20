@@ -23876,3 +23876,78 @@ DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §450 Do-agent audit jaal 3 (2026-12-20 dopahar, 12:03 run)
+
+Relay 2 + Android 1 jaal band (§449 ke bache
+jaal), design/boli/persona achhuta:
+- **Cancel-notice pakki raseed (relay+phone):**
+  pehle relay cancel khabar bhej kar agle poll
+  ko hi raseed maan leta tha — khabar raste me
+  kho jaye toh cancel hamesha ke liye gaya.
+  Ab phone har poll par capability header
+  (x-cancel-ack) + asal mile id ki raseed
+  (x-cancel-ack-ids, seema-band) bhejta hai;
+  relay sirf ack hue id hatata hai, bache id
+  asal cancel samay ke saath wapas kataar me
+  (10-min TTL taaza nahi hota, 64-cap par
+  sabse purana asal samay wala jata hai).
+  Hisaab sirf swikrit poll par (409/429 raseed
+  nahi ghusayega); purana phone (capability
+  nahi) purane vyavhaar par. Phone ack tabhi
+  bhoolta hai jab swikrit poll ka safal jawab
+  (200 pura padha / 204) aa jaye; network fail
+  par ack bacha, dohra ack be-asar. Jo id
+  record hi nahi hua uski raseed nahi jati;
+  stop() par pending-ack saaf.
+- **Pairing global-cap reserve:** kai-IP farm
+  2048 pool bhar kar asal pairing band kar
+  sakta tha. Aakhri 128 jagah sthapit IP ke
+  liye: safal claim ka bounded itihaas (512
+  IP, 30-din TTL; claim + register dono IP
+  note — code phone banata hai, claim dusre
+  pate se aata hai) ya poll-itihaas se
+  sthapit kamra. Bina-sthapit 1920 par wahi
+  429; evict raasta reserve bypass nahi karta
+  (evict sirf sthapit register par, pool
+  poora bhara ho tab). Imaandar seema:
+  khud-claim karke sthapit pehchan kamai ja
+  sakti hai — reserve baadh unchi karta hai,
+  pakki deewaar nahi.
+- **ModelCatalog 2MB kata wajah:** body seema
+  par chup-chaap kat jati thi — parse fail par
+  "jawab suchi jaisa nahi" galat wajah, parse
+  safal par truncated jhootha false. Ab
+  BoundedRead.textWithTruncation ek byte aage
+  parakh kar kata-hona pakka karta hai
+  (thik-seema jawab kata nahi); kati body par
+  saaf kata-wajah, safal parse par bhi
+  truncated sach — "NAHI hai" pakka nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0,
+1487 class. Relay node --check saaf; local
+smoke 16/16 pass (capability bina-ack dobara
+khabar, ack ke baad band, purana phone waisa
+hi, pairing reserve/evict-bypass band).
+BoundedRead probe 6/6. git diff --check saaf,
+saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§450 agle ek-saath
+build me jayenge.
+Bache jaal: asal-aakar kai-IP farm (fair
+kram + reserve hi bachta hai), poll-credit
+15s phone jaanch, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

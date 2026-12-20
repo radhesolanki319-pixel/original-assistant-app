@@ -901,9 +901,20 @@ function pruneCancelled(room) {
   for (const [id, at] of room.cancelled) {
     if (at < cutoff) room.cancelled.delete(id);
   }
+  // §450: cap par sabse purana asal-cancel samay
+  // wala jayega, Map me pehle ghusa wala nahi —
+  // bina-ack requeue hue purane id kataar ke
+  // aakhir me ghuste hain, pehle-ghusa niyam naye
+  // cancel ko unki jagah uda deta tha. Kataar
+  // 64+cancelSent(64) se badi nahi hoti, scan
+  // chhota hai.
   while (room.cancelled.size > 64) {
-    room.cancelled.delete(
-      room.cancelled.keys().next().value);
+    let victim = null, victimAt = Infinity;
+    for (const [id, at] of room.cancelled) {
+      if (at < victimAt) { victimAt = at; victim = id; }
+    }
+    if (victim === null) break;
+    room.cancelled.delete(victim);
   }
 }
 // §411 command store seema: 15 minute TTL,
@@ -1065,6 +1076,53 @@ function sendStored(res, code, body) {
     res.end(body);
   }
 }
+// §450: cancel khabar ki pakki raseed. Ack-
+// kshemta wala phone har poll par x-cancel-ack: 1
+// aur pichli khabar me asal mile id
+// x-cancel-ack-ids me bhejta hai. Header seema-
+// band padho: kul lambai, ginati (cancel kataar
+// ki 64 seema se zyada ka koi matlab nahi) aur
+// har id ki lambai bandhi hai; sirf cancelSent
+// me maujood id ka hi asar hoga, ajnabi id
+// chup-chaap ignore (neeche settle me).
+function parseCancelAckIds(raw) {
+  const out = new Set();
+  if (typeof raw !== "string" || raw.length > 4096) {
+    return out;
+  }
+  for (const part of raw.split(",", 64)) {
+    const id = part.trim();
+    if (id && id.length <= 128) out.add(id);
+  }
+  return out;
+}
+// §450: bheji khabar ka hisaab agle swikrit poll
+// par. Kshemta wala phone ho toh sirf ack hue id
+// hatein; bina-ack bache id asal cancel samay ke
+// saath wapas kataar me — isi poll par pump
+// unhe dobara bhejega, aur 10-minute TTL asal
+// samay se hi chalegi (baar-baar requeue khabar
+// ko hamesha zinda nahi rakhega; pruneCancelled
+// TTL/cap wahi lagata hai). Kshemta na ho
+// (purana phone) toh purana vyavhaar bilkul
+// waisa: agla poll hi raseed.
+function settleCancelSent(room, req) {
+  const sent = room.cancelSent;
+  if (!sent) return;
+  room.cancelSent = null;
+  if (req.headers["x-cancel-ack"] !== "1") return;
+  const acked = parseCancelAckIds(
+    req.headers["x-cancel-ack-ids"]);
+  for (const id of sent.ids) {
+    if (acked.has(id) || room.cancelled.has(id)) {
+      continue;
+    }
+    const at = sent.ats && sent.ats.get(id);
+    room.cancelled.set(id,
+      typeof at === "number" ? at : sent.at);
+  }
+  pruneCancelled(room);
+}
 // Poller khada ho toh cancel khabar turant usi
 // poll par; na ho toh agle poll par (handlePoll
 // pump se pehle yahi bulata hai). true = khabar
@@ -1082,7 +1140,8 @@ function flushCancelled(room) {
     clearPoller(room);
     return false;
   }
-  const ids = [...room.cancelled.keys()];
+  const entries = [...room.cancelled.entries()];
+  const ids = entries.map((e) => e[0]);
   room.cancelled.clear();
   const res = room.poller;
   // §409: khabar fire-and-forget thi — poll jawab
@@ -1093,7 +1152,14 @@ function flushCancelled(room) {
   // usse pehle socket band ho toh ids wapas.
   // Client noteCancelled idempotent hai, dohra
   // bhejna surakshit hai.
-  room.cancelSent = { ids, res, at: Date.now() };
+  // §450: har id ka asal cancel samay (ats) bhi
+  // rakho — bina-ack requeue par TTL wahi se
+  // chalegi, bhejne ke samay se taaza nahi hogi.
+  // at bhejne ka samay hi hai: cancelSent pin
+  // (evict/sweeper) ka purana niyam achhuta hai.
+  room.cancelSent = {
+    ids, ats: new Map(entries), res, at: Date.now(),
+  };
   res.on("close", () => {
     // §423: res "close" safal jawab ke baad bhi
     // aata hai (writableFinished) — bina jaanch
@@ -1108,10 +1174,17 @@ function flushCancelled(room) {
     // hai).
     if (res.writableFinished) return;
     if (room.cancelSent && room.cancelSent.res === res) {
+      // §450: wapas rakho toh asal cancel samay
+      // ke saath — pehle Date.now() TTL taaza kar
+      // deta tha aur kataav ghuma-ghuma kar khabar
+      // 10 minute se aage zinda reh sakti thi.
+      const sent = room.cancelSent;
       room.cancelSent = null;
-      for (const id of ids) {
+      for (const id of sent.ids) {
         if (!room.cancelled.has(id)) {
-          room.cancelled.set(id, Date.now());
+          const at = sent.ats && sent.ats.get(id);
+          room.cancelled.set(id,
+            typeof at === "number" ? at : sent.at);
         }
       }
       pruneCancelled(room);
@@ -1610,8 +1683,14 @@ async function handlePoll(req, res) {
   }
   room.lastPollAt = nowPoll;
   room.lastPollIp = ip;
-  // Naya poll = pichli cancel khabar pahunch gayi.
-  room.cancelSent = null;
+  // §450: pichli cancel khabar ka hisaab sirf
+  // swikrit poll par (409/429 wala poll asal
+  // Jenna ki raseed nahi ghusayega). Kshemta
+  // wale phone par agla poll akele raseed nahi —
+  // sirf ack hue id hatein, bache isi poll par
+  // pump se dobara jayein. Purane phone par
+  // naya poll = khabar pahunch gayi, waisa hi.
+  settleCancelSent(room, req);
   room.pollerTimer = setTimeout(() => {
     if (room.poller === res) {
       clearPoller(room);
@@ -2136,6 +2215,47 @@ async function handleDoor(req, res, url) {
 // akshar, ~60-bit).
 const pairings = new Map(); // hash(code) -> {chaabi, expiresAt, ip}
 const claimTimes = []; // {t, ip}
+// §450: pairing pool ki aakhri 128 jagah sthapit
+// IP ke liye reserve — kai-IP farm pool 2048
+// bhar kar asal pairing band kar sakta tha
+// (per-IP cap + sabse-bade-IP evict ke baavjud,
+// khaaskar jab saari entry 60s se taaza hon aur
+// evict victim hi na mile). Sthapit = jis IP ne
+// pehle safal claim kiya ho; claim par register
+// wala IP bhi yaad rakho, kyunki asal me code
+// phone (register IP) banata hai aur claim dusre
+// pate se aata hai — reserve register par lagta
+// hai, sirf claim IP yaad rakhna asal phone ko
+// kabhi kaam nahi aata. Set seema-band hai:
+// kul 512 IP, har pehchan aakhri safal claim se
+// 30 din; bhare toh mari entry pehle, phir
+// sabse purani — memory farm se nahi bharegi.
+const PAIR_CLAIM_IP_CAP = 512;
+const PAIR_CLAIM_IP_TTL_MS = 30 * 24 * 60 * 60_000;
+const pairClaimIps = new Map(); // ip -> expiresAt
+function pairClaimIpEstablished(ip) {
+  const expiresAt = pairClaimIps.get(ip);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    pairClaimIps.delete(ip);
+    return false;
+  }
+  return true;
+}
+function notePairClaimIp(ip) {
+  if (!ip || ip === "?") return;
+  const now = Date.now();
+  pairClaimIps.delete(ip);
+  if (pairClaimIps.size >= PAIR_CLAIM_IP_CAP) {
+    for (const [k, expiresAt] of pairClaimIps) {
+      if (expiresAt <= now) pairClaimIps.delete(k);
+    }
+  }
+  while (pairClaimIps.size >= PAIR_CLAIM_IP_CAP) {
+    pairClaimIps.delete(pairClaimIps.keys().next().value);
+  }
+  pairClaimIps.set(ip, now + PAIR_CLAIM_IP_TTL_MS);
+}
 // §426: register/cancel par bhi rate seema — pehle
 // bina seema register 409 se chalu code ka pata
 // deta tha (oracle) aur flood bhi khula tha. Asal
@@ -2147,6 +2267,11 @@ const pairSweeper = setInterval(() => {
   const now = Date.now();
   for (const [h, p] of pairings) {
     if (p.expiresAt <= now) pairings.delete(h);
+  }
+  // §450: mari sthapit pehchan bhi saaf — set
+  // 512 par bandha hai, scan chhota hai.
+  for (const [ip, expiresAt] of pairClaimIps) {
+    if (expiresAt <= now) pairClaimIps.delete(ip);
   }
 }, 30_000);
 if (pairSweeper.unref) pairSweeper.unref();
@@ -2333,6 +2458,24 @@ async function handlePairRegister(req, res) {
   if (mine >= 3) {
     return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
   }
+  // §450: aakhri 128 jagah sthapit ke liye
+  // reserve — bina-sthapit IP 1920 par rukega,
+  // sthapit 2048 tak jayega. Sthapit pehchan
+  // safal claim wale IP ki hai (upar), ya isi
+  // chaabi ka kamra 30-minute poll-itihaas se
+  // sthapit ho (asal Jenna; nakli chaabi ko woh
+  // pehchan kamani padti hai). Evict wala raasta
+  // reserve ko bypass nahi karega: evict sirf
+  // sthapit register par, woh bhi pool poora
+  // 2048 bhara ho tab — bina-sthapit 1920 par
+  // victim hata kar andar nahi ghusega.
+  const ownRoom = roomPeekPure(req.headers.authorization);
+  const pairEstablished = pairClaimIpEstablished(ip) ||
+    !!(ownRoom && pollHistoryEstablished(ownRoom, now));
+  const pairCap = pairEstablished ? 2048 : 2048 - 128;
+  if (pairings.size >= pairCap && !pairEstablished) {
+    return sendJson(res, 429, { ok: false, error: "Bahut pairing chal rahi hai, thodi der ruko." });
+  }
   // §442: kul 2048 bhara ho toh asal register
   // 429 khata tha — kai IP (har ek 3 ke neeche)
   // pool bhar kar asal pairing 10 minute band
@@ -2449,6 +2592,10 @@ async function handlePairClaim(req, res) {
     if (entry.claimNonceHash && nonceHash &&
         entry.claimNonceHash === nonceHash &&
         now - entry.claimedAt < 120_000) {
+      // §450: safal claim ki sthapit pehchan
+      // taaza rakho (claim IP + register IP).
+      notePairClaimIp(ip);
+      notePairClaimIp(entry.ip);
       return sendJson(res, 200,
         { ok: true, chaabi: entry.chaabi });
     }
@@ -2467,6 +2614,12 @@ async function handlePairClaim(req, res) {
   // nonce-bandhi hai (upar grace jaanch), sirf
   // code jaanne wala isse chaabi nahi le sakta.
   entry.expiresAt = now + 120_000;
+  // §450: safal claim par sthapit pehchan —
+  // claim karne wala IP aur code register karne
+  // wala (phone) IP dono, reserve register par
+  // lagta hai.
+  notePairClaimIp(ip);
+  notePairClaimIp(entry.ip);
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 

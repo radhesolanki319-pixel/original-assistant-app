@@ -89,9 +89,10 @@ object ModelCatalog {
 
     /**
      * Suchi ka natija. [truncated] sach ho toh suchi
-     * seema (scan/model ginati) par kati hai — "chuna
-     * model suchi me NAHI hai" tab pakka nahi kaha
-     * ja sakta, woh kate hisse me ho sakta hai.
+     * seema (scan/model ginati, ya §450: 2 MB body
+     * seema) par kati hai — "chuna model suchi me
+     * NAHI hai" tab pakka nahi kaha ja sakta, woh
+     * kate hisse me ho sakta hai.
      */
     class FetchResult(
         val models: List<String>,
@@ -165,9 +166,18 @@ object ModelCatalog {
                 try {
                     var keyRefused = false
                     val outcome = call.execute().use { response ->
-                        val text = BoundedRead.text(
-                            response.body, 2_000_000
-                        )
+                        // §450: kata-nishan ke saath padho —
+                        // pehle 2 MB se badi suchi chup-chaap
+                        // kat ti thi aur parse fail par wajah
+                        // "suchi jaisa nahi" aati thi, asal
+                        // wajah (seema se badi suchi) chhupti
+                        // thi; parse safal ho jaye toh bhi
+                        // peeche ka hissa kata ho sakta tha
+                        // aur "NAHI hai" pakka lagta tha.
+                        val (text, bodyTruncated) =
+                            BoundedRead.textWithTruncation(
+                                response.body, 2_000_000
+                            )
                         if (!response.isSuccessful) {
                             keyRefused = isKeyQuotaRefusal(
                                 response.code, text
@@ -228,8 +238,31 @@ object ModelCatalog {
                             // naam (aur chuna model) har
                             // kataar-key se scrub karke do,
                             // key-barabar id gira do.
-                            val (parsed, truncated) =
-                                parse(text)
+                            // §450: body kati ho aur parse
+                            // fail ho toh asal wajah batao
+                            // (suchi 2 MB seema se badi thi),
+                            // "suchi jaisa nahi" wala andaza
+                            // nahi. Sandesh me server ka
+                            // tukda nahi hai, key scrub
+                            // jaal waisa hi rehta hai.
+                            val (parsed, parseTruncated) =
+                                try {
+                                    parse(text)
+                                } catch (
+                                    error: IllegalStateException
+                                ) {
+                                    if (bodyTruncated) {
+                                        throw IllegalStateException(
+                                            "Server ki model " +
+                                                "suchi 2 MB seema " +
+                                                "se badi thi aur " +
+                                                "kat gayi — poori " +
+                                                "suchi nahi padhi " +
+                                                "ja saki."
+                                        )
+                                    }
+                                    throw error
+                                }
                             FetchResult(
                                 parsed.map {
                                     scrubExactSecrets(it, keys)
@@ -240,7 +273,12 @@ object ModelCatalog {
                                 scrubExactSecrets(
                                     snap.model.trim(), keys
                                 ),
-                                truncated
+                                // §450: parse safal ho jaye
+                                // tab bhi body kati ho toh
+                                // kata-nishan sach — peeche
+                                // ka hissa gaya ho sakta
+                                // hai, "NAHI hai" pakka nahi.
+                                parseTruncated || bodyTruncated
                             )
                         }
                     }

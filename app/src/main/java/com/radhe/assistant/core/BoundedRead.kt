@@ -156,6 +156,55 @@ object BoundedRead {
         return body.byteStream().use { text(it, maxBytes) }
     }
 
+    /**
+     * §450: seema-band text kata-nishan ke saath —
+     * dusra hissa sach ho toh seema ke peeche aur
+     * byte bache the, jawab kata hai. Sirf lambai
+     * seema ke barabar hona kata hona nahi hai
+     * (jawab thik seema par bhi khatam ho sakta
+     * hai), isliye seema bharne par ek byte aur
+     * parakh kar pakka karte hain. Baaki caller
+     * purane text() par hi rehte hain.
+     */
+    fun textWithTruncation(
+        input: InputStream,
+        maxBytes: Int
+    ): Pair<String, Boolean> {
+        val limit = maxBytes.coerceAtLeast(0)
+        val out = ByteArrayOutputStream(minOf(limit, 8192))
+        val buffer = ByteArray(8192)
+        while (out.size() < limit) {
+            val want = minOf(buffer.size, limit - out.size())
+            val read = input.read(buffer, 0, want)
+            if (read < 0) break
+            // Contract todne wala stream 0 deta rahe toh
+            // chakkar hamesha phansa rehta tha.
+            if (read == 0) break
+            out.write(buffer, 0, read)
+        }
+        // Seema bhari ho toh peeche kuch bacha hai
+        // ya nahi, ek byte parakh kar pakka karo.
+        // Seema na bhari ho toh stream khatam ho
+        // chuka hai, kata kuch nahi.
+        val truncated = out.size() >= limit &&
+            input.read() >= 0
+        return String(
+            out.toByteArray(), StandardCharsets.UTF_8
+        ) to truncated
+    }
+
+    /** OkHttp jawab ka seema-band text kata-nishan
+     *  ke saath; body na ho toh khaali, kata nahi. */
+    fun textWithTruncation(
+        body: ResponseBody?,
+        maxBytes: Int
+    ): Pair<String, Boolean> {
+        if (body == null) return "" to false
+        return body.byteStream().use {
+            textWithTruncation(it, maxBytes)
+        }
+    }
+
     /** Stream se adhiktam [maxBytes] kachche byte. */
     fun bytes(input: InputStream, maxBytes: Int): ByteArray {
         val limit = maxBytes.coerceAtLeast(0)
