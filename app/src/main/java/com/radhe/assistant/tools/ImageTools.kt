@@ -139,10 +139,19 @@ class ImageGenerateTool(
             snap.kind.name,
             model
         ) + keyPoolOf(snap)
-        return java.security.MessageDigest
+        // §446: har field lambai-bandha — newline jod
+        // me field ke andar ka newline seema ghuma kar
+        // dusri setting wahi pin bana sakti thi.
+        val digest = java.security.MessageDigest
             .getInstance("SHA-256")
-            .digest(material.joinToString("\n")
-                .toByteArray(Charsets.UTF_8))
+        for (field in material) {
+            val bytes = field.toByteArray(Charsets.UTF_8)
+            digest.update(
+                "${bytes.size}:".toByteArray(Charsets.UTF_8)
+            )
+            digest.update(bytes)
+        }
+        return digest.digest()
             .joinToString("") { "%02x".format(it) }
     }
 

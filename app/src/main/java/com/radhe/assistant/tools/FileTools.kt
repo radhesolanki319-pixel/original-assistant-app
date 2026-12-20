@@ -138,7 +138,15 @@ class Workspace(private val context: Context) {
             ?: return ""
         val rel = relative(target)
         return if (rel != clean) {
+            // §446: kata asal raasta kul ginati ke
+            // saath — warna kata hissa hi poori file
+            // lagta tha.
             "\nAsal file: " + rel.take(300) +
+                if (rel.length > 300) {
+                    "… (kul ${rel.length} akshar)"
+                } else {
+                    ""
+                } +
                 " (raasta ghum kar wahi jata hai)"
         } else {
             ""
@@ -504,10 +512,16 @@ class WriteFileTool(private val workspace: Workspace) : Tool {
         // Lamba raasta dabba atka sakta hai — seema-band
         // dikhao, kul ginati ke saath (SessionTools wala
         // hi niyam).
-        val shownPath = if (path.length > 300) {
-            path.take(300) + "… (kul ${path.length} akshar)"
+        // §446: kataav resolve() wale saaf roop par —
+        // pehle aage ki khaali jagah/slash kataav ko
+        // kha jati thi aur dabbe me asal file chhup
+        // jati thi, haan andhi lagti thi.
+        val cleanPath = path.trim().trimStart('/')
+        val shownPath = if (cleanPath.length > 300) {
+            cleanPath.take(300) +
+                "… (kul ${cleanPath.length} akshar)"
         } else {
-            path
+            cleanPath
         }
         val head = (if (append) {
             "File ke neeche jodna hai: $shownPath (${content.length} akshar)"
@@ -679,10 +693,16 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
 
     override fun approvalSummary(argsJson: String): String {
         val path = ToolArgs.string(ToolArgs.parse(argsJson), "path")
-        val shown = if (path.length > 300) {
-            path.take(300) + "… (kul ${path.length} akshar)"
+        // §446: kataav resolve() wale saaf roop par
+        // (write_file wala hi niyam) — aage ki khaali
+        // jagah/slash asal file ko dabbe me chhupa
+        // nahi sakti.
+        val cleanPath = path.trim().trimStart('/')
+        val shown = if (cleanPath.length > 300) {
+            cleanPath.take(300) +
+                "… (kul ${cleanPath.length} akshar)"
         } else {
-            path
+            cleanPath
         }
         // Dabba imaandar: link hai toh wahi dikhega jo
         // asal me mitega — sirf link, asal file nahi.
@@ -694,7 +714,12 @@ class DeleteFileTool(private val workspace: Workspace) : Tool {
             // hamara nahi, target toh bilkul nahi mitega.
             "Raasta workspace ke bahar hai, mana hai: " + shown
         } else {
-            "File mitana hai (wapas nahi aayegi): " + shown
+            // §446: raasta ghum kar dusri file par jata
+            // ho toh asal file bhi dikhe (write wala
+            // hi note) — warna haan dusri file par
+            // lagti thi.
+            "File mitana hai (wapas nahi aayegi): " + shown +
+                workspace.approvalTargetNote(path)
         }
     }
 

@@ -399,10 +399,22 @@ class SkillDeleteTool(private val skills: SkillStore) : Tool {
     // haan se agla bina dabbe nahi chalega.
     override val rememberApproval = false
 
-    override fun approvalSummary(argsJson: String): String =
-        "Skill mitana hai (wapas nahi aayegi): " +
-            ToolArgs.string(ToolArgs.parse(argsJson), "name")
-                .take(100)
+    override fun approvalSummary(argsJson: String): String {
+        // §446: kataav saaf (trim) naam par — delete
+        // trim karke mitata hai, pehle aage ki khaali
+        // jagah kataav ko kha kar asal naam dabbe me
+        // chhupa deti thi.
+        val name = ToolArgs.string(
+            ToolArgs.parse(argsJson), "name"
+        ).trim()
+        return "Skill mitana hai (wapas nahi aayegi): " +
+            name.take(100) +
+            if (name.length > 100) {
+                "… (kul ${name.length} akshar)"
+            } else {
+                ""
+            }
+    }
 
     override suspend fun run(argsJson: String): String =
         withContext(Dispatchers.IO) {

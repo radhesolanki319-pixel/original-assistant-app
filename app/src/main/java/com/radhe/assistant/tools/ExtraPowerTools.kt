@@ -434,6 +434,8 @@ class JavascriptRunTool(private val context: Context) : Tool {
         val mainHandler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
         val evaluated = AtomicBoolean(false)
+        // §446: bridge done() sirf pehli baar chalega.
+        val doneClaimed = AtomicBoolean(false)
         var webView: WebView? = null
 
         // Har raaste par onComplete ek hi baar:
@@ -658,6 +660,17 @@ class JavascriptRunTool(private val context: Context) : Tool {
                         // ke liye jama nahi rahega.
                         @JavascriptInterface
                         fun done() {
+                            // §446: post se pehle daava —
+                            // code done() loop me bulaye
+                            // toh main-handler kataar
+                            // bhar nahi sakti, pehla hi
+                            // chalega.
+                            if (!doneClaimed.compareAndSet(
+                                    false, true
+                                )
+                            ) {
+                                return
+                            }
                             mainHandler.post {
                                 if (finished.get()) {
                                     return@post

@@ -481,9 +481,24 @@ object PluginStore {
                 fingerprint = mapOf(name to "<symlink-root>")
             )
         }
-        val scanned = root.listFiles { file -> file.isDirectory }
+        // §446: listResult (§437) wala hi niyam —
+        // khaali folder scan-seema (100) kha jate
+        // the, isliye 100 khaali folder ke baad
+        // pada wahi-naam wala purana plugin
+        // takraav-jaanch se chhoot jata tha; naya
+        // likh jata par suchi me purana hi chalta
+        // rehta aur install "jud gaya" bolta tha.
+        // Seema sirf plugin.json/symlink wale
+        // folderon par lagegi.
+        val scanned = root.listFiles { file ->
+            file.isDirectory || isSymlink(file)
+        }
             ?.sortedBy { it.name }
             .orEmpty()
+            .filter { folder ->
+                isSymlink(folder) ||
+                    presentNoFollow(File(folder, "plugin.json"))
+            }
             .take(MAX_SCAN_FOLDERS)
         // Manzil folder scan seema ke bahar ho toh bhi
         // jaanchna lazmi hai — wahi overwrite hoga.
@@ -1329,8 +1344,20 @@ class PluginInstallTool(context: Context) : Tool {
                 }
                 // §437: likhne ke baad suchi me asal me
                 // dikhe tabhi safalta bolo.
+                // §446: sirf naam ki maujoodgi kaafi
+                // nahi — wahi naam dusre folder ke
+                // purane plugin ka bhi ho sakta hai jo
+                // suchi me aage aakar naye ko chhupa de.
+                // Manzil folder ka spec likhe hue spec
+                // se mile aur wahi-naam wala dusra
+                // plugin na ho, tabhi safalta hai.
+                val post = PluginStore.installCollision(
+                    appContext, spec.name
+                )
                 if (PluginStore.list(appContext)
-                        .none { it.name == spec.name }
+                        .none { it.name == spec.name } ||
+                    post.sameNameElsewhere.isNotEmpty() ||
+                    post.targetSpec != spec
                 ) {
                     "Plugin '${spec.name}' file me likha " +
                         "gaya par suchi me nahi dikh raha " +
@@ -1395,6 +1422,76 @@ class PluginRemoveTool(context: Context) : Tool {
             .ifBlank { null }
     }
 
+    /**
+     * §446: hatane wale folder ke content ki pehchan.
+     * Symlink ke paar kuch nahi padha jata (root/folder/
+     * andar ka link sirf nishan bankar rehta hai).
+     * Walk seema-band hai — bahut bade ped me seema ke
+     * baad ka badlav nahi pakda jayega, par naam-pin
+     * se peeche bhi nahi hoga aur hatana atkega nahi.
+     * plugin.json ka asal text hash me hai; baaki
+     * fileon ka naam/aakar/samaya.
+     */
+    private fun removeFingerprint(name: String): String {
+        val root = PluginStore.dir(appContext)
+        if (isSymlink(root)) return "<symlink-root>"
+        val folder = File(root, name)
+        if (isSymlink(folder)) return "<symlink>"
+        if (!presentNoFollow(folder)) return "<gayab>"
+        return try {
+            val digest =
+                java.security.MessageDigest.getInstance("SHA-256")
+            fun mark(text: String) {
+                digest.update(text.toByteArray(Charsets.UTF_8))
+                digest.update(0)
+            }
+            var seen = 0
+            val stack = mutableListOf(folder)
+            while (stack.isNotEmpty()) {
+                if (seen >= 500) {
+                    mark("<seema>")
+                    break
+                }
+                val file = stack.removeAt(stack.lastIndex)
+                seen++
+                val rel = file.relativeTo(folder).path
+                when {
+                    isSymlink(file) -> mark("link:$rel")
+                    file.isDirectory -> {
+                        mark("dir:$rel:${file.lastModified()}")
+                        val children = file.listFiles()
+                            ?.sortedBy { it.name }
+                            .orEmpty()
+                        // Ulta kram: stack se asal kram me
+                        // nikle, taaki pehchan har baar
+                        // ek jaisi bane.
+                        stack.addAll(children.reversed())
+                    }
+                    else -> {
+                        mark(
+                            "file:$rel:${file.length()}:" +
+                                file.lastModified()
+                        )
+                        if (rel == "plugin.json" &&
+                            file.length() <= 262_144L
+                        ) {
+                            mark(
+                                BoundedRead.fileText(
+                                    file, 262_144
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            digest.digest().joinToString("") {
+                "%02x".format(it)
+            }
+        } catch (ignored: Throwable) {
+            "<tooti>"
+        }
+    }
+
     override fun approvalSummary(argsJson: String): String {
         val raw = ToolArgs.string(ToolArgs.parse(argsJson), "name")
         val target = removeTarget(raw) ?: raw
@@ -1412,11 +1509,19 @@ class PluginRemoveTool(context: Context) : Tool {
         // Dabbe me dikha folder hi pin hoga — dabba khule
         // rehne ke beech folder badal jaye toh purani haan
         // dusre folder par nahi chalegi.
+        // §446: pin sirf folder-naam tha — wahi folder
+        // ke andar ka plugin beech me badal jaye toh
+        // haan purane par, mitna naye ka hota tha. Ab
+        // pin me folder ke content ki pehchan
+        // (fingerprint) bhi hai; naam me NUL nahi aa
+        // sakta, isliye wahi alag karne ka nishan hai.
+        val target = removeTarget(
+            ToolArgs.string(ToolArgs.parse(argsJson), "name")
+        )
         PreparedApproval(
             dialogDetail = approvalSummary(argsJson),
-            token = removeTarget(
-                ToolArgs.string(ToolArgs.parse(argsJson), "name")
-            ) ?: ""
+            token = if (target == null) "" else
+                target + "\u0000" + removeFingerprint(target)
         )
     } catch (error: CancellationException) {
         throw error
@@ -1445,10 +1550,16 @@ class PluginRemoveTool(context: Context) : Tool {
         // Pin ho toh wahi folder; pin khaali matlab dabbe
         // ke samay manzil thi hi nahi — beech me aa gaya
         // folder purani haan par nahi mitega.
+        // §446: pin "folder\0fingerprint" hai (upar
+        // dekho) — folder-naam alag, pehchan alag.
+        val pinName = pinTarget?.substringBefore("\u0000")
+        val pinMark = pinTarget
+            ?.substringAfter("\u0000", "")
+            ?.ifBlank { null }
         val name = when {
             pinTarget == null -> removeTarget(raw)
             pinTarget.isBlank() -> null
-            else -> pinTarget
+            else -> pinName
         } ?: return if (pinTarget != null && pinTarget.isBlank()) {
             "Is naam ka plugin nahi hai."
         } else {
@@ -1465,6 +1576,16 @@ class PluginRemoveTool(context: Context) : Tool {
                         "suraksha ke liye '$name' nahi hataya."
                 } else if (!presentNoFollow(folder)) {
                     "Is naam ka plugin nahi hai."
+                } else if (pinMark != null &&
+                    removeFingerprint(name) != pinMark
+                ) {
+                    // §446: dabba khule rehne ke beech
+                    // folder ka content badal gaya —
+                    // purani haan naye content par
+                    // nahi chalegi.
+                    "Beech me plugin ki haalat badal " +
+                        "gayi, isliye nahi hataya. " +
+                        "Dobara try karo."
                 } else if (deleteTreeNoFollow(folder)) {
                     // Folder symlink tha toh sirf link gaya,
                     // bahar ka data chhua nahi gaya.

@@ -906,7 +906,14 @@ class MakePlanTool(
             return "Yojana nahi bani (model jawab nahi aaya). " +
                 "Seedha kaam shuru karne se pehle user se puch lo."
         }
-        if (planCut) {
+        // §446: normal-finish lambi yojana (maslan
+        // 10k) poori save ho jati thi par dikhaya
+        // natija MAX_PLAN_CHARS par bina note ke
+        // kat jata tha — haan adhuri yojana par
+        // milti thi. Dikhane-seema se lambi yojana
+        // bhi kati hui hi mani jayegi: save/haan
+        // nahi, wahi kataav-note wala raasta.
+        if (planCut || plan.length > MAX_PLAN_CHARS) {
             return "Yojana adhuri bani (jawab beech me " +
                 "kat gaya) — rakhi nahi gayi aur is par " +
                 "haan mat lo. Dobara yojana banao:\n\n" +

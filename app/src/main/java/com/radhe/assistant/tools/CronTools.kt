@@ -286,16 +286,26 @@ class CronDeleteTool(context: Context) : Tool {
     // interval ka hash hai; nextRunAt nahi — kaam
     // beech me chal pade toh agla samay badalna aam
     // hai, pehchan wahi rehti hai.
-    private fun pinOf(job: CronJob): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(
-                listOf(
-                    job.id, job.title, job.prompt,
-                    job.intervalMinutes.toString()
-                ).joinToString("\n")
-                    .toByteArray(Charsets.UTF_8)
+    private fun pinOf(job: CronJob): String {
+        // §446: har field lambai-bandha — pehle newline
+        // jod tha, title/prompt me newline seema ghuma
+        // kar dusra kaam wahi pin bana sakta tha aur
+        // purani haan uspar lag jati thi.
+        val digest =
+            java.security.MessageDigest.getInstance("SHA-256")
+        for (field in listOf(
+            job.id, job.title, job.prompt,
+            job.intervalMinutes.toString()
+        )) {
+            val bytes = field.toByteArray(Charsets.UTF_8)
+            digest.update(
+                "${bytes.size}:".toByteArray(Charsets.UTF_8)
             )
+            digest.update(bytes)
+        }
+        return digest.digest()
             .joinToString("") { "%02x".format(it) }
+    }
 
     override suspend fun prepareApproval(
         argsJson: String

@@ -48,14 +48,28 @@ private fun sha256Hex(text: String): String =
  * §401: anumati dabbe me kataav bina nishan ke nahi,
  * aur naam/raasta/text ke asal newline nakli kataar
  * ("Note: surakshit hai") nahi banayenge.
+ * §446: kataav saaf roop par — asal kaam trim karke
+ * (workspace raaste par aage ke slash bhi hata kar)
+ * hota hai, pehle aage ki khaali jagah kataav ko
+ * kha kar asal target dabbe me chhupa deti thi.
+ * Ginati bhi saaf roop ki hi.
  */
-private fun dialogShown(text: String, cap: Int): String {
-    val flat = text.replace('\n', ' ').replace('\r', ' ')
+private fun dialogShown(
+    text: String,
+    cap: Int,
+    workspacePath: Boolean = false
+): String {
+    val clean = if (workspacePath) {
+        text.trim().trimStart('/')
+    } else {
+        text.trim()
+    }
+    val flat = clean.replace('\n', ' ').replace('\r', ' ')
     return if (flat.length <= cap) {
         flat
     } else {
         flat.take(cap) +
-            " … (kul ${text.length} akshar, aage kata hai)"
+            " … (kul ${flat.length} akshar, aage kata hai)"
     }
 }
 
@@ -848,7 +862,7 @@ class CheckpointRollbackTool(
         return "Purani copy wapas rakhna hai:\n" +
             "Checkpoint: ${dialogShown(name, 300)} " +
             "($copyInfo)\n" +
-            "File: ${dialogShown(path, 300)} " +
+            "File: ${dialogShown(path, 300, workspacePath = true)} " +
             "($targetInfo)" +
             workspace.approvalTargetNote(path)
     }
@@ -1077,7 +1091,10 @@ class PatchFileTool(
                     "haan ke baad bhi yeh badlav nahi chalega)"
             }
         return "File ka hissa badalna hai: " +
-            dialogShown(ToolArgs.string(args, "path"), 300) +
+            dialogShown(
+                ToolArgs.string(args, "path"), 300,
+                workspacePath = true
+            ) +
             workspace.approvalTargetNote(
                 ToolArgs.string(args, "path")
             ) +

@@ -23615,3 +23615,71 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §446 Audit jaal 6 (2026-12-20 subah, 10:03 run)
+
+Android 6 jaal band, design/boli/persona
+achhuta, naya UI text nahi:
+- **Approval padding:** write/delete/skill
+  dabbe me bina-trim path take() se asal
+  target 300 space ke peeche chhup jata
+  tha. Ab summary resolve wala saaf roop
+  (trim + trimStart '/') dikhata hai,
+  ginati normalized par; delete dabbe me
+  "Asal file:" note bhi. PowerTools
+  dialogShown wahi niyam.
+- **Pin newline-join:** cron-delete aur
+  image/video/transcribe pin field
+  newline se judte the — title/prompt
+  seema ghumakar wahi hash ban sakta
+  tha. Ab har field byte-lambai prefix
+  se digest me.
+- **javascript_run flood:** bridge done()
+  loop main-handler bhar sakta tha. Ab
+  AtomicBoolean daava post se pehle,
+  dusri call turant wapas.
+- **Plugin install jhoothi safalta:**
+  installCollision 100 khaali folder
+  gin leta tha, wahi-naam purana plugin
+  scan se chhoot kar chalta rehta tha
+  aur "jud gaya" bolta tha. Ab filter
+  scan-cap se pehle (listResult jaisa)
+  + post-write spec milan lazmi.
+  Plugin-remove pin ab folder ke saath
+  content fingerprint bhi (500 entry
+  seema, symlink paar nahi padha).
+- **MakePlan display-kataav:** 6000 se
+  lambi normal yojana poori save hoti,
+  dikhai 6000 par bina-note kat jati —
+  haan adhuri yojana par. Ab seema-paar
+  planCut jaisa, save/haan nahi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1484 class.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§446 agle ek-saath
+build me jayenge.
+Bache jaal (audit runner-up): fullText
+kataav reset, alarm/todo dabbe bina-
+seema text, active-session commit false
+nigla, cron schedule main-thread 500ms,
+Anthropic/Gemini usage Int overflow;
+asal-aakar kai-IP farm, poll-credit 15s
+phone jaanch, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-
+label (phone proof), update checker
+versionCode (workflow web UI), Drive
+resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-
+POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive,
+sticker proof, Jenna brain key/Google
+login, LAN door faisla, §426 background-
+music phone proof.
+'Sab chalta hai' proof se pehle nahi.
