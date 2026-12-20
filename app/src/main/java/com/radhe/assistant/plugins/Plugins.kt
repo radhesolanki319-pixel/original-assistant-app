@@ -1552,13 +1552,82 @@ class PluginRemoveTool(context: Context) : Tool {
                     isSymlink(file) -> mark("link:$rel")
                     file.isDirectory -> {
                         mark("dir:$rel:${file.lastModified()}")
-                        val children = file.listFiles()
-                            ?.sortedBy { it.name }
-                            .orEmpty()
+                        // Chaudi directory jaal: listFiles()
+                        // + sortedBy + reversed + stack —
+                        // 500-seema se pehle hi lakhon
+                        // bacche teen copy me memory phula
+                        // dete the. Ab stream ek-ek, sirf
+                        // utne sabse chhote naam rakhe
+                        // jitne seema ke andar asal me
+                        // dekhe ja sakte hain (har baccha
+                        // kam-se-kam ek seen khata hai),
+                        // scan bhi seema-band. Seema paar
+                        // baccha ho toh <seema> nishan —
+                        // kataav chup nahi, aur scan
+                        // kata ho toh pehchan badal kar
+                        // hatana rukega (fail-closed),
+                        // galat folder nahi mitega.
+                        val keep = (500 - seen)
+                            .coerceAtLeast(1)
+                        val heap = java.util.PriorityQueue<File>(
+                            compareByDescending<File> {
+                                it.name
+                            }
+                        )
+                        var scanned = 0
+                        var overflow = false
+                        try {
+                            java.nio.file.Files
+                                .newDirectoryStream(file.toPath())
+                                .use { entries ->
+                                    for (entryPath in entries) {
+                                        if (++scanned > 20_000) {
+                                            overflow = true
+                                            break
+                                        }
+                                        val child =
+                                            entryPath.toFile()
+                                        if (heap.size < keep) {
+                                            heap.add(child)
+                                        } else {
+                                            val worst = heap.peek()
+                                            if (worst != null &&
+                                                child.name <
+                                                worst.name
+                                            ) {
+                                                heap.poll()
+                                                heap.add(child)
+                                            }
+                                        }
+                                    }
+                                }
+                        } catch (ignored: Throwable) {
+                            // Apadhya folder khaali nahi
+                            // mana jayega — nishan alag,
+                            // haalat badle toh pehchan
+                            // badlegi aur hatana rukega.
+                            mark("<apadhya:$rel>")
+                        }
+                        if (overflow || scanned > keep) {
+                            mark("<seema>")
+                        }
+                        val children = heap.sortedBy { it.name }
                         // Ulta kram: stack se asal kram me
                         // nikle, taaki pehchan har baar
                         // ek jaisi bane.
                         stack.addAll(children.reversed())
+                        // Stack bhi seema me: neeche wale
+                        // (sabse baad me nikalne wale)
+                        // bacche seema ke baad kabhi
+                        // dekhe hi nahi jayenge — chaudi
+                        // shakhaon me stack lakhon tak
+                        // phail sakta tha.
+                        var trimmed = false
+                        while (stack.size > keep) {
+                            stack.removeAt(0)
+                            trimmed = true
+                        }
+                        if (trimmed) mark("<seema>")
                     }
                     else -> {
                         mark(

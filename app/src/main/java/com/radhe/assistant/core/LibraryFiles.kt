@@ -498,34 +498,60 @@ object LibraryFiles {
     // Chhoti tile thumbnail yaad me hi cache (video wale
     // jaisa, disk par kabhi nahi), seema-band: Library
     // dobara khulne par wahi photo phir decode nahi hoti.
-    // Bada viewer (dim > 480) cache me nahi jata taaki
-    // yaad seema me rahe.
+    // Bada viewer (dim > 480) pehle cache ke bahar tha —
+    // tile ke baad viewer, aur viewer band-khol kar har
+    // baar wahi photo phir decode hoti thi. Ab sirf
+    // aakhri ek viewer photo yaad me (seema-band aakar),
+    // taaki yaad bhi seema me rahe aur do-baar decode
+    // bhi ruke.
     private val imageThumbCache =
         LinkedHashMap<String, String>()
+    private var imageViewerCache: Pair<String, String>? = null
+
+    // Decode taala: cache-jaanch aur decode ke beech
+    // dusri maang aa jaye toh dono cache miss karke
+    // wahi photo do-baar (saath-saath) decode kar
+    // sakti thi — bitmap memory bhi do-guni. Ek
+    // samay par ek hi photo decode hogi; dusri
+    // maang cache se hi jawab payegi.
+    private val imageDecodeLock = Any()
 
     /**
      * Photo chhoti karke data URI me — tile thumbnail
      * aur bada viewer dono ke liye. Asal file waisi ki
      * waisi rehti hai, sirf dikhawa chhota hota hai.
      */
-    fun imageDataUri(context: Context, path: String?, maxDim: Int): String {
+    fun imageDataUri(
+        context: Context, path: String?, maxDim: Int
+    ): String = synchronized(imageDecodeLock) {
+        imageDataUriLocked(context, path, maxDim)
+    }
+
+    private fun imageDataUriLocked(
+        context: Context, path: String?, maxDim: Int
+    ): String {
         val file = resolve(context, path) ?: return ""
         if (kindOf(file.name) != "image") return ""
         val dim = maxDim.coerceIn(64, 1_600)
-        val cacheKey = if (dim <= 480) {
-            file.path + "|" + file.lastModified() + "|" +
-                file.length() + "|" + dim
-        } else {
-            null
-        }
-        if (cacheKey != null) {
-            synchronized(imageThumbCache) {
+        val cacheKey = file.path + "|" +
+            file.lastModified() + "|" +
+            file.length() + "|" + dim
+        synchronized(imageThumbCache) {
+            if (dim <= 480) {
                 imageThumbCache[cacheKey]?.let { return it }
+            } else {
+                imageViewerCache?.let { (key, uri) ->
+                    if (key == cacheKey) return uri
+                }
             }
         }
         var bitmap: Bitmap? = null
         var scaled: Bitmap? = null
         return try {
+            // Bounds wala pehla decodeFile sirf header
+            // padhta hai (inJustDecodeBounds — pixel
+            // memory me nahi aate); asal decode neeche
+            // sampled wala ek hi hai.
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
@@ -561,7 +587,7 @@ object LibraryFiles {
             scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
             val uri = "data:image/jpeg;base64," +
                 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            if (cacheKey != null && uri.length <= 240_000) {
+            if (dim <= 480 && uri.length <= 240_000) {
                 synchronized(imageThumbCache) {
                     while (imageThumbCache.size >= 48) {
                         val oldest =
@@ -570,6 +596,14 @@ object LibraryFiles {
                         imageThumbCache.remove(oldest)
                     }
                     imageThumbCache[cacheKey] = uri
+                }
+            } else if (dim > 480 &&
+                uri.length <= 2_000_000
+            ) {
+                // Sirf aakhri viewer photo — nayi aate
+                // hi purani yaad se bahar.
+                synchronized(imageThumbCache) {
+                    imageViewerCache = cacheKey to uri
                 }
             }
             uri
@@ -589,6 +623,11 @@ object LibraryFiles {
     private val videoThumbCache =
         LinkedHashMap<String, Pair<String, Long>>()
 
+    // Photo wala hi decode taala video ke liye:
+    // cache-jaanch ke baad dusri maang wahi frame
+    // do-baar na nikale.
+    private val videoDecodeLock = Any()
+
     /**
      * Video ki asal jhalak (frame) + lambai, JSON me:
      * {"thumb": dataUri, "durationMs": n}. Pehle har video
@@ -597,6 +636,12 @@ object LibraryFiles {
      * page purana dabba dikhayega — nakli tasveer nahi.
      */
     fun videoThumbJson(
+        context: Context, path: String?, maxDim: Int
+    ): String = synchronized(videoDecodeLock) {
+        videoThumbJsonLocked(context, path, maxDim)
+    }
+
+    private fun videoThumbJsonLocked(
         context: Context, path: String?, maxDim: Int
     ): String {
         val file = resolve(context, path) ?: return ""

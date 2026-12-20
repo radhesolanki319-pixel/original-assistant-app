@@ -24804,3 +24804,64 @@ jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §464 Do-agent audit jaal 6 (2026-12-20 shaam, 19:03 run)
+
+§463 ke bache jaal band, design/boli/persona achhuta:
+- **Relay cancel/pending fairness:** pin kamre
+  (cancelled/cancelSentFresh/pending-command) kul
+  256 ya ek creator-IP ke 8 se zyada hon tabhi
+  fairness victim (bina-sthapit pehle, bade
+  IP-hisse ka, sabse purana); poller/waiting/
+  queue/body-padhta kabhi nahi hatta. Kai-IP
+  2048 pin karke asal ko 429 dena band.
+- **Pair claim global-rate chhoot:** kul bucket
+  bhara ho par per-IP ginati bachi ho toh sahi
+  code+nonce (ya grace nonce) ko kul chhoot,
+  per-IP seema phir bhi gin-ti; nakli/mara code
+  kul-bhare par 429 (sahi-galat sanket nahi),
+  per-IP bhara ho toh body padhe bina 429,
+  code jalta nahi.
+- **Termux tombstone umar:** lastSeenAt (aakhri
+  asal upasthiti) se 24h bandh — mari pehchan
+  der-saaf par phir zinda nahi, established
+  jaanch me bhi 24h bandh; ghadi sirf asal
+  judai/ping/pair/data par taaza.
+- **Plugin-remove fingerprint:** DirectoryStream
+  ek-ek, heap me sirf seema-bhar sabse chhote
+  naam, scan 20k band, stack kata; kataav par
+  <seema>/<apadhya> nishan, fail-closed.
+- **Library thumbnail:** bounds-decode asal me
+  header hi tha; bada viewer ab aakhri-ek cache
+  (path+mtime+size+dim key) me, photo/video
+  decode taala — dohari maang do-baar decode
+  nahi karati.
+- **walkSnapshotTree:** DirectoryStream ek-ek,
+  heap me sabse chhote 4000 naam, scan 20k;
+  seema paar limitHit+skipped imaandar.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1501
+class, sirf purani warning. Relay node --check
+saaf; smoke pass (pin fairness 429/204, claim
+kul-bhare par asal 200/nakli 429, termux dobara
+judai 101). git diff --check saaf. Local commit
+sirf is kaam ki fileon ka, push/APK nahi —
+§381–§464 agle ek-saath build me jayenge.
+Bache jaal: plugin deleteTreeNoFollow listFiles
+(stream-delete chhoot risk, alag jaanch),
+plugin/MCP enqueue DNS raasta (phone test),
+acked waiter-global, pong data-kataar peeche,
+Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

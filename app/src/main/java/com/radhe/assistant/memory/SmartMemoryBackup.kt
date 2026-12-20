@@ -2107,32 +2107,64 @@ object SmartMemoryBackup {
                     }
                     return
                 }
-                val children = file.listFiles()
-                if (children == null) {
-                    stats.skipped++
-                    return
-                }
-                // Wahi array sort karo, sorted copy nahi;
-                // seema se zyada bacche hon toh adhura
-                // sach ginati me aayega, chup kataav nahi.
-                java.util.Arrays.sort(
-                    children, compareBy { it.name }
+                // Chaudi directory jaal: listFiles()
+                // poora array + sort, cap
+                // (MAX_DIR_CHILDREN) sabse baad —
+                // lakhon baccho wala folder cap se
+                // pehle hi memory phula deta tha.
+                // Ab stream ek-ek, sirf sabse chhote
+                // MAX_DIR_CHILDREN naam heap me
+                // (purana sorted-kram waisa hi),
+                // scan bhi seema-band. Seema paar
+                // baccha/scan ho toh adhura sach
+                // ginati me aayega, chup kataav
+                // nahi. Stream fail ho toh bahari
+                // catch skipped gin lega — purane
+                // listFiles-null wala hi bartav.
+                val heap = java.util.PriorityQueue<File>(
+                    compareByDescending<File> {
+                        it.name
+                    }
                 )
-                val take = minOf(
-                    children.size, MAX_DIR_CHILDREN
-                )
-                if (children.size > take &&
+                var scanned = 0
+                var overflow = false
+                java.nio.file.Files
+                    .newDirectoryStream(file.toPath())
+                    .use { entries ->
+                        for (entryPath in entries) {
+                            if (++scanned > 20_000) {
+                                overflow = true
+                                break
+                            }
+                            val child = entryPath.toFile()
+                            if (heap.size <
+                                MAX_DIR_CHILDREN
+                            ) {
+                                heap.add(child)
+                            } else {
+                                val worst = heap.peek()
+                                if (worst != null &&
+                                    child.name < worst.name
+                                ) {
+                                    heap.poll()
+                                    heap.add(child)
+                                }
+                            }
+                        }
+                    }
+                if ((overflow ||
+                        scanned > MAX_DIR_CHILDREN) &&
                     !stats.limitHit
                 ) {
                     stats.limitHit = true
                     stats.skipped++
                 }
-                for (i in 0 until take) {
+                val children = heap.sortedBy { it.name }
+                for (child in children) {
                     // File-seema paar ho chuki ho toh
                     // baaki baccho par canonical/scan
                     // ka kharcha bekaar hai.
                     if (seen.size > MAX_TREE_FILES) break
-                    val child = children[i]
                     walkSnapshotTree(
                         child, rel + "/" + child.name,
                         depth + 1, filesDirCanonical,

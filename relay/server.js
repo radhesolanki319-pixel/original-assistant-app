@@ -728,6 +728,58 @@ function evictRoom(priority) {
       a.lastTouch - b.lastTouch);
     if (cands.length) victim = cands[0];
   }
+  if (!victim) {
+    // §464: cancel-khabar / pending-command wala
+    // kamra har daur me pin tha — khud poll karke
+    // ack wala kaam kataav se cancel+pending
+    // record bana-bana kar kai IP 2048 kamre
+    // 10-15 minute pin karke, ghuma-ghuma kar
+    // asal naye kamre ko lagatar 429 de sakte
+    // the (settled kamre par §433 fairness tha,
+    // in par nahi). Wahi niyam: aise pin kamre
+    // kul 256 ya ek creator-IP ke 8 se zyada
+    // hon tabhi victim — bina-sthapit pehle,
+    // phir sabse bade IP-hisse ka, phir sabse
+    // purana. Poller/waiting/queue/body-padhta
+    // (pending>0, reader-cap se bandha) kamra
+    // ab bhi kabhi nahi hatega; seema ke andar
+    // wala asal cancel/pending record achhuta.
+    const pinned = [];
+    const byIp = new Map();
+    for (const room of rooms.values()) {
+      if (room.poller || room.pending > 0 ||
+          room.waiting.size > 0 ||
+          room.queue.length > 0) {
+        continue;
+      }
+      pruneCancelled(room);
+      let hasPending = false;
+      if (room.commands) {
+        for (const c of room.commands.values()) {
+          if (c.state === "pending") {
+            hasPending = true; break;
+          }
+        }
+      }
+      if (!hasPending && room.cancelled.size === 0 &&
+          !cancelSentFresh(room, now)) {
+        continue;
+      }
+      pinned.push(room);
+      const ip = room.creatorIp || "?";
+      byIp.set(ip, (byIp.get(ip) || 0) + 1);
+    }
+    const cands = pinned.filter((room) =>
+      pinned.length > 256 ||
+      (byIp.get(room.creatorIp || "?") || 0) > 8);
+    cands.sort((a, b) =>
+      (pollHistoryEstablished(a, now) ? 1 : 0) -
+        (pollHistoryEstablished(b, now) ? 1 : 0) ||
+      (byIp.get(b.creatorIp || "?") || 0) -
+        (byIp.get(a.creatorIp || "?") || 0) ||
+      a.lastTouch - b.lastTouch);
+    if (cands.length) victim = cands[0];
+  }
   if (!victim) return false;
   // §441: sthapit pehchan tombstone me bache —
   // evict par firstPollAt mitne se lauti asal
@@ -2867,7 +2919,25 @@ async function handlePairClaim(req, res) {
   // seema bhi badi hai taaki ek hamlaawar sab band
   // na kar sake.
   const ip = clientIp(req);
-  if (!rateAllow(claimTimes, ip, 10, 6000)) {
+  // §464: claim kul bucket (6000/min) se bahar
+  // hi nahi tha — register/cancel ko §453 me
+  // sthapit chhoot mili, claim chhoot gaya tha:
+  // kai IP nakli claim se kul bucket bhar kar
+  // asal code ki poori 10-minute umar claim
+  // band kar sakte the. Sthapit IP (safal-claim
+  // wala) pehle se chhoot me; uske bina bhi
+  // kul-bhara hona per-IP bhara hona nahi hai —
+  // per-IP ginati bachi ho toh body padh kar
+  // asal code jaanchenge (neeche): sahi code
+  // hi pehchan hai (~60-bit), use kul chhoot
+  // milegi, per-IP seema phir bhi lagegi.
+  // Per-IP bhara ho toh body padhe bina 429,
+  // trickle-reader raasta nahi khulega.
+  let claimCounted = rateAllow(claimTimes, ip,
+    10, 6000, pairClaimIpEstablished(ip));
+  if (!claimCounted &&
+      ((claimTimes._counts &&
+        claimTimes._counts.get(ip)) || 0) >= 10) {
     return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
   }
   // §451: claim ki pehchan (code) body ke andar
@@ -2889,6 +2959,12 @@ async function handlePairClaim(req, res) {
   const entry = hash ? pairings.get(hash) : null;
   if (!entry || entry.expiresAt <= now) {
     if (hash) pairings.delete(hash);
+    // §464: kul bucket bhara tha aur code bhi
+    // nakli/mara hai — 429 hi milega, sahi-
+    // galat code ka alag sanket nahi banega.
+    if (!claimCounted) {
+      return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
+    }
     return sendJson(res, 404, {
       ok: false,
       error: "Code nahi mila ya samay khatam. Jenna me naya code banao.",
@@ -2909,6 +2985,25 @@ async function handlePairClaim(req, res) {
     ? crypto.createHash("sha256").update(nonce)
         .digest("hex")
     : null;
+  if (!claimCounted) {
+    // §464: kul chhoot sirf asal claim ko —
+    // bina-claim entry + nonce, ya grace wala
+    // sahi nonce. Claimed entry par galat
+    // nonce / bina nonce wala nakli jaisa hi
+    // 429 payega. Per-IP seema chhoot wale
+    // rateAllow se phir bhi gin-ti hai; woh
+    // bhari ho toh code jale bina 429.
+    const asalClaim = !!nonceHash &&
+      (!entry.claimedAt ||
+        (entry.claimNonceHash &&
+          entry.claimNonceHash === nonceHash &&
+          now - entry.claimedAt < 120_000));
+    if (!asalClaim ||
+        !rateAllow(claimTimes, ip, 10, 6000, true)) {
+      return sendJson(res, 429, { ok: false, error: "Thodi der ruko." });
+    }
+    claimCounted = true;
+  }
   if (entry.claimedAt) {
     if (entry.claimNonceHash && nonceHash &&
         entry.claimNonceHash === nonceHash &&
@@ -3839,12 +3934,26 @@ function noteTermuxTombstone(room) {
   // bheed asal phone ki pehchan uda sakti thi.
   // Poll wala hi fair kram; asal phone ka ek
   // hi token hai, per-IP 4 kaafi margin hai.
+  // §464: umar safai ke pal se nahi, aakhri
+  // asal upasthiti (lastSeenAt: phone idle
+  // judai/ping, pair) se bandhi hai — poll
+  // (lastPollAt) / bridge (lastMsgAt) wala hi
+  // niyam. Pehle expiresAt har note par
+  // now+24h ho jata tha: khaali pada kamra
+  // der se saaf ho toh mari pehchan phir
+  // zinda, aur bina pair kiye roz ek pal
+  // jud-kar katne se tombstone kabhi marta
+  // hi nahi tha. Mari umar par note hi nahi.
+  const expiresAt =
+    (room.lastSeenAt || 0) + 86_400_000;
+  if (expiresAt <= now) return;
   const ip = room.connectIp || room.creatorIp || "?";
   termuxTombstones.delete(room.hash);
   tombstoneMakeRoom(termuxTombstones, ip, 256, 4);
   termuxTombstones.set(room.hash, {
     firstSeen: room.firstSeen,
-    expiresAt: now + 86_400_000,
+    lastSeenAt: room.lastSeenAt,
+    expiresAt,
     ip,
   });
 }
@@ -3867,6 +3976,7 @@ function termuxRoom(token) {
     if (termuxRooms.size >= 512) return null;
     r = { idle: [], waiting: [], paired: 0, hash: h,
       firstSeen: Date.now(), everPaired: false,
+      lastSeenAt: Date.now(),
       connectIp: null, creatorIp: null };
     const tomb = termuxTombstones.get(h);
     if (tomb) {
@@ -3874,6 +3984,12 @@ function termuxRoom(token) {
       if (tomb.expiresAt > Date.now()) {
         r.firstSeen = tomb.firstSeen;
         r.everPaired = true;
+        // §464: upasthiti-ghadi tombstone wali
+        // hi rahegi — kamra bante hi taaza
+        // maan lene se khaali kamra phir poori
+        // 24h pehchan ghuma deta tha.
+        r.lastSeenAt = tomb.lastSeenAt ||
+          tomb.expiresAt - 86_400_000;
       }
     }
     termuxRooms.set(h, r);
@@ -3949,8 +4065,18 @@ function termuxIpCount(ip, kind) {
 // idle 4 (asal phone 4), waiting 2 (asal 1),
 // paired 4 socket (asal jodi 1+1, NAT margin).
 function termuxEstablished(room) {
+  // §464: aakhri upasthiti 24 ghante ke andar
+  // bhi — poll/bridge sthapit jaanch wala hi
+  // bandh. Pehle khaali pada zinda kamra
+  // (judai nakam, safai baaki) mahino baad
+  // bhi sthapit mana jata tha, pehchan kabhi
+  // marti hi nahi thi. Juda phone ping se
+  // lastSeenAt taaza rakhta hai (neeche).
+  const now = Date.now();
   return !!(room.everPaired &&
-    Date.now() - (room.firstSeen || 0) > 1_800_000);
+    now - (room.firstSeen || 0) > 1_800_000 &&
+    room.lastSeenAt &&
+    now - room.lastSeenAt < 86_400_000);
 }
 function termuxTotalCount(kind) {
   let n = 0;
@@ -4370,6 +4496,9 @@ server.on("upgrade", (req, socket, head) => {
       room.idle.push(sock);
       sock._pongAt = Date.now();
       const onPong = (chunk) => {
+        // §464: juda phone zinda hai — pehchan-
+        // ghadi taaza (termuxEstablished).
+        room.lastSeenAt = Date.now();
         // Koi bhi data = zinda. Idle haalat me aaya
         // asal data phenka nahi jayega: pair hote
         // hi wsDecode ko wapas milega (§397).
@@ -4627,6 +4756,7 @@ server.on("upgrade", (req, socket, head) => {
       }
       room.paired++;
       room.everPaired = true;
+      room.lastSeenAt = Date.now();
       termuxPaired.add(a); termuxPaired.add(b);
       let counted = true;
       const uncount = () => {
@@ -4656,6 +4786,12 @@ server.on("upgrade", (req, socket, head) => {
         let waitingDrain = false;
         return (d) => {
           pairLastDataAt = Date.now();
+          // §464: lamba behta SSH bhi upasthiti
+          // hai; minute me ek baar ghadi taaza.
+          if (pairLastDataAt -
+              (room.lastSeenAt || 0) > 60_000) {
+            room.lastSeenAt = pairLastDataAt;
+          }
           try {
             // §456: frame jod kar jaanch — pehle
             // 1MB ke just neeche 256KB frame aur
@@ -4783,6 +4919,10 @@ server.on("upgrade", (req, socket, head) => {
       // agla dekho; koi zinda na ho toh phone
       // pool me wapas.
       if (socket.destroyed) return socket.destroy();
+      // §464: phone asal me juda — upasthiti
+      // ghadi yahi taaza hogi, nakam koshish
+      // (cap par kata socket) par nahi.
+      room.lastSeenAt = Date.now();
       let w = null;
       while (room.waiting.length) {
         const c = room.waiting.shift();
