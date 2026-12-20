@@ -113,11 +113,17 @@ class CaptureProvider : ContentProvider() {
         if (file.isFile && file.length() > MAX_CAPTURE_BYTES) {
             throw FileNotFoundException("too big")
         }
-        val parcelMode = try {
-            ParcelFileDescriptor.parseMode(mode)
-        } catch (ignored: Throwable) {
-            throw FileNotFoundException("bad mode")
-        }
+        // §458: mode jo bhi aaya ho ("w" par parseMode
+        // truncate nahi deta), kholna hamesha kaat kar
+        // hi hoga — dobara photo lene par purani photo
+        // ka bacha hua hissa nayi JPEG ke peeche chipka
+        // rehta tha aur photo kharab/galat padhti thi.
+        // Symlink jaanch upar ho chuki hai, isliye
+        // truncate sirf asal attach file par lagega.
+        val parcelMode =
+            ParcelFileDescriptor.MODE_WRITE_ONLY or
+                ParcelFileDescriptor.MODE_CREATE or
+                ParcelFileDescriptor.MODE_TRUNCATE
         val descriptor =
             ParcelFileDescriptor.open(file, parcelMode)
         // Pahra na mile (8 file pehle se pahre me)
@@ -138,10 +144,12 @@ class CaptureProvider : ContentProvider() {
     /**
      * Likhai ki seema: fd dusri app ke paas jata hai,
      * isliye likhte samay hard cap is process se
-     * mumkin nahi — seema paar hote hi file kaat kar
-     * disk bachaya jata hai, jab tak file hai (photo
-     * encode hokar mit-te hi pahra band). Kata hua
-     * photo encode par imaandari se fail hoga.
+     * mumkin nahi — seema paar hote hi file mita
+     * (unlink) di jati hai, jab tak file hai (photo
+     * encode hokar mit-te hi pahra band). Encode ko
+     * file gayab milegi aur woh imaandari se fail
+     * hoga (§458: lambai kaatne se likhne wala fd
+     * sparse file phir bada kar deta tha).
      * Pahra laga ya pehle se tha toh true; jagah
      * na mile toh false aur fd bahar nahi jayega.
      */
@@ -223,14 +231,25 @@ class CaptureProvider : ContentProvider() {
                                 } else if (file.length() >
                                     MAX_CAPTURE_BYTES
                                 ) {
+                                    // §458: lambai kaatna
+                                    // (setLength) kaafi nahi
+                                    // tha — camera ka fd
+                                    // apni jagah se aage
+                                    // likhta rehta aur file
+                                    // sparse bankar phir
+                                    // seema paar ho jati thi,
+                                    // encode ko aadhi photo
+                                    // milti thi. File hi
+                                    // mita do (unlink): aage
+                                    // ki likhai gayab file
+                                    // me jayegi, encode ko
+                                    // imaandar "file nahi
+                                    // hai" milega, aur agle
+                                    // pahre par file-mitna
+                                    // dekh kar pahra band ho
+                                    // jayega.
                                     try {
-                                        java.io.RandomAccessFile(
-                                            file, "rw"
-                                        ).use {
-                                            it.setLength(
-                                                MAX_CAPTURE_BYTES
-                                            )
-                                        }
+                                        file.delete()
                                     } catch (ignored: Throwable) {
                                     }
                                 }

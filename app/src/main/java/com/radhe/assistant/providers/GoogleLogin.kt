@@ -1198,8 +1198,16 @@ object GoogleLogin {
                         !(operationError is JsonObject &&
                             operationError.isEmpty())
                     ) {
-                        val errorText = ProviderErrorText
-                            .extract(operation.toString())
+                        // §458: extract ke baad bhi scrub —
+                        // operation galti me token ghum
+                        // kar aaya ho toh woh sandesh
+                        // (quota wala bhi) me khul jata
+                        // tha; HTTP galti wala hi jaal.
+                        val errorText = scrubExactSecrets(
+                            ProviderErrorText
+                                .extract(operation.toString()),
+                            listOf(accessToken, refreshToken)
+                        )
                         val lower = errorText.lowercase()
                         if (listOf(
                                 "resource_exhausted", "quota",

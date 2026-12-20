@@ -1078,7 +1078,8 @@ class UpdateCheckWorker(
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "JennaAutomation/1.0")
                 .build()
-            val body = http.newCall(request).execute().use { response ->
+            val (body, truncated) =
+                http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     // 404 = abhi koi release hi nahi (pakki
                     // haalat) — retry ghumana bekaar hai.
@@ -1104,58 +1105,85 @@ class UpdateCheckWorker(
                 // Seema-band padhai: pehle poora body
                 // memory me uthta tha, phir kat-ta tha —
                 // bada jawab memory phula sakta tha.
-                val stream = response.body?.byteStream()
-                if (stream == null) {
-                    ""
-                } else {
-                    stream.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(8_192)
-                        var total = 0
-                        while (total < 2_000_000) {
-                            val read = input.read(
-                                buf, 0,
-                                minOf(buf.size, 2_000_000 - total)
-                            )
-                            if (read <= 0) break
-                            out.write(buf, 0, read)
-                            total += read
+                // §458: kata-nishan ke saath padho aur
+                // seema badi rakho. Pehle 2MB par chup-
+                // chaap kat jata tha, kata JSON parse
+                // par phenkta tha, aur retry ghum-ghum
+                // kar update ki khabar hamesha kho
+                // jati thi — kata hona ab alag se
+                // pata chalta hai, neeche sir-hisse se
+                // kaam ki baat nikalti hai.
+                com.radhe.assistant.core.BoundedRead
+                    .textWithTruncation(
+                        response.body, 8_000_000
+                    )
+            }
+            // §458: poora jawab aaya ho toh purana JSON
+            // raasta; kata ho toh JSON parse phenkega —
+            // uspar CrashRecorder/retry nahi (bada jawab
+            // har baar waisa hi katega, retry bekaar
+            // hai), sir-hisse se kaam ke khane scan
+            // karke aage badho. Scan me kuch na mile toh
+            // neeche wale khaali-jaal chup-chaap
+            // Result.success() de denge, khabar khoyegi
+            // nahi — kal ki jaanch phir hogi.
+            val tag: String
+            val rawPage: String
+            val published: Long
+            val hasApk: Boolean
+            val releaseCode: Long?
+            if (!truncated) {
+                val json = JSONObject(body)
+                tag = json.optString("tag_name").trim()
+                rawPage = json.optString("html_url").trim()
+                published =
+                    parseTime(json.optString("published_at"))
+                // APK asal me release me hai ya nahi —
+                // khaali/aadhi release par "dabakar le
+                // lo" jhooth hai.
+                val assets = json.optJSONArray("assets")
+                var foundApk = false
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i)
+                            ?: continue
+                        if (asset.optString("name")
+                                .endsWith(".apk", true) &&
+                            asset.optLong("size") > 0L &&
+                            asset.optString("state") ==
+                            "uploaded"
+                        ) {
+                            foundApk = true
+                            break
                         }
-                        String(
-                            out.toByteArray(), Charsets.UTF_8
-                        )
                     }
                 }
+                hasApk = foundApk
+                releaseCode = Regex("versionCode:\\s*(\\d+)")
+                    .find(json.optString("body"))
+                    ?.groupValues?.getOrNull(1)?.toLongOrNull()
+            } else {
+                tag = scanField(body, "tag_name").trim()
+                rawPage = scanField(body, "html_url").trim()
+                published =
+                    parseTime(scanField(body, "published_at"))
+                hasApk = scanHasApk(body)
+                // Ank sir-hisse ke thik aakhir par kata
+                // ho toh aadha ank pakka nahi — use
+                // chhod do, samay wala milan chalega.
+                val codeMatch =
+                    Regex("versionCode:\\s*(\\d+)").find(body)
+                releaseCode = codeMatch
+                    ?.takeIf { it.range.last < body.length - 1 }
+                    ?.groupValues?.getOrNull(1)?.toLongOrNull()
             }
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name").trim()
-            val rawPage = json.optString("html_url").trim()
             // Tap par sirf GitHub ka https pata khulega —
             // API se aaya pata bina jaanche intent me
             // nahi jayega.
             val page = rawPage.takeIf {
                 it.startsWith("https://github.com/")
             } ?: ""
-            val published = parseTime(json.optString("published_at"))
             if (tag.isBlank() || published <= 0L) return Result.success()
-            // APK asal me release me hai ya nahi — khaali/
-            // aadhi release par "dabakar le lo" jhooth hai.
-            val assets = json.optJSONArray("assets")
-            var hasApk = false
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i)
-                        ?: continue
-                    if (asset.optString("name")
-                            .endsWith(".apk", true) &&
-                        asset.optLong("size") > 0L &&
-                        asset.optString("state") == "uploaded"
-                    ) {
-                        hasApk = true
-                        break
-                    }
-                }
-            }
             if (!hasApk) return Result.success()
             val info = try {
                 ctx.packageManager
@@ -1176,15 +1204,13 @@ class UpdateCheckWorker(
                 info.versionCode.toLong()
             }
             // Workflow release notes me asal versionCode
-            // likhta hai — wahi pakka milan hai. Sirf samay
+            // likhta hai — wahi pakka milan hai (upar
+            // parse/scan me nikla). Sirf samay
             // milane se wahi versionCode wala naya release
             // bhi "naya roop" lagta tha, aur purana APK
             // baad me install ho toh asal update kabhi
             // dikhta hi nahi tha. Purani release (notes me
             // ank nahi) par samay wala purana tareeka.
-            val releaseCode = Regex("versionCode:\\s*(\\d+)")
-                .find(json.optString("body"))
-                ?.groupValues?.getOrNull(1)?.toLongOrNull()
             val isNewer = if (releaseCode != null &&
                 installedCode > 0L
             ) {
@@ -1238,6 +1264,59 @@ class UpdateCheckWorker(
             if (runAttemptCount < 3) Result.retry()
             else Result.success()
         }
+    }
+
+    /**
+     * §458: kate jawab ke sir-hisse se ek string khana
+     * scan karo — pehla milan hi asal hai (GitHub jawab
+     * me tag_name/html_url/published_at upar hi aate
+     * hain, author wala html_url baad me). Khana aadha
+     * kata ho (band quote hi na mile) toh khaali —
+     * bulane wala chup-chaap ruk jayega. Escape wala
+     * roop JSON se khul kar aayega; na khule toh kachcha
+     * hi, phenkna kabhi nahi.
+     */
+    private fun scanField(head: String, field: String): String {
+        val match = Regex(
+            "\"" + Regex.escape(field) +
+                "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\""
+        ).find(head) ?: return ""
+        val raw = match.groupValues[1]
+        return try {
+            JSONObject("{\"v\":\"$raw\"}").optString("v")
+        } catch (ignored: Throwable) {
+            raw
+        }
+    }
+
+    /**
+     * §458: kate sir-hisse me APK asset pakka hai ya
+     * nahi — .apk naam ke aage ke hisse me hi
+     * uploaded haalat aur shunya se bada size mile
+     * tabhi haan, taaki ek asset ka naam dusre ki
+     * haalat se jud kar jhoothi khabar na bane.
+     */
+    private fun scanHasApk(head: String): Boolean {
+        val namePattern = Regex(
+            "\"name\"\\s*:\\s*\"[^\"]*\\.apk\"",
+            RegexOption.IGNORE_CASE
+        )
+        for (match in namePattern.findAll(head)) {
+            val window = head.substring(
+                match.range.first,
+                minOf(head.length, match.range.last + 4_096)
+            )
+            if (Regex(
+                    "\"state\"\\s*:\\s*\"uploaded\""
+                ).containsMatchIn(window) &&
+                Regex(
+                    "\"size\"\\s*:\\s*[1-9]\\d*"
+                ).containsMatchIn(window)
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun parseTime(raw: String): Long = try {

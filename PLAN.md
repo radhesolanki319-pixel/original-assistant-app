@@ -24446,3 +24446,64 @@ jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §458 Do-agent audit jaal 5 (2026-12-20 dopahar, 16:03 run)
+
+Android 4 + relay 1 jaal band, design/boli/persona achhuta:
+- **UpdateCheck kata-jawab:** releases/latest 2MB
+  hard cap, kata JSON par CrashRecorder+retry —
+  badi release par update khabar hamesha khoi.
+  Ab textWithTruncation 8MB; kata ho toh sir-hisse
+  se tag/html_url/published_at/versionCode/APK
+  scan, kuch na mile toh chup success, retry nahi.
+- **UsageStore self-quarantine:** trim akshar
+  ginata tha, read cap byte tha; sirf-aaj bache
+  toh oversize likh deta tha, >4MB sahi file
+  poori history quarantine karti thi. Ab byte
+  naap (3.5MB likhai < 4MB padhai), trim kram
+  purane din → ajnabi root → aaj ke model;
+  oversize/IO par file achhuti, quarantine sirf
+  asal JSON kharabi par.
+- **CaptureProvider truncate-pehle:** mode "w"
+  truncate nahi deta tha — retake par purani
+  photo ka tail nayi JPEG ke peeche. Ab hamesha
+  WRITE_ONLY|CREATE|TRUNCATE; watcher cap par
+  setLength ki jagah unlink (sparse regrowth nahi).
+- **Google project error scrub:** embedded
+  operation error bina scrubExactSecrets jata
+  tha; ab access+refresh token exact scrub.
+- **Relay ackCapable waiter-snapshot:** flag
+  room state tha; ack-capable delivery ke baad
+  bina-ack poller flip kar de toh redelivery par
+  koi timer nahi, caller 280s hang. Ab waiter
+  ackTracked snapshot — replyTimer flip ke baad
+  bhi, ackTimer sirf ack-layak receiver par.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 0 error, 1496 class, sirf
+purani warning. Relay node --check saaf;
+smoke 12/12 pass (purane code par wahi test
+Phase A redelivery par timeout — bug asal tha).
+git diff --check saaf, saaf key grep 0 hits.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§458 agle ek-saath
+build me jayenge.
+Bache jaal: acked waiter-global (delivery
+generation protocol, phone test), plugin/MCP
+enqueue DNS raasta (phone test), backpressure
+me ping bhookh, kul writable budget; asal-
+aakar kai-IP farm, poll-credit 15s phone jaanch,
+Jobs HATAO confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read, FLAG_SECURE,
+signing keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget phone
+jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

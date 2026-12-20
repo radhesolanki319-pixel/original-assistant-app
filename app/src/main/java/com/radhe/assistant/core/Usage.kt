@@ -3,9 +3,11 @@ package com.radhe.assistant.core
 import android.content.Context
 import com.radhe.assistant.tools.Tool
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -212,6 +214,14 @@ object UsageStore {
     private const val MAX_DAYS = 60
     private const val MAX_MODELS_PER_DAY = 100
 
+    // §458: padhai-seema byte me hai, isliye likhai ki
+    // seema bhi byte me aur padhai-seema se surakshit
+    // neeche — pehle trim akshar ginata tha, gair-ASCII
+    // naam byte me bade padte the aur likhi file agli
+    // padhai me kat kar kharab maan li jati thi.
+    private const val MAX_READ_BYTES = 4_000_000
+    private const val MAX_WRITE_BYTES = 3_500_000
+
     private fun file(context: Context): File =
         File(context.filesDir, "usage.json")
 
@@ -240,7 +250,14 @@ object UsageStore {
             // purana hisaab mit jata tha — pehle kinare rakho;
             // kinare na rakhe toh is baar hisaab chhodo, file
             // waisi ki waisi bachi rahegi.
-            val root = readOrNull(context) ?: run {
+            // §458: seema se badi ya na-padh-sakne (IO)
+            // file kharab nahi hai — use kinare rakhne se
+            // sahi purana hisaab bhi quarantine ho jata
+            // tha. Aisi haalat me file achhuti, sirf is
+            // baar ka hisaab chhod do.
+            val (existing, readState) = readState(context)
+            if (readState == ReadState.UNREADABLE) return
+            val root = existing ?: run {
                 if (!StoreGuard.quarantine(file(context))) return
                 // Kinare rakhte hi bell me imaandar khabar
                 // (cron wala hi tareeka, §270) — pehle
@@ -331,7 +348,19 @@ object UsageStore {
             // add se seema paar karke agle add par
             // quarantine na ho. Sabse purane din pehle
             // katein, aaj kabhi nahi.
-            while (root.toString().length > 3_500_000) {
+            // §458: naap akshar me nahi, UTF-8 byte me
+            // (padhai-seema byte ki hai). Sirf aaj bache
+            // aur phir bhi bada ho toh pehle ajnabi
+            // root khane, phir aaj ke model khane
+            // (abhi-juda model bacha kar) katein —
+            // pehle wahi haalat me seema-paar file
+            // likh jati thi aur agla add poora hisaab
+            // quarantine kar deta tha.
+            fun serializedBytes(): Int =
+                root.toString()
+                    .toByteArray(Charsets.UTF_8).size
+            var currentBytes = serializedBytes()
+            while (currentBytes > MAX_WRITE_BYTES) {
                 val dayKeys = mutableListOf<String>()
                 val dayIter = days.keys()
                 while (dayIter.hasNext()) {
@@ -340,14 +369,100 @@ object UsageStore {
                 val oldest = dayKeys.sorted()
                     .firstOrNull { it != day } ?: break
                 days.remove(oldest)
+                currentBytes = serializedBytes()
             }
+            if (currentBytes > MAX_WRITE_BYTES) {
+                val rootKeys = mutableListOf<String>()
+                val rootIter = root.keys()
+                while (rootIter.hasNext()) {
+                    rootKeys.add(rootIter.next())
+                }
+                rootKeys.filter { it != "days" }
+                    .forEach { root.remove(it) }
+                currentBytes = serializedBytes()
+            }
+            if (currentBytes > MAX_WRITE_BYTES) {
+                val modelKeys = mutableListOf<String>()
+                val modelIter = dayObject.keys()
+                while (modelIter.hasNext()) {
+                    modelKeys.add(modelIter.next())
+                }
+                // Bade khane pehle katein, taaki kam
+                // model khone padein. Andaza byte me
+                // hai; asal naap har chakkar me phir
+                // hota hai, isliye andaza chhota pade
+                // toh agla chakkar aur kaatega.
+                val candidates = modelKeys
+                    .filter { it != safeModel }
+                    .map { key ->
+                        key to (
+                            key.toByteArray(
+                                Charsets.UTF_8
+                            ).size +
+                                (dayObject.opt(key)
+                                    ?.toString()
+                                    ?.toByteArray(
+                                        Charsets.UTF_8
+                                    )?.size ?: 0)
+                            )
+                    }
+                    .sortedByDescending { it.second }
+                var index = 0
+                while (index < candidates.size) {
+                    val excess = currentBytes -
+                        MAX_WRITE_BYTES
+                    if (excess <= 0) break
+                    var covered = 0
+                    while (index < candidates.size &&
+                        covered < excess
+                    ) {
+                        dayObject.remove(
+                            candidates[index].first
+                        )
+                        covered += candidates[index].second
+                        index++
+                    }
+                    currentBytes = serializedBytes()
+                }
+            }
+            if (currentBytes > MAX_WRITE_BYTES) {
+                // Abhi-jude model ke ajnabi khane bhi
+                // girao — ginati wale chaar khane hi
+                // asal hisaab hain.
+                val entryKeys = mutableListOf<String>()
+                val entryIter = entry.keys()
+                while (entryIter.hasNext()) {
+                    entryKeys.add(entryIter.next())
+                }
+                entryKeys.filter {
+                    it !in setOf(
+                        "calls", "prompt",
+                        "completion", "total_only"
+                    )
+                }.forEach { entry.remove(it) }
+                currentBytes = serializedBytes()
+            }
+            // §458: seema-paar file kabhi mat likho —
+            // phir bhi badi ho toh is baar ka hisaab
+            // chhod do, purani file waisi ki waisi
+            // bachi rahegi.
+            if (currentBytes > MAX_WRITE_BYTES) return
             write(context, root)
         } catch (ignored: Throwable) {
         }
     }
 
-    /** Null = file hai par kharab/na-padh-sakne wali. */
-    private fun readOrNull(context: Context): JSONObject? = try {
+    /**
+     * Padhai ki haalat: OK = hisaab mila (file na ho
+     * toh khaali), CORRUPT = JSON kharab/symlink
+     * (kinare rakhne layak), UNREADABLE = seema se
+     * badi ya IO galti (file achhuti rahegi, §458).
+     */
+    private enum class ReadState { OK, CORRUPT, UNREADABLE }
+
+    private fun readState(
+        context: Context
+    ): Pair<JSONObject?, ReadState> = try {
         val target = file(context)
         // File symlink ho toh padhai bahar ki hogi (bahar
         // ka hisaab report/tool me, aur add par woh data
@@ -355,21 +470,44 @@ object UsageStore {
         // badlav par link kinare (sirf link hatta hai,
         // bahar ki file waisi ki waisi), phir taaza hisaab.
         if (StoreGuard.isSymlink(target)) {
-            null
+            null to ReadState.CORRUPT
         } else if (target.exists()) {
-            JSONObject(
-                // §401: 60 din x 100 model x lambe naam
-                // 1MB paar kar sakte the — kata JSON
-                // kharab maan kar poora hisaab
-                // quarantine ho jata tha.
-                BoundedRead.fileText(target, 4_000_000)
-            )
+            // §401: 60 din x 100 model x lambe naam
+            // 1MB paar kar sakte the — kata JSON
+            // kharab maan kar poora hisaab
+            // quarantine ho jata tha.
+            // §458: kata-nishan ke saath padho —
+            // seema-paar sahi file kata JSON bankar
+            // kharab nahi maan li jayegi, woh
+            // UNREADABLE hai aur achhuti rahegi.
+            val (text, truncated) =
+                target.inputStream().use { input ->
+                    BoundedRead.textWithTruncation(
+                        input, MAX_READ_BYTES
+                    )
+                }
+            if (truncated) {
+                null to ReadState.UNREADABLE
+            } else {
+                JSONObject(text) to ReadState.OK
+            }
         } else {
-            JSONObject()
+            JSONObject() to ReadState.OK
         }
+    } catch (ignored: JSONException) {
+        // Asal kharab JSON hi kinare rakhne layak hai.
+        null to ReadState.CORRUPT
+    } catch (ignored: IOException) {
+        // §458: IO galti par file kharab saabit nahi
+        // hoti — achhuti rakho, quarantine nahi.
+        null to ReadState.UNREADABLE
     } catch (ignored: Throwable) {
-        null
+        null to ReadState.UNREADABLE
     }
+
+    /** Null = file hai par kharab/na-padh-sakne wali. */
+    private fun readOrNull(context: Context): JSONObject? =
+        readState(context).first
 
     private fun write(context: Context, root: JSONObject) {
         // Rename fail ho toh purana hisaab surakshit; is baar

@@ -1530,7 +1530,20 @@ function pump(room) {
   // Ack ka intezaar: jawab khoya ho toh maang kataar
   // ke aage wapas, agle poll par dobara jayegi.
   const waiter = room.waiting.get(item.id);
-  if (waiter && room.ackCapable) {
+  // §458: ack-kshemta pehli delivery par waiter
+  // me bandh lo. room.ackCapable har swikrit poll
+  // par badalta hai — ack wali Jenna ko delivery
+  // ke baad bina-ack poller (purani Jenna/dusri
+  // install) flag false kar de toh redelivery par
+  // koi timer nahi banta tha, woh delivery khoye
+  // toh caller 280s latak kar 503 khata aur
+  // MAX_REDELIVER tak kabhi pahunchta hi nahi.
+  if (waiter && waiter.ackTracked === null) {
+    waiter.ackTracked = room.ackCapable;
+  }
+  // Jawab-timer snapshot par: poller flip ke baad
+  // bhi 60s wali suraksha jaali bani rahe.
+  if (waiter && waiter.ackTracked) {
     if (waiter.replyTimer) clearTimeout(waiter.replyTimer);
     waiter.replyTimer = setTimeout(() => {
       waiter.replyTimer = null;
@@ -1543,7 +1556,11 @@ function pump(room) {
       pump(room);
     }, REPLY_MS);
   }
-  if (waiter && room.ackCapable && !waiter.acked) {
+  // Ack-timer dono par: bina-ack receiver ko 20s
+  // par baar-baar nahi thokna — uske paas dedup
+  // ka vaada nahi, kaam dohra ho sakta hai.
+  if (waiter && waiter.ackTracked &&
+      room.ackCapable && !waiter.acked) {
     if (waiter.ackTimer) clearTimeout(waiter.ackTimer);
     waiter.ackTimer = setTimeout(() => {
       waiter.ackTimer = null;
@@ -2405,7 +2422,7 @@ async function handleDoor(req, res, url) {
   }, WAIT_MS);
   addWaiting(room, id, {
     res, timer, acked: false, delivered: false, ackTimer: null,
-    replyTimer: null, redeliveries: 0, ip,
+    replyTimer: null, redeliveries: 0, ackTracked: null, ip,
   });
   room.queue.push(item);
   // Muse beech me kat jaye toh maang kataar se hatao —
