@@ -1111,8 +1111,12 @@ class SettingsStore(context: Context) {
     var providerKindId: String
         get() = prefs.getString(KEY_PROVIDER_KIND, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_PROVIDER_KIND, value.trim().take(32)).apply()
+            // §440: kata prakar ajnabi id bankar
+            // chup-chaap Auto par gir jata tha —
+            // user ka chunav seema paar par waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 32) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_PROVIDER_KIND, clean).apply()
             }
         }
 
@@ -1714,8 +1718,12 @@ class SettingsStore(context: Context) {
     var auxModel: String
         get() = prefs.getString(KEY_AUX_MODEL, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_AUX_MODEL, value.trim().take(256)).apply()
+            // §440: seema paar kaat kar galat naam/
+            // pata nahi banega — purana waisa hi
+            // (providerUrl/model wala §439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 256) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_AUX_MODEL, clean).apply()
             }
         }
 
@@ -2146,8 +2154,12 @@ class SettingsStore(context: Context) {
     var moaModels: String
         get() = prefs.getString(KEY_MOA_MODELS, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_MOA_MODELS, value.trim().take(1024)).apply()
+            // §440: seema paar kaat kar galat naam/
+            // pata nahi banega — purana waisa hi
+            // (providerUrl/model wala §439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 1024) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_MOA_MODELS, clean).apply()
             }
         }
 
@@ -2160,8 +2172,12 @@ class SettingsStore(context: Context) {
     var imageModel: String
         get() = prefs.getString(KEY_IMAGE_MODEL, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_IMAGE_MODEL, value.trim().take(256)).apply()
+            // §440: seema paar kaat kar galat naam/
+            // pata nahi banega — purana waisa hi
+            // (providerUrl/model wala §439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 256) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_IMAGE_MODEL, clean).apply()
             }
         }
 
@@ -2174,8 +2190,12 @@ class SettingsStore(context: Context) {
     var transcriptionModel: String
         get() = prefs.getString(KEY_TRANSCRIPTION_MODEL, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, value.trim().take(256)).apply()
+            // §440: seema paar kaat kar galat naam/
+            // pata nahi banega — purana waisa hi
+            // (providerUrl/model wala §439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 256) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, clean).apply()
             }
         }
 
@@ -2188,8 +2208,12 @@ class SettingsStore(context: Context) {
     var videoModel: String
         get() = prefs.getString(KEY_VIDEO_MODEL, "") ?: ""
         set(value) {
-            synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_VIDEO_MODEL, value.trim().take(256)).apply()
+            // §440: seema paar kaat kar galat naam/
+            // pata nahi banega — purana waisa hi
+            // (providerUrl/model wala §439 niyam).
+            val clean = value.trim()
+            if (clean.length <= 256) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_VIDEO_MODEL, clean).apply()
             }
         }
 
@@ -2474,7 +2498,12 @@ class SettingsStore(context: Context) {
     var bridgeRepo: String
         get() = prefs.getString(KEY_BRIDGE_REPO, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_BRIDGE_REPO, value.trim().take(256)).apply()
+            // §440: kata repo galat jagah PAT
+            // bhejta — seema paar par purana waisa hi.
+            val clean = value.trim()
+            if (clean.length <= 256) {
+                prefs.edit().putString(KEY_BRIDGE_REPO, clean).apply()
+            }
         }
 
     fun bridgeRepoOrDefault(): String =
@@ -2502,9 +2531,14 @@ class SettingsStore(context: Context) {
     var cloudWorkerUrl: String
         get() = prefs.getString(KEY_CLOUD_WORKER_URL, "") ?: ""
         set(value) {
-            prefs.edit().putString(
-                KEY_CLOUD_WORKER_URL, value.trim().trimEnd('/').take(2048)
-            ).apply()
+            // §440: kata pata dusra endpoint hai —
+            // seema paar par purana waisa hi.
+            val clean = value.trim().trimEnd('/')
+            if (clean.length <= 2048) {
+                prefs.edit().putString(
+                    KEY_CLOUD_WORKER_URL, clean
+                ).apply()
+            }
         }
 
     /** Skin ka naam (Phase 9); khaali = asal dark. */

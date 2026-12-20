@@ -23140,3 +23140,89 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §440 Do-agent audit jaal 10 (2026-12-20 subah, 06:33 run)
+
+Relay (4) + Android (6) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Sthapit ginati aam ke khilaf nahi:**
+  rateAllow me exempt entry kul seema me
+  ginti thi — nakli sthapit flood suchi
+  6000 bhar de toh neend se lauti asal
+  Jenna (90s purana poll = aam) pehla
+  poll 429 kha kar sthapit ban hi nahi
+  pati thi. Kul seema ab sirf aam ginati
+  (_nonExempt) par; per-IP sab par wahi.
+- **Bridge egress karz jaanch:** inbox/
+  message padhai byte bucket charge karti
+  thi par karz jaanch kahin nahi — 120/min
+  x ~400KB ek IP se bina seema. Karz ho
+  toh 429 (lookup wala niyam).
+- **Reserved reader aakhri 4:** nakli
+  ack trickle saare 32 slot bhar sakta
+  tha (ack sub-cap nahi tha). Aam reserved
+  kul 28, aakhri 4 sirf 30-min sthapit
+  kamre ke ack/reply ke liye.
+- **Idle reserve predicate:** everPaired
+  YA 30-min tha — ek self-pair se nakli
+  kamra aakhri 8 idle jagah le leta tha.
+  Ab paired wala hi (pair + 30-min).
+
+Android:
+- **Ek kata-jawab pehchan:** isAbnormalFinish
+  (sirf stop/end_turn/tool-maang pura;
+  length/safety/refusal/error/pause_turn/
+  ajnabi = adhura). Aux ki purani suchi me
+  Gemini SAFETY aadi nahi the — safety-ruka
+  aadha saar cache me pakka ho jata tha.
+- **MoA kata jawab:** askOne/synthesize
+  kata-nishan laate hain (finish ya builder
+  cap); kata rai header+note me adhuri,
+  kata jod antim jawab nahi (kachche jawab
+  + wajah), akela kata jawab note seema ke
+  baad — kata-note kat nahi sakta.
+- **Plan kata:** kati yojana rakhi nahi
+  jati, haan ke liye nahi jati (khatra wali
+  aakhri line hi gayab hoti thi).
+- **Subagent kata:** kata jawab safal natija
+  nahi — adhura natija + attempted note
+  (provider tool maang saaf kar deta tha,
+  isliye pehle "ho gaya" jata tha).
+- **Setter kataav band:** aux/MoA/image/
+  transcription/video model, cloudWorkerUrl,
+  bridgeRepo, providerKindId — seema paar
+  kaat kar galat naam/pata nahi, purana
+  waisa hi (§439 providerUrl wala niyam).
+  Khaali-clear wale waisi hi.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1482 class, sirf purani
+warnings. Relay node --check saaf; local smoke
+healthz 200, bridge send→inbox 200, 404 pass.
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§440 agle ek-saath
+build me jayenge.
+Bache jaal: poll-coverage sthapit pehchan
+(30 poll/30 min, gap reset), firstPollAt
+tombstone (neend/evict par pehchan bache),
+bridge everMsg umar, shared byte-bucket
+karz-zahar, backup-key 5/MoA 4 chup-chaap
+kataav, persona/wake setter kataav, Jobs
+HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web
+UI), Drive resumable upload (phone test
+pehle), user-faisla wale (LAN HTTP chaabi,
+diagnostic cron-read, FLAG_SECURE, signing
+keystore tracked, ambiguous-POST,
+share-draft, same-URL DOM pin), widget
+phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

@@ -10,6 +10,7 @@ import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.isAbnormalFinish
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isTransientRouteProblem
 import com.radhe.assistant.providers.modelClientFor
@@ -135,13 +136,15 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 null
             }
             if (fallbackAnswer != null &&
-                fallbackAnswer.second.isNotBlank()
+                fallbackAnswer.text.isNotBlank()
             ) {
-                answers = answers +
-                    (fallbackAnswer.first to
-                        fallbackAnswer.second)
+                answers = answers + Triple(
+                    fallbackAnswer.model,
+                    fallbackAnswer.text,
+                    fallbackAnswer.truncated
+                )
                 fallbackUsed = true
-                fallbackRouteIndex = fallbackAnswer.third
+                fallbackRouteIndex = fallbackAnswer.index
             }
         }
         val good = answers.filter { it.second.isNotBlank() }
@@ -149,9 +152,17 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             return "Kisi model ka jawab nahi aaya. Model naam Settings me jaancho."
         }
         if (good.size == 1) {
+            // §440: kata jawab kata-note ke bina
+            // pura nahi dikhega — note seema ke
+            // BAAD judta hai, kat nahi sakta.
             return "Sirf ek model (${PromptFence.strip(good[0].first)}) " +
                 "ka jawab aaya:\n" +
-                BoundedRead.takeSafe(good[0].second, MAX_ANSWER_CHARS)
+                BoundedRead.takeSafe(good[0].second, MAX_ANSWER_CHARS) +
+                if (good[0].third) {
+                    "\n\n(Yeh jawab beech me kat gaya tha — adhura hai.)"
+                } else {
+                    ""
+                }
         }
         // Har model ko barabar hissa: pehle har jawab
         // 6000 tak judta tha aur kul 16000 par katne se
@@ -164,8 +175,13 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             // kul seema ke andar rahe.
             MAX_JOINED_CHARS / good.size.coerceAtLeast(1) - 64
         )
-        val joined = good.joinToString("\n\n") { (model, text) ->
-            "--- Model: ${PromptFence.strip(model)} ---\n" +
+        val joined = good.joinToString("\n\n") { (model, text, cut) ->
+            // §440: kata jawab tolne wale ko bhi
+            // adhura dikhe — header me nishan,
+            // warna kata-note seema par kat jata tha.
+            "--- Model: ${PromptFence.strip(model)}" +
+                (if (cut) " (adhura jawab)" else "") +
+                " ---\n" +
                 BoundedRead.takeSafe(
                     SecretGuard.scrub(text), perModelCap
                 )
@@ -190,10 +206,16 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         } else {
             snap
         }
-        val synthesis = synthesize(
+        val synthPair = synthesize(
             synthSnap, question, joined,
             minOf(SYNTH_TIMEOUT_MS, remainingMs())
         )
+        // §440: kata jod antim jawab nahi banega —
+        // kachche jawab imaandari se, wajah ke saath.
+        val synthCut = synthPair.second &&
+            !synthPair.first.isNullOrBlank()
+        val synthesis =
+            if (synthPair.second) null else synthPair.first
         // Kuch model mare hon toh aadhi rai ko poori toli
         // hui rai mat batao — ginati saaf bolo. Dusre
         // dimag wala jawab ginati me alag se dikhe:
@@ -208,6 +230,19 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                         "model jawab nahi de paye; upar " +
                         "wali rai bache ${good.size} " +
                         "modelon ki hai.)"
+                )
+            }
+            val cutCount = good.count { it.third }
+            if (cutCount > 0) {
+                append(
+                    "\n\n($cutCount model ka jawab beech " +
+                        "me kat gaya tha — woh rai adhuri hai.)"
+                )
+            }
+            if (synthCut) {
+                append(
+                    "\n\n(Antim jod beech me kat gaya, " +
+                        "isliye kachche jawab diye hain.)"
                 )
             }
             if (fallbackUsed) {
@@ -239,11 +274,20 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         // hai — safety-block/deterministic
         // galti khaali-jawab wale niyam se dusre
         // dimag par nahi jayegi.
-        val blankSuccess: Boolean
+        val blankSuccess: Boolean,
+        // §440: jawab beech me kata tha kya.
+        val truncated: Boolean
+    )
+
+    private class FallbackAnswer(
+        val model: String,
+        val text: String,
+        val truncated: Boolean,
+        val index: Int
     )
 
     private class CollectResult(
-        val answers: List<Pair<String, String>>,
+        val answers: List<Triple<String, String, Boolean>>,
         /** Koi call quota/key/login par atki thi —
          *  dusre dimag se ek jawab laana banta hai. */
         val routeProblem: Boolean,
@@ -279,13 +323,16 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                 var routeProblem = false
                 var primaryDead = false
                 var failed = false
+                var truncated = false
                 val text = try {
-                    askOne(
+                    val pair = askOne(
                         client, primary, model, question,
                         retryRateLimit =
                             snap.fallbacks.isEmpty(),
                         timeoutMs = timeoutMs
                     )
+                    truncated = pair.second
+                    pair.first
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
@@ -326,12 +373,15 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                         (!failed && text.isBlank()),
                     primaryDead,
                     blankSuccess = !failed &&
-                        text.isBlank()
+                        text.isBlank(),
+                    truncated = truncated
                 )
             }
         }.map { it.await() }
         CollectResult(
-            results.map { it.model to it.text },
+            results.map {
+                Triple(it.model, it.text, it.truncated)
+            },
             results.any { it.routeProblem },
             // Ek model mare aur baaki jawab dein toh
             // poora primary dimag mara nahi mana
@@ -356,7 +406,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         snap: ProviderSnapshot,
         question: String,
         budgetMs: Long
-    ): Triple<String, String, Int>? {
+    ): FallbackAnswer? {
         // Har raaste ko taaza 90s nahi: kul bacha
         // budget hi seema hai, raaste usi me bant-te
         // hain.
@@ -369,7 +419,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             if (remainingMs <= 0L) return null
             val single = route.copy(fallbacks = emptyList())
             try {
-                val text = askOne(
+                val pair = askOne(
                     moaClientFor(single), single,
                     single.model, question,
                     // Aakhri raaste par hi 429-retry,
@@ -381,8 +431,11 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                         MODEL_TIMEOUT_MS, remainingMs
                     )
                 )
-                if (text.isNotBlank()) {
-                    return Triple(single.model, text, index)
+                if (pair.first.isNotBlank()) {
+                    return FallbackAnswer(
+                        single.model, pair.first,
+                        pair.second, index
+                    )
                 }
                 // Khaali jawab par agla dimag (§345) —
                 // pehle yahi ruk jata tha, kataar ke
@@ -427,7 +480,7 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         question: String,
         retryRateLimit: Boolean,
         timeoutMs: Long = MODEL_TIMEOUT_MS
-    ): String {
+    ): Pair<String, Boolean> {
         if (timeoutMs <= 0L) {
             throw ModelCallException(
                 "Server jawab nahi de raha — samay " +
@@ -435,7 +488,8 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
             )
         }
         val builder = StringBuilder()
-        streamWithRouteDeadlines(
+        var builderCapped = false
+        val result = streamWithRouteDeadlines(
             snap, model,
             listOf(
                 ChatMessage(
@@ -470,15 +524,25 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                             builder.length
                     )
                 )
+                if (builder.length >= MAX_RAW_CHARS) {
+                    builderCapped = true
+                }
+            } else if (piece.isNotEmpty()) {
+                builderCapped = true
             }
         }
         // Raw jawab (soch/mood tag) jod wale
         // aur main model ko nahi jayega.
+        // §440: dusra hissa = jawab kata tha
+        // (finish ya builder cap) — pehle kata
+        // jawab achhi rai ginna jata tha aur
+        // kata-note seema par kat jata tha.
         return JennaPersona.cleanForChat(
             JennaPersona.stripAllMoodTags(
                 builder.toString()
             )
-        ).trim()
+        ).trim() to (builderCapped ||
+            result.isAbnormalFinish())
     }
 
     /** Asal model sab rai tolkar ek antim jawab banaye. */
@@ -487,15 +551,16 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
         question: String,
         joined: String,
         timeoutMs: Long
-    ): String? =
+    ): Pair<String?, Boolean> =
         if (timeoutMs <= 0L) {
-            null
+            null to false
         } else try {
             val builder = StringBuilder()
+            var builderCapped = false
             // Jod wali call par bhi per-attempt
             // seema: atka pehla dimag poore 90s kha
             // kar dusre dimag ko mauka nahi deta tha.
-            streamWithRouteDeadlines(
+            val result = streamWithRouteDeadlines(
                 snap, snap.model,
                 listOf(
                     ChatMessage(
@@ -531,17 +596,26 @@ class AskModelsTool(private val settings: SettingsStore) : Tool {
                                 builder.length
                         )
                     )
+                    if (builder.length >= MAX_RAW_CHARS) {
+                        builderCapped = true
+                    }
+                } else if (piece.isNotEmpty()) {
+                    builderCapped = true
                 }
             }
+            // §440: kata jod antim jawab nahi —
+            // bulane wala kachche jawab dega.
             JennaPersona.cleanForChat(
                 JennaPersona.stripAllMoodTags(
                     builder.toString()
                 )
-            ).trim().ifBlank { null }
+            ).trim().ifBlank { null } to
+                (builderCapped ||
+                    result.isAbnormalFinish())
         } catch (error: CancellationException) {
             throw error
         } catch (ignored: Throwable) {
-            null
+            null to false
         }
 
     private companion object {

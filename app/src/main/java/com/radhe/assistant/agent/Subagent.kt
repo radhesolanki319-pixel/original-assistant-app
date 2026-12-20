@@ -11,6 +11,7 @@ import com.radhe.assistant.providers.ChatMessage
 import com.radhe.assistant.providers.ModelCallException
 import com.radhe.assistant.providers.ModelClient
 import com.radhe.assistant.providers.ProviderKind
+import com.radhe.assistant.providers.isAbnormalFinish
 import com.radhe.assistant.providers.modelClientFor
 import com.radhe.assistant.providers.ToolSpec
 import com.radhe.assistant.tools.ApprovalGate
@@ -355,6 +356,7 @@ class DelegateTaskTool(
                     maxOf(60_000L, remainingMs / 2)
                 )
             }
+            var builderCapped = false
             val result = streamWithRouteDeadlines(
                 snap, snap.model, messages, toolSpecs,
                 totalTimeoutMs = callTimeoutMs,
@@ -368,6 +370,11 @@ class DelegateTaskTool(
                             piece, MAX_RAW_CHARS - text.length
                         )
                     )
+                    if (text.length >= MAX_RAW_CHARS) {
+                        builderCapped = true
+                    }
+                } else if (piece.isNotEmpty()) {
+                    builderCapped = true
                 }
             }
             if (result.toolCalls.isEmpty() || round >= MAX_ROUNDS) {
@@ -383,7 +390,16 @@ class DelegateTaskTool(
                 // kaam adhura hai — pura jaisa mat batao,
                 // warna main model user ko "ho gaya" bol
                 // dega.
-                val adhura = result.toolCalls.isNotEmpty()
+                // §440: kata jawab (length/safety/
+                // error ya builder cap) par provider
+                // tool maang saaf kar deta hai, isliye
+                // pehle woh safal natija bankar jata
+                // tha aur main model "ho gaya" bol
+                // deta tha. Kata = adhura.
+                val cut = builderCapped ||
+                    result.isAbnormalFinish()
+                val adhura = result.toolCalls.isNotEmpty() ||
+                    cut
                 // Round-seema par adhura ruke toh bhi
                 // attempted-note jayega, warna main
                 // model ho chuka kaam dohra chala
@@ -406,15 +422,24 @@ class DelegateTaskTool(
                 }
                 return when {
                     answer.isBlank() && adhura ->
-                        "Subagent ka kaam adhura raha (round " +
-                            "seema aa gayi, aakhri kadam pura " +
-                            "nahi hua)." + note
+                        "Subagent ka kaam adhura raha (" +
+                            (if (cut) {
+                                "jawab beech me kat gaya"
+                            } else {
+                                "round seema aa gayi"
+                            }) +
+                            ", aakhri kadam pura nahi hua)." +
+                            note
                     answer.isBlank() ->
                         "Subagent ne khaali natija diya." + note
                     adhura ->
-                        "Subagent ka adhura natija (round " +
-                            "seema par ruka, aakhri kadam pura " +
-                            "nahi hua):\n" +
+                        "Subagent ka adhura natija (" +
+                            (if (cut) {
+                                "jawab beech me kat gaya"
+                            } else {
+                                "round seema par ruka"
+                            }) +
+                            ", aakhri kadam pura nahi hua):\n" +
                             answer.take(
                                 BoundedRead.chunkEnd(
                                     answer, 0, MAX_RESULT_CHARS
@@ -800,15 +825,17 @@ class MakePlanTool(
         ) {
             return "Provider taiyaar nahi hai — yojana nahi ban sakti."
         }
+        var planCut = false
         val plan = try {
             val text = StringBuilder()
+            var builderCapped = false
             // Chhota model naam galat ho toh yojana
             // asal model se bane, chup-chaap mare nahi.
             // Per-attempt seema bhi: atki pehli
             // chaabi poore 60s kha kar backup/dusre
             // dimag ko mauka nahi deti thi
             // (streamWithRouteDeadlines dekho).
-            streamWithRouteDeadlines(
+            val result = streamWithRouteDeadlines(
                 snap, snap.auxModel,
                 listOf(
                     ChatMessage(
@@ -842,8 +869,19 @@ class MakePlanTool(
                             MAX_RAW_CHARS - text.length
                         )
                     )
+                    if (text.length >= MAX_RAW_CHARS) {
+                        builderCapped = true
+                    }
+                } else if (piece.isNotEmpty()) {
+                    builderCapped = true
                 }
             }
+            // §440: kati yojana adhuri hai — khatra/
+            // seema wali aakhri line hi gayab hoti
+            // hai, isliye woh rakhi/haan ke liye
+            // nahi jayegi.
+            planCut = builderCapped ||
+                result.isAbnormalFinish()
             // Yojana me mood tag/soch/code-naam nahi
             // jayega (MoA/subagent wala hi jaal) —
             // pehle woh plan file aur tool natije
@@ -861,6 +899,12 @@ class MakePlanTool(
         if (plan.isNullOrBlank()) {
             return "Yojana nahi bani (model jawab nahi aaya). " +
                 "Seedha kaam shuru karne se pehle user se puch lo."
+        }
+        if (planCut) {
+            return "Yojana adhuri bani (jawab beech me " +
+                "kat gaya) — rakhi nahi gayi aur is par " +
+                "haan mat lo. Dobara yojana banao:\n\n" +
+                BoundedRead.takeSafe(plan, MAX_PLAN_CHARS)
         }
         val saved = savePlan(goal, plan)
         return "Yojana taiyaar hai" +

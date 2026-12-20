@@ -195,6 +195,7 @@ function rateAllow(times, ip, perIp, globalCap,
   if (times._counts === undefined) {
     times._head = 0;
     times._counts = new Map();
+    times._nonExempt = 0;
   }
   while (times._head < times.length &&
       times[times._head].t < now - 60_000) {
@@ -202,6 +203,9 @@ function rateAllow(times, ip, perIp, globalCap,
     const n = (times._counts.get(old.ip) || 1) - 1;
     if (n <= 0) times._counts.delete(old.ip);
     else times._counts.set(old.ip, n);
+    if (!old.exempt && times._nonExempt > 0) {
+      times._nonExempt--;
+    }
   }
   if (times._head >= 1024 &&
       times._head * 2 >= times.length) {
@@ -212,11 +216,16 @@ function rateAllow(times, ip, perIp, globalCap,
   // ya taaza poll) kul seema se bahar hai — warna
   // kai IP ka nakli flood kul bucket bhar kar asal
   // jawab/poll band kar deta tha. Per-IP seema sab
-  // par lagti hai; sthapit maang ginati me judti
-  // hai taaki nakli ko jagah kam mile.
+  // par lagti hai.
+  // §440: sthapit ginati ab aam maang ke khilaf
+  // nahi ginti — pehle nakli sthapit flood suchi
+  // 6000 bhar deta tha aur neend/network se lauti
+  // asal Jenna (90s se purana poll = aam maang)
+  // pehla poll hi 429 kha kar kabhi sthapit ban
+  // hi nahi pati thi. Kul seema sirf aam ginati par.
   if ((times._counts.get(ip) || 0) >= perIp ||
       (!exemptGlobal &&
-        times.length - times._head >= globalCap)) {
+        times._nonExempt >= globalCap)) {
     return false;
   }
   // §437: sthapit (exempt) maang bhi suchi me
@@ -256,8 +265,9 @@ function rateAllow(times, ip, perIp, globalCap,
     ov.n++;
     return true;
   }
-  times.push({ t: now, ip });
+  times.push({ t: now, ip, exempt: !!exemptGlobal });
   times._counts.set(ip, (times._counts.get(ip) || 0) + 1);
+  if (!exemptGlobal) times._nonExempt++;
   return true;
 }
 
@@ -940,7 +950,8 @@ function noteCancelled(room, id) {
   flushCancelled(room);
 }
 
-function readBody(req, limit, reserved, deadlineMs, kind) {
+function readBody(req, limit, reserved, deadlineMs, kind,
+    established) {
   const max = limit || MAX_BODY;
   // Ghoshit lambai seema se badi ho toh slot liye
   // bina mana — trickle slot nahi rokega (§397).
@@ -968,8 +979,14 @@ function readBody(req, limit, reserved, deadlineMs, kind) {
   // khaali slot 25-32 hote hue bhi 429 khata tha.
   // Sub-cap hi asal cap: ack 32, reply 28 (aakhri
   // 4 sirf ack), per-IP 3 bandha hai.
+  // §440: nakli reserved trickle kul 28 se aage
+  // nahi — aakhri 4 slot 30-min sthapit kamre ke
+  // ack ke liye bachein. Pehle ack par koi sub-cap
+  // nahi tha: 11 IP x 3 trickle saare 32 slot bhar
+  // kar asal ack ko 429 dete the.
   const useReserved = reserved &&
     (kind !== "reply" || replyReservedReaders < 10) &&
+    (established || reservedReaders < 28) &&
     (reservedReadersByIp.get(ip) || 0) <
       MAX_RESERVED_READERS_PER_IP;
   const cap = useReserved
@@ -1404,7 +1421,8 @@ async function handleAck(req, res) {
     const ackReserved =
       Date.now() - room.lastPollAt < 120_000;
     data = JSON.parse(
-      await readBody(req, 4096, ackReserved, 5000, "ack"));
+      await readBody(req, 4096, ackReserved, 5000, "ack",
+        roomEstablished(room)));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -1502,7 +1520,8 @@ async function handleReply(req, res) {
     // reader cap concurrency pehle se bandhta hai.
     data = JSON.parse(
       await readBody(req, MAX_REPLY_BODY,
-        replyReserved, 60_000, "reply"));
+        replyReserved, 60_000, "reply",
+        roomEstablished(room)));
   } catch (e) {
     room.pending--;
     room.ackReplyReaders--;
@@ -2500,6 +2519,14 @@ async function handleBridgeSendInner(req, res, room) {
       truncated, message: pub });
 }
 function handleBridgeInbox(req, res, url) {
+  // §440: byte karz ho toh bridge padhai mana —
+  // pehle egress sirf charge hota tha, jaanch
+  // kahin nahi: 120/min x ~400KB (escape-heavy
+  // text par aur zyada) ek IP se bina seema.
+  if (httpByteBucket(clientIp(req)).tokens < 0) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   // §430: inbox padhai par rate seema — pehle
   // chhoti GET har baar ~400KB JSON dobara bana
   // kar bhejti thi, bina kisi seema ke.
@@ -2556,6 +2583,11 @@ function handleBridgeInbox(req, res, url) {
       ({ storedAt, bytes, ...m }) => m) });
 }
 function handleBridgeMessage(req, res, msgId) {
+  // §440: byte karz jaanch inbox wala hi.
+  if (httpByteBucket(clientIp(req)).tokens < 0) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   if (!rateAllow(bridgeReadTimes, clientIp(req),
       120, 6000, bridgeRoomEstablished(req))) {
     return sendJson(res, 429,
@@ -3217,10 +3249,14 @@ server.on("upgrade", (req, socket, head) => {
           totalIdle += r.idle.length;
         }
         // §437: aakhri 8 idle jagah sthapit kamre
-        // (pehle pair hua / 30 minute purana) ke
-        // liye — 8 IP x 8 nakli idle kul 64 bhar
+        // ke liye — 8 IP x 8 nakli idle kul 64 bhar
         // kar asal phone ka judna band kar dete the.
-        const idleCap = (room.everPaired ||
+        // §440: paired wala hi predicate (pair hua
+        // AUR 30 minute purana) — pehle ek self-pair
+        // se nakli kamra turant aakhri jagah le leta
+        // tha. Restart ke pehle 30 min cap 56 wala
+        // svikaar kinara waisa hi.
+        const idleCap = (room.everPaired &&
           Date.now() - (room.firstSeen || 0) >
             1_800_000) ? 64 : 56;
         if (totalIdle >= idleCap) {

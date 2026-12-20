@@ -951,6 +951,26 @@ fun isKeyQuotaRefusal(code: Int, body: String): Boolean =
  * streamChat raaste (asal chat + peeche wali call) yahi
  * jaal lagate hain, isliye koi client chhoota nahi.
  */
+/**
+ * §440: jawab adhura ruka kya — kata (length/
+ * MAX_TOKENS/max_tokens), safety/refusal, error,
+ * pause_turn, ya koi ajnabi finish. Sirf aam
+ * pura-finish (stop/end_turn/tool maang) hi pura
+ * hai; null matlab client ne koi finish nahi diya
+ * (kata-note wahi sambhalta hai). Aux/MoA/plan/
+ * subagent sab yahi ek pehchan use karte hain —
+ * pehle har jagah apni adhuri suchi thi aur Gemini
+ * SAFETY wala aadha saar cache me pakka ho jata tha.
+ */
+fun ChatResult.isAbnormalFinish(): Boolean {
+    val finish = finishReason?.trim()?.lowercase()
+    if (finish.isNullOrEmpty()) return false
+    return finish !in setOf(
+        "stop", "end_turn", "tool_calls",
+        "tool_use", "function_call", "stop_sequence"
+    )
+}
+
 fun ChatResult.clearToolsOnSafetyStop(): ChatResult {
     if (toolCalls.isEmpty()) return this
     val safetyStop = finishReason in setOf(

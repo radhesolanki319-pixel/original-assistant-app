@@ -23,6 +23,7 @@ import com.radhe.assistant.providers.clearToolsOnSafetyStop
 import com.radhe.assistant.providers.hasDeterministic4xx
 import com.radhe.assistant.providers.hasErrorTag
 import com.radhe.assistant.providers.hasVisibleText
+import com.radhe.assistant.providers.isAbnormalFinish
 import com.radhe.assistant.providers.isPureModelNotFound
 import com.radhe.assistant.providers.isRouteProblem
 import com.radhe.assistant.providers.isServerSideError
@@ -2956,13 +2957,12 @@ class AssistantAgent(
             // badha kar beech ki baat hamesha ke liye
             // gayab kar deta tha. Null = Tier-1/
             // chhod do, wahi purana fail raasta.
-            val finish = auxResult.finishReason
-                ?.lowercase()
-            if (builderCapped || finish in setOf(
-                    "length", "max_tokens", "error",
-                    "content_filter", "refusal",
-                    "model_context_window_exceeded"
-                )
+            // §440: ek hi pehchan — Gemini SAFETY/
+            // RECITATION aadi bhi adhura hai, pehle
+            // woh suchi me nahi the aur safety-ruka
+            // aadha saar cache me pakka ho jata tha.
+            if (builderCapped ||
+                auxResult.isAbnormalFinish()
             ) {
                 return null to false
             }
