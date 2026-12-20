@@ -97,20 +97,75 @@ object LearningStore {
             // purani seekhon ko seema se bahar dhakel
             // dete the aur woh chup-chaap gayab ho jati
             // thi (kanban/goals wala hi jaal).
-            val parsedAll = json.parseToJsonElement(
+            val root = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.mapNotNull { el ->
+            ).jsonArray
+            // §445: field seema-paar ho toh kata vishay/
+            // seekh pehchan badal kar load nahi hogi —
+            // file kharab hai (cron/goals wala tareeka):
+            // null par quarantine + bell. Object-na-
+            // hone wale element purani tarah sirf
+            // chhutte hain, poori suchi nahi girti.
+            for (el in root) {
+                val obj = try {
+                    el.jsonObject
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawTopic = try {
+                    obj["topic"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawLesson = try {
+                    obj["lesson"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                if (rawTopic.length > MAX_TOPIC_CHARS ||
+                    rawLesson.length > MAX_LESSON_CHARS
+                ) {
+                    throw IllegalStateException(
+                        "seekh field hadd se bada"
+                    )
+                }
+                val rawRelated = try {
+                    obj["related"]?.jsonArray
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (rawRelated != null) {
+                    if (rawRelated.size > MAX_RELATED) {
+                        throw IllegalStateException(
+                            "seekh jude vishay hadd se zyada"
+                        )
+                    }
+                    for (relEl in rawRelated) {
+                        val relText = try {
+                            relEl.jsonPrimitive.contentOrNull
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                        if (relText != null &&
+                            relText.length > MAX_TOPIC_CHARS
+                        ) {
+                            throw IllegalStateException(
+                                "seekh juda vishay hadd se bada"
+                            )
+                        }
+                    }
+                }
+            }
+            val parsedAll = root.mapNotNull { el ->
               // Ek kharab element poori seekh-suchi nahi girayega.
               try {
                 val obj = el.jsonObject
-                val topic = BoundedRead.takeSafe(
-                    obj["topic"]?.jsonPrimitive?.contentOrNull ?: "",
-                    MAX_TOPIC_CHARS
-                )
-                val lesson = BoundedRead.takeSafe(
-                    obj["lesson"]?.jsonPrimitive?.contentOrNull ?: "",
-                    MAX_LESSON_CHARS
-                )
+                val topic =
+                    obj["topic"]?.jsonPrimitive?.contentOrNull ?: ""
+                val lesson =
+                    obj["lesson"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (topic.isBlank() || lesson.isBlank()) {
                     null
                 } else {
@@ -121,14 +176,8 @@ object LearningStore {
                         lesson = lesson,
                         related = try {
                             obj["related"]?.jsonArray
-                                ?.take(MAX_RELATED)
                                 ?.mapNotNull {
                                     it.jsonPrimitive.contentOrNull
-                                        ?.let { name ->
-                                            BoundedRead.takeSafe(
-                                                name, MAX_TOPIC_CHARS
-                                            )
-                                        }
                                 } ?: emptyList()
                         } catch (ignored: Throwable) {
                             emptyList()
@@ -260,6 +309,14 @@ object LearningStore {
         val rawTopic = topic.trim().replace(Regex("\\s+"), " ")
         val rawLesson = lesson.trim().replace(Regex("\\s+"), " ")
         if (rawTopic.isBlank() || rawLesson.isBlank()) return null
+        // §445: seema-paar kata vishay dusri seekh ki
+        // pehchan ban sakta tha — kaatna band, saaf
+        // mana (tool jawab me seema likhi jati hai).
+        if (rawTopic.length > MAX_TOPIC_CHARS ||
+            rawLesson.length > MAX_LESSON_CHARS
+        ) {
+            return null
+        }
         // Jude vishay seema-band pehle: hadd-badi suchi
         // ke hazaaron naam har jaanch/safai se guzarte
         // the, jabki rakhne sirf 6 hain.
@@ -276,17 +333,21 @@ object LearningStore {
         ) {
             return null
         }
-        val cleanTopic = BoundedRead.takeSafe(
-            rawTopic, MAX_TOPIC_CHARS
-        )
-        val cleanLesson = BoundedRead.takeSafe(
-            rawLesson, MAX_LESSON_CHARS
-        )
+        val cleanTopic = rawTopic
+        val cleanLesson = rawLesson
+        // §445: juda vishay bhi kata nahi jayega, aur
+        // 6 se zyada chup-chaap girenge nahi — mana.
+        if (cappedRelated.any {
+                it.trim().length > MAX_TOPIC_CHARS
+            }
+        ) {
+            return null
+        }
         val cleanRelated = cappedRelated
-            .map { BoundedRead.takeSafe(it.trim(), MAX_TOPIC_CHARS) }
+            .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals(cleanTopic, true) }
             .distinctBy { it.lowercase() }
-            .take(MAX_RELATED)
+        if (cleanRelated.size > MAX_RELATED) return null
         val items = (loadForChange(context) ?: return null).toMutableList()
         val existingIndex = items.indexOfFirst {
             it.topic.equals(cleanTopic, true) &&
@@ -465,6 +526,39 @@ class LearningAddTool(private val context: Context) : Tool {
 
     override suspend fun run(argsJson: String): String {
         val args = ToolArgs.parse(argsJson)
+        // §445: seema-paar kati seekh nahi rakhegi —
+        // saaf mana, seema ke saath. Lambai wahi
+        // saaf roop par jo store rakhta hai.
+        val cleanTopic = ToolArgs.string(args, "topic")
+            .trim().replace(Regex("\\s+"), " ")
+        val cleanLesson = ToolArgs.string(args, "lesson")
+            .trim().replace(Regex("\\s+"), " ")
+        if (cleanTopic.length > 80) {
+            return "Seekh ka vishay hadd se lamba hai " +
+                "(80 akshar seema) — chhota karke bolo, " +
+                "kata hua nahi rakha jayega."
+        }
+        if (cleanLesson.length > 400) {
+            return "Seekh hadd se lambi hai " +
+                "(400 akshar seema) — chhota karke bolo, " +
+                "kati hui nahi rakhi jayegi."
+        }
+        val relatedNames = ToolArgs.string(args, "related")
+            .split(",").map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (relatedNames.any { it.length > 80 }) {
+            return "Juda vishay hadd se lamba hai " +
+                "(80 akshar seema) — chhota karke bolo, " +
+                "kata hua nahi rakha jayega."
+        }
+        if (relatedNames
+                .filter { !it.equals(cleanTopic, true) }
+                .distinctBy { it.lowercase() }.size > 6
+        ) {
+            return "Jude vishay hadd se zyada hain " +
+                "(6 ki seema) — kam karke bolo, baaki " +
+                "chup-chaap nahi giraye jayenge."
+        }
         val item = LearningStore.add(
             context,
             ToolArgs.string(args, "topic"),

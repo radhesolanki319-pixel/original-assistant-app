@@ -43,6 +43,8 @@ object GoalStore {
     private const val MAX_GOALS = 30
     private const val MAX_NOTES = 20
     private const val MAX_NOTE_CHARS = 300
+    private const val MAX_TITLE_CHARS = 200
+    private const val MAX_DETAIL_CHARS = 1000
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -112,9 +114,68 @@ object GoalStore {
             // Seema-band scan + field: restore/haath se bani badi
             // file hazaaron goal ya MB-lamba title memory/prompt
             // me nahi ghusayegi. Seema wahi jo add() lagata hai.
-            val parsed = json.parseToJsonElement(
+            val root = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.mapNotNull { el ->
+            ).jsonArray
+            // §445: field seema-paar ho toh kata title/
+            // detail/note pehchan badal kar load nahi
+            // hoga — file kharab hai (cron wala
+            // tareeka): null par quarantine + bell.
+            // Object-na-hone wale element purani tarah
+            // sirf chhutte hain, poori file nahi girti.
+            for (el in root) {
+                val obj = try {
+                    el.jsonObject
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawTitle = try {
+                    obj["title"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawDetail = try {
+                    obj["detail"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                if (rawTitle.length > MAX_TITLE_CHARS ||
+                    rawDetail.length > MAX_DETAIL_CHARS
+                ) {
+                    throw IllegalStateException(
+                        "goal field hadd se bada"
+                    )
+                }
+                val rawNotes = try {
+                    obj["notes"]?.jsonArray
+                } catch (ignored: Throwable) {
+                    null
+                }
+                if (rawNotes != null) {
+                    if (rawNotes.size > MAX_NOTES) {
+                        throw IllegalStateException(
+                            "goal notes hadd se zyada"
+                        )
+                    }
+                    for (noteEl in rawNotes) {
+                        val noteText = try {
+                            noteEl.jsonPrimitive.contentOrNull
+                        } catch (ignored: Throwable) {
+                            null
+                        }
+                        if (noteText != null &&
+                            noteText.length > MAX_NOTE_CHARS
+                        ) {
+                            throw IllegalStateException(
+                                "goal note hadd se bada"
+                            )
+                        }
+                    }
+                }
+            }
+            val parsed = root.mapNotNull { el ->
                 // Ek kharab element (object nahi, ya title/detail
                 // object/array) poore store ko kharab nahi karega —
                 // sirf wohi chhodega, baaki goal bache rahenge.
@@ -123,8 +184,8 @@ object GoalStore {
                 // saare achhe goal bhi suchi se gayab ho jate the.
                 try {
                     val obj = el.jsonObject
-                    val title = (obj["title"]?.jsonPrimitive
-                        ?.contentOrNull ?: "").take(200)
+                    val title = obj["title"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
                     if (title.isBlank()) {
                         null
                     } else {
@@ -132,8 +193,8 @@ object GoalStore {
                             id = obj["id"]?.jsonPrimitive?.contentOrNull
                                 ?.toLongOrNull() ?: 0L,
                             title = title,
-                            detail = (obj["detail"]?.jsonPrimitive
-                                ?.contentOrNull ?: "").take(1000),
+                            detail = obj["detail"]?.jsonPrimitive
+                                ?.contentOrNull ?: "",
                             done = obj["done"]?.jsonPrimitive
                                 ?.contentOrNull
                                 ?.toBooleanStrictOrNull() ?: false,
@@ -142,10 +203,8 @@ object GoalStore {
                                 .coerceIn(0, 100),
                             notes = try {
                                 obj["notes"]?.jsonArray
-                                    ?.takeLast(MAX_NOTES)
                                     ?.mapNotNull {
                                         it.jsonPrimitive.contentOrNull
-                                            ?.take(MAX_NOTE_CHARS)
                                     } ?: emptyList()
                             } catch (ignored: Throwable) {
                                 emptyList()
@@ -261,8 +320,16 @@ object GoalStore {
 
     @Synchronized
     fun add(context: Context, title: String, detail: String): Goal? {
-        val cleanTitle = title.trim().take(200)
-        if (cleanTitle.isBlank()) return null
+        // §445: seema-paar kata title dusra goal ban
+        // sakta tha — kaatna band, saaf mana (tool
+        // jawab me seema likhi jati hai).
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank() ||
+            cleanTitle.length > MAX_TITLE_CHARS ||
+            detail.trim().length > MAX_DETAIL_CHARS
+        ) {
+            return null
+        }
         val goals = (loadForChange(context) ?: return null).toMutableList()
         val existing = goals.firstOrNull {
             !it.done && it.title.equals(cleanTitle, true)
@@ -274,7 +341,7 @@ object GoalStore {
             // saath aata tha. Naya vivaran ho toh
             // wahi goal sudhar kar rakho; khaali
             // vivaran purana kabhi nahi mitayega.
-            val cleanDetail = detail.trim().take(1000)
+            val cleanDetail = detail.trim()
             if (cleanDetail.isBlank() ||
                 cleanDetail == existing.detail
             ) {
@@ -305,7 +372,7 @@ object GoalStore {
                 if (maxId >= Long.MAX_VALUE - 1L) 0L else maxId + 1L
             ),
             title = cleanTitle,
-            detail = detail.trim().take(1000),
+            detail = detail.trim(),
             done = false,
             progress = 0,
             notes = emptyList(),
@@ -329,8 +396,14 @@ object GoalStore {
 
     @Synchronized
     fun addNote(context: Context, query: String, note: String): Goal? {
-        val clean = note.trim().take(MAX_NOTE_CHARS)
-        if (clean.isBlank()) return null
+        // §445: kati pragati aadhi baat rakhti thi —
+        // seema-paar saaf mana.
+        val clean = note.trim()
+        if (clean.isBlank() ||
+            clean.length > MAX_NOTE_CHARS
+        ) {
+            return null
+        }
         val loaded = loadForChange(context) ?: return null
         val target = findIn(displayOrder(loaded), query) ?: return null
         val goals = loaded.map { goal ->
@@ -479,6 +552,18 @@ class GoalAddTool(private val context: Context) : Tool {
             return "Rahasya jaisi baat (password/key/OTP/card) " +
                 "goal me nahi rakhi jati."
         }
+        // §445: seema-paar kata goal nahi rakhega —
+        // saaf mana, seema ke saath.
+        if (ToolArgs.string(args, "title").trim().length > 200) {
+            return "Goal ka naam hadd se lamba hai " +
+                "(200 akshar seema) — chhota karke bolo, " +
+                "kata hua nahi rakha jayega."
+        }
+        if (ToolArgs.string(args, "detail").trim().length > 1000) {
+            return "Goal ka vivaran hadd se lamba hai " +
+                "(1000 akshar seema) — chhota karke bolo, " +
+                "kata hua nahi rakha jayega."
+        }
         val goal = GoalStore.add(
             context, ToolArgs.string(args, "title"),
             ToolArgs.string(args, "detail")
@@ -600,6 +685,12 @@ class GoalProgressTool(private val context: Context) : Tool {
         if (SecretGuard.looksSecret(ToolArgs.string(args, "note"))) {
             return "Rahasya jaisi baat (password/key/OTP/card) " +
                 "goal ki pragati me nahi rakhi jati."
+        }
+        // §445: kati pragati nahi likhegi — saaf mana.
+        if (ToolArgs.string(args, "note").trim().length > 300) {
+            return "Pragati ki baat hadd se lambi hai " +
+                "(300 akshar seema) — chhota karke bolo, " +
+                "kati hui nahi likhi jayegi."
         }
         val goal = GoalStore.addNote(
             context, ToolArgs.string(args, "goal"),

@@ -99,16 +99,49 @@ object KanbanStore {
         } else {
             // Seema-band scan + field (restore/haath se bani badi
             // file ke liye); seema wahi jo add()/save() lagate hain.
-            val parsed = json.parseToJsonElement(
+            val root = json.parseToJsonElement(
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray.mapNotNull { el ->
+            ).jsonArray
+            // §445: field seema-paar ho toh kata title/
+            // note pehchan badal kar load nahi hoga —
+            // file kharab hai (cron/goals wala tareeka):
+            // null par quarantine + bell. Object-na-
+            // hone wale card purani tarah sirf chhutte
+            // hain, poora board nahi girta.
+            for (el in root) {
+                val obj = try {
+                    el.jsonObject
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawTitle = try {
+                    obj["title"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    continue
+                }
+                val rawNote = try {
+                    obj["note"]?.jsonPrimitive
+                        ?.contentOrNull ?: ""
+                } catch (ignored: Throwable) {
+                    ""
+                }
+                if (rawTitle.length > MAX_TITLE_CHARS ||
+                    rawNote.length > MAX_NOTE_CHARS
+                ) {
+                    throw IllegalStateException(
+                        "kanban field hadd se bada"
+                    )
+                }
+            }
+            val parsed = root.mapNotNull { el ->
               // Ek kharab card (object nahi, ya title object/array)
               // poore board ko kharab nahi karega — sirf wohi
               // chhodega, baaki card bache rahenge.
               try {
                 val obj = el.jsonObject
-                val title = (obj["title"]?.jsonPrimitive?.contentOrNull ?: "")
-                    .take(200)
+                val title =
+                    obj["title"]?.jsonPrimitive?.contentOrNull ?: ""
                 if (title.isBlank()) {
                     null
                 } else {
@@ -116,8 +149,8 @@ object KanbanStore {
                         id = obj["id"]?.jsonPrimitive?.contentOrNull
                             ?.toLongOrNull() ?: 0L,
                         title = title,
-                        note = (obj["note"]?.jsonPrimitive
-                            ?.contentOrNull ?: "").take(1000),
+                        note = obj["note"]?.jsonPrimitive
+                            ?.contentOrNull ?: "",
                         column = normalizeColumn(
                             obj["column"]?.jsonPrimitive?.contentOrNull ?: "todo"
                         ),
@@ -203,8 +236,10 @@ object KanbanStore {
                 for (c in cards.take(MAX_CARDS)) {
                     add(buildJsonObject {
                         put("id", c.id)
-                        put("title", c.title.take(200))
-                        put("note", c.note.take(1000))
+                        // §445: save par bhi kataav nahi —
+                        // add/load seema pakki karte hain.
+                        put("title", c.title)
+                        put("note", c.note)
                         put("column", c.column)
                         put("createdAt", c.createdAt)
                     })
@@ -233,6 +268,15 @@ object KanbanStore {
         note: String,
         column: String
     ): KanbanCard? {
+        // §445: seema-paar kata title dusra card ban
+        // sakta tha — kaatna band, saaf mana (tool
+        // jawab me seema likhi jati hai).
+        if (title.trim().isBlank() ||
+            title.trim().length > MAX_TITLE_CHARS ||
+            note.trim().length > MAX_NOTE_CHARS
+        ) {
+            return null
+        }
         val cards = (loadForChange(context) ?: return null).toMutableList()
         if (cards.size >= MAX_CARDS) {
             val oldestDone = cards.filter { it.column == "done" }
@@ -255,8 +299,8 @@ object KanbanStore {
             } else {
                 maxOf(System.currentTimeMillis(), maxId + 1L)
             },
-            title = title.trim().take(200),
-            note = note.trim().take(1000),
+            title = title.trim(),
+            note = note.trim(),
             column = normalizeColumn(column),
             createdAt = System.currentTimeMillis()
         )
@@ -284,6 +328,8 @@ object KanbanStore {
     }
 
     private const val MAX_CARDS = 500
+    private const val MAX_TITLE_CHARS = 200
+    private const val MAX_NOTE_CHARS = 1000
 }
 
 /**
@@ -325,6 +371,18 @@ class KanbanAddTool(context: Context) : Tool {
         val args = ToolArgs.parse(argsJson)
         val title = ToolArgs.string(args, "title").trim()
         if (title.isBlank()) return "Card ka title khaali hai."
+        // §445: seema-paar kata card nahi lagega —
+        // saaf mana, seema ke saath.
+        if (title.length > 200) {
+            return "Card ka naam hadd se lamba hai " +
+                "(200 akshar seema) — chhota karke bolo, " +
+                "kata hua nahi rakha jayega."
+        }
+        if (ToolArgs.string(args, "note").trim().length > 1000) {
+            return "Card ki note hadd se lambi hai " +
+                "(1000 akshar seema) — chhota karke bolo, " +
+                "kati hui nahi rakhi jayegi."
+        }
         // Card backup me jata hai aur suchi model ko
         // milti hai — rahasya isme nahi (goal wala niyam;
         // pehle card par jaanch thi hi nahi).

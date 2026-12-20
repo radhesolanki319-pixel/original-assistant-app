@@ -1102,19 +1102,29 @@ class BrowserReadTool : Tool {
               if (location.href !== ${jsQuote(wantHref)})
                 return 'NAHI_HOST_BADAL_GAYA';
               var text = (document.body ? document.body.innerText : '') || '';
-              text = text.replace(/\n{3,}/g,'\n\n').slice(0,9000);
+              text = text.replace(/\n{3,}/g,'\n\n');
+              // §445: kata ho toh aakhir me nishan
+              // (web_fetch wala andaaz) — pehle 9000
+              // par kata page poora lagta tha.
+              var textCut = text.length > 9000;
+              text = text.slice(0,9000);
               var items = [];
               var els = document.querySelectorAll('a,button,input[type=submit],input[type=button],input[type=image],[role=button]');
               // Scan seema-band: laakhon dabbe wale page
               // par har el ka innerText/layout padhna
               // main thread ko eval-seema tak phasa
               // deta tha.
-              for (var i=0;i<els.length && i<3000 && items.length<60;i++){
+              var itemsCut = false;
+              for (var i=0;i<els.length && i<3000;i++){
                 var el = els[i];
                 var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0,500).trim().replace(/\s+/g,' ');
                 if (!label) continue;
                 var r = el.getBoundingClientRect();
                 if (r.width===0 || r.height===0) continue;
+                // §445: 60 ke baad ek aur layak dabba
+                // ho tabhi suchi kati hai — theek 60
+                // par khatam suchi par nishan nahi.
+                if (items.length >= 60) { itemsCut = true; break; }
                 var dest = '';
                 if (el.tagName === 'A' && el.href) {
                   try {
@@ -1125,8 +1135,11 @@ class BrowserReadTool : Tool {
                 }
                 items.push((items.length+1)+'. '+label.slice(0,80)+dest);
               }
+              var cutNote = '';
+              if (textCut) cutNote += '\n... [page lamba hai, pehle 9000 akshar dikhaye]';
+              if (itemsCut) cutNote += '\n... [click suchi lambi hai, pehle 60 dikhaye]';
               return 'PAGE: '+(document.title||'').slice(0,200)+'\nPATA: '+(location.origin+location.pathname.slice(0,200))+
-                     '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n');
+                     '\n\n'+text+'\n\nCLICK KARNE LAYAK:\n'+items.join('\n')+cutNote;
             })()
         """.trimIndent()
             // Page ke text me key-aakar rahasya ho sakta hai

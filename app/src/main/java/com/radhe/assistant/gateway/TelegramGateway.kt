@@ -289,12 +289,10 @@ object TelegramGateway {
         // group malik ban jata tha (har sadasya agent chala
         // sakta tha). Group/channel se kuch nahi chalega.
         if (chat?.optString("type", "") != "private") return true
+        // §445: kata hua nahi chalega — poora text
+        // rakho, seema jaanch malik pakka hone ke
+        // baad hai (ajnabi ko jawab nahi jata).
         val text = message.optString("text", "").trim()
-            .let {
-                BoundedRead.takeSafe(
-                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
-                )
-            }
         if (chatId == 0L || text.isBlank()) return true
         // §409: 24 ghante se purana backlog execute
         // nahi hoga (Discord/Slack wala hi jaal).
@@ -349,6 +347,20 @@ object TelegramGateway {
         }
         if (chatId != allowed) return true // ajnabi: chup
 
+        // §445: seema paar message kata hua turn
+        // nahi chalega (§397 Chat/ACP wala niyam) —
+        // imaandar chhota jawab, aur cursor phir
+        // bhi aage (true): bhejna+outbox dono fail
+        // ho toh bhi wahi message batch rok kar
+        // loop nahi banega.
+        if (text.length > BoundedRead.MAX_GATEWAY_IN_CHARS) {
+            send(context, http, token, chatId,
+                "Message bahut lamba hai " +
+                    "(${BoundedRead.MAX_GATEWAY_IN_CHARS} " +
+                    "akshar seema) — chhota karke " +
+                    "bhejo, kata hua nahi chalaungi.", gen)
+            return true
+        }
         if (text == "/start" || text == "/help") {
             send(context, http, token, chatId,
                 "Main tumhara assistant hu. Seedha likho, main jawab dungi.",

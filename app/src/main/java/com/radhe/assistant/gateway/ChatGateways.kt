@@ -721,12 +721,10 @@ object DiscordGateway {
         val authorId = author.optString("id", "")
         if (authorId.isBlank() || authorId == botUserId) return true
         if (author.optBoolean("bot", false)) return true
+        // §445: kata hua nahi chalega — poora text
+        // rakho, seema jaanch malik pakka hone ke
+        // baad hai (ajnabi ko jawab nahi jata).
         val text = message.optString("content", "").trim()
-            .let {
-                BoundedRead.takeSafe(
-                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
-                )
-            }
         if (text.isBlank()) return true
         // §409: din-bhar purana backlog ek saath
         // execute nahi hoga — gateway/phone band
@@ -831,6 +829,20 @@ object DiscordGateway {
             lastError =
                 "channel private hai ya nahi maloom " +
                     "nahi — jawab roka hai"
+            return true
+        }
+        // §445: seema paar message kata hua turn
+        // nahi chalega (§397 wala niyam) — imaandar
+        // chhota jawab, cursor phir bhi aage (true;
+        // cursor turn se pehle hi badh chuka hai,
+        // bhejna fail ho toh bhi loop nahi).
+        if (text.length > BoundedRead.MAX_GATEWAY_IN_CHARS) {
+            send(context, http, token, channel,
+                "Message bahut lamba hai " +
+                    "(${BoundedRead.MAX_GATEWAY_IN_CHARS} " +
+                    "akshar seema) — chhota karke " +
+                    "bhejo, kata hua nahi chalaungi.",
+                owner, gen)
             return true
         }
         if (text == "/start" || text == "/help") {
@@ -1595,12 +1607,9 @@ object SlackGateway {
         if (message.optString("subtype", "").isNotBlank()) return true
         val userId = message.optString("user", "")
         if (userId.isBlank() || userId == botUserId) return true
+        // §445: Discord wala hi niyam — poora text,
+        // seema jaanch malik pakka hone ke baad.
         val text = message.optString("text", "").trim()
-            .let {
-                BoundedRead.takeSafe(
-                    it, BoundedRead.MAX_GATEWAY_IN_CHARS
-                )
-            }
         if (text.isBlank()) return true
         // §409: Discord wala hi backlog jaal —
         // 24 ghante se purana message execute nahi.
@@ -1676,6 +1685,20 @@ object SlackGateway {
             lastError =
                 "channel private hai ya nahi maloom " +
                     "nahi — jawab roka hai"
+            return true
+        }
+        // §445: Discord wala hi niyam — seema paar
+        // message kata hua turn nahi chalega, imaandar
+        // chhota jawab, cursor phir bhi aage (true;
+        // cursor turn se pehle hi badh chuka hai,
+        // bhejna fail ho toh bhi loop nahi).
+        if (text.length > BoundedRead.MAX_GATEWAY_IN_CHARS) {
+            send(context, http, token, channel,
+                "Message bahut lamba hai " +
+                    "(${BoundedRead.MAX_GATEWAY_IN_CHARS} " +
+                    "akshar seema) — chhota karke " +
+                    "bhejo, kata hua nahi chalaungi.",
+                owner, gen)
             return true
         }
         if (text == "/start" || text == "/help") {

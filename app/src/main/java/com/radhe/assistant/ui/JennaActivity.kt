@@ -3806,15 +3806,33 @@ class JennaActivity : Activity() {
             // composer wala sawaal bhi bache — pehle sirf
             // camera raaste par prefs tha, photo/file par
             // sawaal kho kar nakli default sawaal jata tha.
-            try {
+            // §445: launch se pehle pakki likhai —
+            // apply() process marne par disk tak na
+            // pahunche toh sawaal kho jata tha, aur
+            // khaali sawaal par purana sawaal prefs me
+            // bacha reh kar nayi photo se jud sakta
+            // tha. Commit fail = picker nahi khulega,
+            // imaandar note jayega.
+            val questionSaved = try {
                 getSharedPreferences("attach", MODE_PRIVATE)
                     .edit()
                     .putString(
                         "attachQuestion",
                         pendingAttachQuestion ?: ""
                     )
-                    .apply()
+                    .commit()
             } catch (ignored: Throwable) {
+                false
+            }
+            if (!questionSaved) {
+                attachInFlight = false
+                pendingAttachQuestion = null
+                paintAttach(
+                    "__jennaNote",
+                    "arre, sawaal pakka rakh nahi payi " +
+                        "\uD83D\uDE48 ek baar phir try karo na"
+                )
+                return
             }
             runOnUiThread {
                 try {
@@ -3830,7 +3848,7 @@ class JennaActivity : Activity() {
                             getSharedPreferences(
                                 "attach", MODE_PRIVATE
                             ).edit().remove("attachQuestion")
-                                .apply()
+                                .commit()
                         } catch (ignored: Throwable) {
                         }
                         return@runOnUiThread
@@ -3867,7 +3885,7 @@ class JennaActivity : Activity() {
                         getSharedPreferences(
                             "attach", MODE_PRIVATE
                         ).edit().remove("attachQuestion")
-                            .apply()
+                            .commit()
                     } catch (ignored2: Throwable) {
                     }
                     paintAttach(
@@ -5542,7 +5560,7 @@ class JennaActivity : Activity() {
                 pendingAttachQuestion = null
                 try {
                     getSharedPreferences("attach", MODE_PRIVATE)
-                        .edit().remove("attachQuestion").apply()
+                        .edit().remove("attachQuestion").commit()
                 } catch (ignored: Throwable) {
                 }
                 paintAttach(
@@ -5555,12 +5573,25 @@ class JennaActivity : Activity() {
             pendingCameraName = name
             // Jenna beech me band ho jaye toh bhi photo aur
             // sawaal bache rahein.
-            getSharedPreferences("attach", MODE_PRIVATE).edit()
-                .putString("cameraName", name)
-                .putString(
-                    "cameraQuestion", pendingAttachQuestion ?: ""
+            // §445: launch se pehle pakki likhai —
+            // apply() kho jaye toh band hone par photo
+            // ka naam/sawaal dono kho jate the. Commit
+            // fail par camera nahi khulega; neeche wala
+            // catch safai + imaandar note dega.
+            val cameraSaved =
+                getSharedPreferences("attach", MODE_PRIVATE)
+                    .edit()
+                    .putString("cameraName", name)
+                    .putString(
+                        "cameraQuestion",
+                        pendingAttachQuestion ?: ""
+                    )
+                    .commit()
+            if (!cameraSaved) {
+                throw IllegalStateException(
+                    "camera haalat pakki nahi likhi gayi"
                 )
-                .apply()
+            }
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_ATTACH_CAMERA)
         } catch (ignored: Throwable) {
@@ -5574,7 +5605,7 @@ class JennaActivity : Activity() {
                 getSharedPreferences("attach", MODE_PRIVATE)
                     .edit().remove("cameraName")
                     .remove("cameraQuestion")
-                    .remove("attachQuestion").apply()
+                    .remove("attachQuestion").commit()
             } catch (ignored2: Throwable) {
             }
             paintAttach(
@@ -5601,9 +5632,15 @@ class JennaActivity : Activity() {
                 ?.takeIf { it.isNotBlank() }
         pendingCameraName = null
         pendingAttachQuestion = null
-        prefs.edit().remove("cameraName")
-            .remove("cameraQuestion")
-            .remove("attachQuestion").apply()
+        // §445: safai bhi pakki — apply() kho jaye
+        // toh purana naam/sawaal process marne par
+        // wapas aa sakta tha.
+        try {
+            prefs.edit().remove("cameraName")
+                .remove("cameraQuestion")
+                .remove("attachQuestion").commit()
+        } catch (ignored: Throwable) {
+        }
         if (name.isNullOrBlank()) return
         // Camera ki URI anumati wapas lo: natija
         // aa gaya, ab use is file par koi haq nahi.
@@ -5714,7 +5751,11 @@ class JennaActivity : Activity() {
             ?: prefs.getString("attachQuestion", null)
                 ?.takeIf { it.isNotBlank() }
         pendingAttachQuestion = null
-        prefs.edit().remove("attachQuestion").apply()
+        // §445: safai bhi pakki (camera wala niyam).
+        try {
+            prefs.edit().remove("attachQuestion").commit()
+        } catch (ignored: Throwable) {
+        }
         if (resultCode != RESULT_OK) return
         val uri = data?.data
         if (uri == null) {

@@ -1448,12 +1448,16 @@ class SettingsStore(context: Context) {
                 val clean = value.trim()
                 if (clean.length > 64) return@synchronized
                 val old = discordChannelId
-                prefs.edit()
-                    .putString(KEY_DISCORD_CHANNEL, clean).apply()
+                // §445: pakki likhai — apply() kho jaye
+                // toh restart par purana channel, par
+                // cursor/code badal chuka hota tha.
+                // Commit fail = kuch bhi nahi badlega.
+                val savedChannel =
+                    commitOwnerString(KEY_DISCORD_CHANNEL, clean)
                 // Channel badla toh purane channel ka
                 // cursor naye channel ke purane-id
                 // wale message chhod deta.
-                if (old.isNotBlank() && old != clean) {
+                if (savedChannel && old.isNotBlank() && old != clean) {
                     discordLastMessageId = ""
                     discordBaselineDone = false
                     // Purane channel me dikha pair code
@@ -1657,11 +1661,13 @@ class SettingsStore(context: Context) {
                 val clean = value.trim()
                 if (clean.length > 64) return@synchronized
                 val old = slackChannelId
-                prefs.edit()
-                    .putString(KEY_SLACK_CHANNEL, clean).apply()
+                // §445: Discord wala hi niyam — commit
+                // fail par cursor/code nahi badlega.
+                val savedChannel =
+                    commitOwnerString(KEY_SLACK_CHANNEL, clean)
                 // Channel badla toh purana ts naye
                 // channel ke message chhod deta.
-                if (old.isNotBlank() && old != clean) {
+                if (savedChannel && old.isNotBlank() && old != clean) {
                     slackLastTs = ""
                     slackBaselineDone = false
                     // Purane channel me dikha pair code
@@ -1787,7 +1793,7 @@ class SettingsStore(context: Context) {
             // (providerUrl/model wala §439 niyam).
             val clean = value.trim()
             if (clean.length <= 256) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_AUX_MODEL, clean).apply()
+                commitOwnerString(KEY_AUX_MODEL, clean)
             }
         }
 
@@ -1861,9 +1867,7 @@ class SettingsStore(context: Context) {
             // khabar lata tha — seema paar purana waisa.
             val clean = value.trim()
             if (clean.length <= 160) {
-                prefs.edit().putString(
-                    KEY_FEED_TOPICS, clean
-                ).apply()
+                commitOwnerString(KEY_FEED_TOPICS, clean)
             }
         }
 
@@ -2264,8 +2268,7 @@ class SettingsStore(context: Context) {
                 .distinct().size
             if (clean.length <= 1024 && count <= 4)
                 synchronized(SHARED_LOCK) {
-                    prefs.edit()
-                        .putString(KEY_MOA_MODELS, clean).apply()
+                    commitOwnerString(KEY_MOA_MODELS, clean)
                 }
         }
 
@@ -2283,7 +2286,7 @@ class SettingsStore(context: Context) {
             // (providerUrl/model wala §439 niyam).
             val clean = value.trim()
             if (clean.length <= 256) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_IMAGE_MODEL, clean).apply()
+                commitOwnerString(KEY_IMAGE_MODEL, clean)
             }
         }
 
@@ -2301,7 +2304,7 @@ class SettingsStore(context: Context) {
             // (providerUrl/model wala §439 niyam).
             val clean = value.trim()
             if (clean.length <= 256) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_TRANSCRIPTION_MODEL, clean).apply()
+                commitOwnerString(KEY_TRANSCRIPTION_MODEL, clean)
             }
         }
 
@@ -2319,7 +2322,7 @@ class SettingsStore(context: Context) {
             // (providerUrl/model wala §439 niyam).
             val clean = value.trim()
             if (clean.length <= 256) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_VIDEO_MODEL, clean).apply()
+                commitOwnerString(KEY_VIDEO_MODEL, clean)
             }
         }
 
@@ -2362,8 +2365,7 @@ class SettingsStore(context: Context) {
             // Seema paar par purana shabd waisa hi.
             val clean = value.trim()
             if (clean.length <= 64) {
-                prefs.edit()
-                    .putString(KEY_WAKE_PHRASE, clean).apply()
+                commitOwnerString(KEY_WAKE_PHRASE, clean)
             }
         }
 
@@ -2400,9 +2402,7 @@ class SettingsStore(context: Context) {
             // ban sakta tha — seema paar purana waisa.
             val clean = value.trim()
             if (clean.length <= 64) {
-                prefs.edit().putString(
-                    KEY_WHATSAPP_PHONE_ID, clean
-                ).apply()
+                commitOwnerString(KEY_WHATSAPP_PHONE_ID, clean)
             }
         }
 
@@ -2415,9 +2415,7 @@ class SettingsStore(context: Context) {
             // par purana number waisa hi.
             val digits = value.filter { it.isDigit() }
             if (digits.length <= 20) {
-                prefs.edit().putString(
-                    KEY_WHATSAPP_OWNER, digits
-                ).apply()
+                commitOwnerString(KEY_WHATSAPP_OWNER, digits)
             }
         }
 
@@ -2481,9 +2479,7 @@ class SettingsStore(context: Context) {
             // seema paar par purani hidayat waisi hi.
             val clean = value.trim()
             if (clean.length <= 2000) {
-                prefs.edit().putString(
-                    KEY_PERSONA, clean
-                ).apply()
+                commitOwnerString(KEY_PERSONA, clean)
             }
         }
 
@@ -2660,7 +2656,7 @@ class SettingsStore(context: Context) {
             // bhejta — seema paar par purana waisa hi.
             val clean = value.trim()
             if (clean.length <= 256) {
-                prefs.edit().putString(KEY_BRIDGE_REPO, clean).apply()
+                commitOwnerString(KEY_BRIDGE_REPO, clean)
             }
         }
 
@@ -2693,9 +2689,7 @@ class SettingsStore(context: Context) {
             // seema paar par purana waisa hi.
             val clean = value.trim().trimEnd('/')
             if (clean.length <= 2048) {
-                prefs.edit().putString(
-                    KEY_CLOUD_WORKER_URL, clean
-                ).apply()
+                commitOwnerString(KEY_CLOUD_WORKER_URL, clean)
             }
         }
 

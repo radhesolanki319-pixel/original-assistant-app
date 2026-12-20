@@ -23539,3 +23539,79 @@ pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §445 Do-agent audit jaal 10 (2026-12-20)
+User ki saaf haan ('Haan, Jenna ka code
+aage badhao', 2026-12-20 08:27 IST) ke baad.
+Relay (5) + Android (5) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **Pairing grace poori:** expiry ke paas
+  claim ho toh grace Math.min se kat jati
+  thi; ab claimed par poori 2 minute grace,
+  nonce-bandhi waisi hi.
+- **Bridge readUpTo skip:** after_seq se
+  bina-padhe message ke paar nishan nahi;
+  nishan jawab finish par hi, kata jawab
+  padha nahi gina jayega.
+- **Bridge dedupe topic:** wahi msg_id alag
+  topic par 409, chup deduped-ok nahi.
+- **Termux waiting mara socket:** pair se
+  pehle dono taraf destroyed jaanch; mara
+  waiting phenk, sehatmand phone pool me
+  wapas, SSH mara ho toh idle phone bache.
+- **Idle pong jama:** idle frame-parser pong
+  phenkta hai, baaki frame asal roop me;
+  sehatmand idle ~45 ghante me khud nahi
+  katega. 65536 seema waisi hi.
+
+Android:
+- **Settings plain field pakki likhai:**
+  Discord/Slack channel, aux/feed/moa/image/
+  transcription/video model, wake phrase,
+  WhatsApp pehchan, persona, bridge repo,
+  cloud worker URL — sab commit par,
+  "Saved" ke baad process mare toh bhi bache.
+- **Gateway 32k kataav band:** Telegram/
+  Discord/Slack/WhatsApp par 32000 se lamba
+  message kata nahi chalega; imaandar mana
+  jawab, cursor/dedupe aage, loop nahi.
+- **Goal/Kanban/Learning kataav band:** add
+  par seema-paar saaf mana seema ke saath;
+  load par field-seema-paar file quarantine
+  + bell. Kata pehchan se doosra goal/seekh
+  purane me nahi ghulegi.
+- **browser_read kata-nishan:** page 9000 /
+  click suchi 60 se lambi ho toh aakhir me
+  kata-nishan line; na kata ho toh kuch nahi.
+- **Attach/camera commit:** sawaal/naam
+  launch se pehle commit, safai bhi commit;
+  fail ho toh launch nahi, imaandar note.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1482 class. Relay
+node --check saaf; local smoke 24/24 pass
+(pairing grace, bridge dedupe/inbox, door
+poll-ack-reply, idle pong, mara waiting).
+git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§445 agle ek-saath
+build me jayenge.
+Bache jaal: asal-aakar kai-IP farm (fair
+kram hi bachta hai), poll-credit 15s phone
+jaanch, Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label
+(phone proof), update checker versionCode
+(workflow web UI), Drive resumable upload
+(phone test pehle), user-faisla wale (LAN
+HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

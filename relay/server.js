@@ -2455,7 +2455,14 @@ async function handlePairClaim(req, res) {
   }
   entry.claimedAt = now;
   entry.claimNonceHash = nonceHash;
-  entry.expiresAt = Math.min(entry.expiresAt, now + 120_000);
+  // §445: grace ghadi claim se poori 2 minute —
+  // pehle Math.min code ki bachi umar par kaat
+  // deta tha: expiry ke paas claim ho toh jawab
+  // katne par dobara claim entry-expired par
+  // 404 khata tha, grace bekaar. Badhi umar
+  // nonce-bandhi hai (upar grace jaanch), sirf
+  // code jaanne wala isse chaabi nahi le sakta.
+  entry.expiresAt = now + 120_000;
   return sendJson(res, 200, { ok: true, chaabi: entry.chaabi });
 }
 
@@ -2980,8 +2987,12 @@ async function handleBridgeSendInner(req, res, room) {
       String(data.topic || "general").length;
   const existing = room.byId.get(key);
   if (existing) {
+    // §445: topic bhi compare — pehle wahi
+    // msg_id alag topic par deduped ok mil jata
+    // tha, dusra message chup-chaap kho jata tha.
     if (existing.to !== to || existing.from !== from ||
-        existing.text !== cutText) {
+        existing.text !== cutText ||
+        existing.topic !== cutTopic) {
       return sendJson(res, 409, { ok: false,
         error: "Yeh msg_id pehle se alag message par hai." });
     }
@@ -3087,20 +3098,35 @@ function handleBridgeInbox(req, res, url) {
   // §433: since-filter se chhoota unread message
   // readUpTo ke paar pad jata tha — eviction use
   // padha maan kar kho sakta tha. since wala
-  // raasta readUpTo aage nahi badhayega
-  // (after_seq wala surakshit hai).
-  if (found.room && msgs.length && since === 0) {
-    // Padha hua nishan: eviction-suraksha sirf
-    // bina-padhe message par lagegi, padhe hue
-    // purane kamre par hamesha nahi.
-    const top = Math.max(...msgs.map((m) => m.seq));
-    if (top > (found.room.readUpTo[to] || 0)) {
-      found.room.readUpTo[to] = top;
-    }
+  // raasta readUpTo aage nahi badhayega.
+  // §445: after_seq bhi waisa hi jaal tha —
+  // readUpTo se aage ka after_seq bina-padhe
+  // message skip karke nishan unke paar le jata
+  // tha. Nishan tabhi badhe jab after_seq
+  // nishan ke peeche/barabar ho (aam paging:
+  // pehla page 0 se, agla pichhle top se).
+  let markTop = 0;
+  if (found.room && msgs.length && since === 0 &&
+      afterSeq <= (found.room.readUpTo[to] || 0)) {
+    markTop = Math.max(...msgs.map((m) => m.seq));
   }
-  return sendJson(res, 200, { ok: true,
+  sendJson(res, 200, { ok: true,
     messages: msgs.map(
       ({ storedAt, bytes, ...m }) => m) });
+  // §445: padha-nishan jawab flush hone ke baad
+  // hi lagega — pehle jawab raaste me kat jaye
+  // toh bhi message padha gin liya jata tha aur
+  // eviction use kho sakta tha.
+  if (found.room &&
+      markTop > (found.room.readUpTo[to] || 0)) {
+    const room = found.room;
+    res.once("finish", () => {
+      if (markTop > (room.readUpTo[to] || 0)) {
+        room.readUpTo[to] = markTop;
+      }
+    });
+  }
+  return;
 }
 function handleBridgeMessage(req, res, msgId) {
   // §440: byte karz jaanch inbox wala hi.
@@ -3651,17 +3677,59 @@ server.on("upgrade", (req, socket, head) => {
       room.idle.push(sock);
       sock._pongAt = Date.now();
       const onPong = (chunk) => {
-        // pong frame chhota hota hai; koi bhi data = zinda.
-        // Idle haalat me aaya data phenka nahi jayega:
-        // pair hote hi wsDecode ko wapas milega (§397).
+        // Koi bhi data = zinda. Idle haalat me aaya
+        // asal data phenka nahi jayega: pair hote
+        // hi wsDecode ko wapas milega (§397).
+        // §445: pong frame yahi phenko — pehle har
+        // pong (15s ping ka jawab) _idleChunks me
+        // jama hota tha: ~45 ghante idle par 65536
+        // seema paar karke sehatmand phone socket
+        // khud mar jata tha, aur pair par hazaaron
+        // pong wsDecode me ek saath ghuste the.
+        // Chhota frame-parser: poora frame bane
+        // tabhi faisla, aadha frame _idleBuf me
+        // ruke (pair par woh bhi wapas jata hai);
+        // pong ke alawa har frame asal roop me
+        // (mask samet) _idleChunks me.
         sock._pongAt = Date.now();
         sock._idleChunks = sock._idleChunks || [];
-        sock._idleBytes = (sock._idleBytes || 0) +
-          chunk.length;
-        if (sock._idleBytes > 65536) {
+        sock._idleBuf = sock._idleBuf ||
+          Buffer.alloc(0);
+        // Seema waisi hi 65536: rakha data +
+        // aadha frame + naya tukda. Pong phenkne
+        // se sehatmand idle kabhi seema nahi
+        // chhuega; asal data ki baadh wahi maregi.
+        if ((sock._idleBytes || 0) +
+            sock._idleBuf.length + chunk.length >
+            65536) {
           sock.destroy(); return;
         }
-        sock._idleChunks.push(chunk);
+        sock._idleBuf = sock._idleBuf.length
+          ? Buffer.concat([sock._idleBuf, chunk])
+          : chunk;
+        for (;;) {
+          const buf = sock._idleBuf;
+          if (buf.length < 2) break;
+          const op = buf[0] & 0x0f;
+          let len = buf[1] & 0x7f, off = 2;
+          if (len === 126) {
+            if (buf.length < 4) break;
+            len = buf.readUInt16BE(2); off = 4;
+          } else if (len === 127) {
+            if (buf.length < 10) break;
+            len = Number(buf.readBigUInt64BE(2));
+            off = 10;
+          }
+          if (buf[1] & 0x80) off += 4;
+          if (buf.length < off + len) break;
+          const frame = buf.subarray(0, off + len);
+          sock._idleBuf = buf.subarray(off + len);
+          if (op === 10) continue; // pong phenko
+          sock._idleBytes = (sock._idleBytes || 0) +
+            frame.length;
+          sock._idleChunks.push(
+            Buffer.from(frame));
+        }
         // Tukdo ki ginati bhi bandho: byte seema
         // 64KB hai, par 1-byte tukde 65536 alag
         // Buffer bankar unka overhead asal data
@@ -3797,9 +3865,16 @@ server.on("upgrade", (req, socket, head) => {
         } catch (e) {}
       }
       for (const s of [a, b]) {
-        if (s._idleChunks && s._idleChunks.length) {
-          s.unshift(Buffer.concat(s._idleChunks));
+        // §445: aadha frame (_idleBuf) bhi wapas —
+        // rakhe poore frame pehle, aadha aakhir me.
+        const parts = [...(s._idleChunks || [])];
+        if (s._idleBuf && s._idleBuf.length) {
+          parts.push(s._idleBuf);
+        }
+        if (parts.length) {
+          s.unshift(Buffer.concat(parts));
           s._idleChunks = []; s._idleBytes = 0;
+          s._idleBuf = Buffer.alloc(0);
         }
       }
       const kill = () => { a.destroy(); b.destroy(); };
@@ -3836,9 +3911,24 @@ server.on("upgrade", (req, socket, head) => {
           return socket.destroy();
         }
       }
+      // §445: pair se pehle dono taraf jaancho —
+      // mara waiting socket pair me ghus kar
+      // sehatmand phone ko bhi saath le marta tha
+      // (pair ka kill dono band karta hai), aur
+      // phone mara ho toh waiting entry bekaar
+      // kharch hoti thi. Mara waiting phenko,
+      // agla dekho; koi zinda na ho toh phone
+      // pool me wapas.
+      if (socket.destroyed) return socket.destroy();
+      let w = null;
+      while (room.waiting.length) {
+        const c = room.waiting.shift();
+        clearTimeout(c.timer);
+        if (!c.socket.destroyed) { w = c; break; }
+        c.socket.destroy();
+      }
       send101();
-      const w = room.waiting.shift();
-      if (w) { clearTimeout(w.timer); w.send101(); pair(socket, w.socket); }
+      if (w) { w.send101(); pair(socket, w.socket); }
       else {
         armIdle(socket);
       }
@@ -3862,6 +3952,14 @@ server.on("upgrade", (req, socket, head) => {
       const waitingCap = (room.everPaired &&
         Date.now() - (room.firstSeen || 0) >
           1_800_000) ? 64 : 56;
+      // §445: SSH taraf mara ho toh sehatmand
+      // phone pair me bekaar na mare — pool me
+      // wapas (upar waiting wala hi niyam).
+      if (idle && socket.destroyed) {
+        if (room.idle.length < 8) armIdle(idle);
+        else idle.destroy();
+        return socket.destroy();
+      }
       if (idle) { send101(); pair(idle, socket); }
       else if (room.waiting.length >= 4 ||
         [...termuxRooms.values()].reduce(

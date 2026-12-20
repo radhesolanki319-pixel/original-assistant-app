@@ -474,7 +474,11 @@ object WhatsAppGateway {
                         Incoming(
                             id = message.optString("id").take(256),
                             from = from,
-                            text = BoundedRead.takeSafe(text, 32_000),
+                            // §445: kata hua nahi
+                            // chalega — poora text,
+                            // seema jaanch handle me
+                            // (body pehle hi band hai).
+                            text = text,
                             timestamp = stamp
                         )
                     )
@@ -505,6 +509,23 @@ object WhatsAppGateway {
             settings.whatsappOwnerNumber != owner
         ) {
             return false
+        }
+        // §445: seema paar message kata hua turn
+        // nahi chalega (§397 wala niyam) — imaandar
+        // chhota jawab, aur dedupe phir bhi aage
+        // (true): bhejna+outbox dono fail ho toh
+        // bhi Meta ka dohra wahi message loop
+        // nahi banayega.
+        if (text.length > BoundedRead.MAX_GATEWAY_IN_CHARS) {
+            sendReply(
+                context,
+                "Message bahut lamba hai " +
+                    "(${BoundedRead.MAX_GATEWAY_IN_CHARS} " +
+                    "akshar seema) — chhota karke " +
+                    "bhejo, kata hua nahi chalaungi.",
+                to, token, phoneId, owner
+            )
+            return true
         }
         val answer = try {
             runBlocking {
