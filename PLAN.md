@@ -24153,3 +24153,80 @@ same-URL DOM pin), widget phone jaanch.
 brain key/Google login, LAN door faisla, §426
 background-music phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §454 Do-agent audit jaal 9 (2026-12-20 dopahar, 14:03 run)
+
+Android 5 + relay 4 jaal band (§453 ke bache
+jaal + unke kinare), design/boli/persona achhuta:
+- **ChatGPT rotation shortcut (HIGH):** jad->taaza
+  shortcut beech wali kadi mita deta tha; tijori
+  me beech wala token + likhai fail ho toh
+  persist-retry ko beech wala naam milta hi nahi
+  tha, CAS hamesha fail, process mare toh login
+  gaya. Ab shortcut nahi (resolveRotated poori
+  kadi chalta hai); seema-eviction par beech
+  wali kadi udaye toh peeche wali seedha uske
+  natije se judti hai.
+- **Anthropic pause onDelta budget:** har segment
+  apni 8M seema se UI ko deta tha, merged budget
+  sirf save jawab kaat-ta tha — kharab proxy
+  4x8M=32M akshar screen par. Ab sajha
+  ginati wala boundedDelta, kata-note ek baar.
+- **Google login generation sajha:** ek peedhi
+  access+project dono ki thi; 403 par sirf
+  project saaf karna chalti token-refresh ko
+  jhootha expired phenkta tha, ulta bhi. Ab
+  accessGeneration/projectGeneration alag;
+  clearCaches dono badhata hai.
+- **Cron enqueue timeout-anath:** 5s timeout par
+  false par operation cancel nahi hota tha —
+  create job hata deta, alarm der se lag kar
+  anath. Ab listener der-safalta par taaza
+  suchi jaanchta hai; kaam gaya/band ho toh
+  wahi alarm cancelWorkById se kat-ta hai
+  (suchi padhna fail ho toh haath nahi).
+- **Per-call OkHttp:** download_file aur
+  skill_install fetchLimited har call naya
+  client (pool/thread ~5 min jama). Ab dono
+  companion me sajha lazy client, config wahi.
+- **Bridge kul egress:** sirf per-IP bucket tha;
+  kai IP ghuma kar ek kamra aseemit egress/CPU.
+  Ab kul HTTP bucket (burst 48MB, 24MB/s),
+  charge har jawab par, bridge padhai par
+  jaanch, sthapit kamra aakhri 8MB karz reserve.
+- **Ping/pong payload:** 256KB ping ka payload
+  pong me wapas, ginati-bucket trip nahi hota
+  tha. Ab control frame len>125 = socket band
+  (RFC6455).
+- **Dedupe hash seema:** text/topic ke andar ka
+  NUL seema ghula deta tha, alag message
+  deduped kha jata tha. Ab lambai-prefix hash.
+- **rateAllow overflow fixed-window:** khidki
+  aakhir me seema bhar kar agle pal dusri poori
+  seema (~2x burst). Ab do-khidki ghuli ginati.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub,
+-Xmx3g) exit 0, 1493 class, sirf purani
+warning. Relay node --check saaf; smoke pass
+(dedupe NUL alag message 409, wahi deduped,
+inbox 200). git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§454 agle ek-saath
+build me jayenge.
+Bache jaal: MCP client-side cancelled +
+plugin/MCP enqueue DNS (phone test), asal-
+aakar kai-IP farm, poll-credit 15s phone
+jaanch, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft,
+same-URL DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

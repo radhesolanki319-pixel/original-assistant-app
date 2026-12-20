@@ -136,6 +136,38 @@ class AnthropicClient : ModelClient {
         // chup-chaap nahi girengi — ginati + note.
         var mergedDroppedTools = 0
         var continuations = 0
+        // §454: onDelta par bhi kul 8M seema.
+        // Pehle har segment apni 8M seema se UI ko
+        // text deta tha aur merged budget sirf
+        // save hue jawab ko kaat-ta tha — kharab
+        // proxy 4 segment x 8M = 32M akshar screen
+        // par bhej sakta tha, dikha aur bacha
+        // jawab alag. Ab sajha ginati wala wrapper:
+        // paar wala tukda kata, kata-note ek baar.
+        var emittedChars = 0L
+        var emittedCutNote = false
+        val boundedDelta: (String) -> Unit = { piece ->
+            val room = (BoundedRead
+                .MAX_STREAM_TOTAL_CHARS - emittedChars)
+                .coerceAtLeast(0L)
+            if (piece.length <= room) {
+                emittedChars += piece.length
+                onDelta(piece)
+            } else {
+                if (room > 0) {
+                    onDelta(piece.take(room.toInt()))
+                    emittedChars += room
+                }
+                if (!emittedCutNote) {
+                    emittedCutNote = true
+                    onDelta(
+                        "\n\n[Jawab seema se lamba " +
+                            "tha — aage ka hissa " +
+                            "kata gaya.]"
+                    )
+                }
+            }
+        }
 
         // Record yaha nahi hota: streamChat ka finally
         // khata ek hi baar band karta hai, chahe natija
@@ -161,7 +193,7 @@ class AnthropicClient : ModelClient {
             val segment = try {
                 executeOnce(
                     url, key, apiKey, body, ledger, signal,
-                    onDelta,
+                    boundedDelta,
                     allowPauseContinuation =
                         continuations <
                             MAX_PAUSE_CONTINUATIONS,

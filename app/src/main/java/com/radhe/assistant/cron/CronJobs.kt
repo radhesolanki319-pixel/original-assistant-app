@@ -677,6 +677,44 @@ object CronScheduler {
                             // lautta hai; fail ho toh wahi
                             // exception phenkta hai.
                             operation.result.get()
+                            // §454: enqueue 5s timeout par
+                            // false lautta tha par operation
+                            // cancel nahi hota tha — create
+                            // job hata deta, phir alarm der
+                            // se lag kar anath reh jata tha.
+                            // Der se lagi safalta par taaza
+                            // suchi jaancho: kaam gaya/band
+                            // ho toh yahi alarm kaat do.
+                            // Suchi padhna fail (null) ho
+                            // toh haath mat lagao.
+                            val jobs = try {
+                                CronStore(
+                                    context.applicationContext
+                                ).allOrNull()
+                            } catch (ignored: Throwable) {
+                                null
+                            }
+                            if (jobs != null) {
+                                val current = jobs
+                                    .firstOrNull {
+                                        it.id == job.id
+                                    }
+                                if (current == null ||
+                                    !current.enabled
+                                ) {
+                                    try {
+                                        WorkManager.getInstance(
+                                            context
+                                                .applicationContext
+                                        ).cancelWorkById(
+                                            request.id
+                                        )
+                                    } catch (
+                                        ignored: Throwable
+                                    ) {
+                                    }
+                                }
+                            }
                         } catch (error: Throwable) {
                             CrashRecorder.record(
                                 context,

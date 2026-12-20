@@ -1654,14 +1654,16 @@ object ChatGptLogin {
                 )
                 rotationLineage[cacheKey(current, client)] =
                     rotated
-                if (refresh != current) {
-                    rotationLineage.remove(
-                        cacheKey(refresh, client)
-                    )
-                    rotationLineage[
-                        cacheKey(refresh, client)
-                    ] = rotated
-                }
+                // §454: jad->taaza shortcut NAHI.
+                // Shortcut beech wali kadi (refresh->
+                // current) mita deta tha; tijori me
+                // beech wala token pada ho aur likhai
+                // fail ho jaye toh retryPersistRotated
+                // ko beech wala naam milta hi nahi tha,
+                // CAS hamesha fail, taaza token kabhi
+                // pakka nahi — process mare toh login
+                // gaya. resolveRotated poori kadi chal
+                // kar waise hi suljha deta hai.
                 while (rotationLineage.size > 8) {
                     // Beech wali kadi pehle, jad baad
                     // me: jad = woh kadi jiska token
@@ -1675,7 +1677,27 @@ object ChatGptLogin {
                     val victim = rotationLineage.keys
                         .firstOrNull { it in valueHashes }
                         ?: rotationLineage.keys.first()
+                    // §454: beech wali kadi udaye toh
+                    // uske peeche wali kadi ko seedha
+                    // victim ke natije se jod do, warna
+                    // jad se suljhna wahi ruk jata tha.
+                    // (Shortcut sirf yaha, seema par —
+                    // beech wala naam tabhi khota hai
+                    // jab 8 se zyada ghumav jama hon.)
+                    val victimValue =
+                        rotationLineage[victim]
                     rotationLineage.remove(victim)
+                    if (victimValue != null) {
+                        for (entry in
+                            rotationLineage.entries) {
+                            if (cacheKey(
+                                    entry.value, client
+                                ) == victim
+                            ) {
+                                entry.setValue(victimValue)
+                            }
+                        }
+                    }
                 }
             }
         }

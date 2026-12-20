@@ -569,16 +569,9 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
     private suspend fun fetchLimited(
         startUrl: String
     ): Pair<String, String> {
-        val http = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            // Kul seema: slow-drip server har tukde par
-            // readTimeout taaza karke call phansa nahi sakta.
-            .callTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-            .dns(UrlGuard.publicOnlyDns)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        // §454: sajha client (companion me) —
+        // har call naya pool/thread jama karta tha.
+        val http = skillFetchHttp
         var url = startUrl
         var hops = 0
         val job = currentCoroutineContext()[Job]
@@ -685,6 +678,25 @@ class SkillInstallTool(private val skills: SkillStore) : Tool {
             .trim('-')
 
     private companion object {
+        // §454 sajha skill-fetch client: DNS jaal,
+        // redirect haath se, kul call seema
+        // slow-drip ke khilaf.
+        val skillFetchHttp: okhttp3.OkHttpClient by lazy {
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(
+                    15, java.util.concurrent.TimeUnit.SECONDS
+                )
+                .readTimeout(
+                    30, java.util.concurrent.TimeUnit.SECONDS
+                )
+                .callTimeout(
+                    60, java.util.concurrent.TimeUnit.SECONDS
+                )
+                .dns(UrlGuard.publicOnlyDns)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
         const val MAX_DOWNLOAD_BYTES = 64 * 1024
         const val MAX_URL_CHARS = 4_000
     }

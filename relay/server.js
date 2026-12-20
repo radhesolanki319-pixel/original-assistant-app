@@ -199,6 +199,30 @@ function httpByteBucket(ip) {
 }
 function chargeHttpBytes(ip, n) {
   httpByteBucket(ip).tokens -= n;
+  httpGlobalBucket();
+  httpGlobalTokens -= n;
+}
+// §454: kul HTTP egress bucket (burst 48MB,
+// bharav 24MB/s — termux wala hi hisaab).
+// Pehle sirf per-IP bucket tha: kai IP ghuma
+// kar ek hi bridge kamra aseemit egress +
+// JSON CPU le sakta tha (100 IP ~51MB/s).
+// Charge har jawab par (sendJson aadi se);
+// jaanch bridge padhai par — sthapit kamra
+// reserve (aakhri 8MB karz) tak ja sakta hai,
+// aam maang kul bucket khaali hote hi rukegi.
+let httpGlobalTokens = 48_000_000;
+let httpGlobalAt = Date.now();
+function httpGlobalBucket() {
+  const now = Date.now();
+  httpGlobalTokens = Math.min(48_000_000,
+    httpGlobalTokens + (now - httpGlobalAt) * 24_000);
+  httpGlobalAt = now;
+  return httpGlobalTokens;
+}
+function bridgeEgressOk(req) {
+  return httpGlobalBucket() >=
+    (bridgeRoomEstablished(req) ? -8_000_000 : 0);
 }
 // §426: per-IP + kul rate seema ek jagah. times
 // samay-kram me rehti hai; seema paar wali koshish
@@ -212,6 +236,17 @@ function chargeHttpBytes(ip, n) {
 // chhoti maang par 6000 guna kaam. Ab har jaanch
 // O(1) hai, mari entry ek-ek karke ek hi baar
 // nikalti hai.
+// §454: overflow ki zinda ginati — is khidki
+// ki poori + pichli khidki ki samay-ghuli.
+function overflowLive(ov, now) {
+  const age = now - ov.at;
+  if (age >= 120_000) return 0;
+  if (age >= 60_000) {
+    return ov.n * (1 - (age - 60_000) / 60_000);
+  }
+  return ov.n +
+    (ov.prev || 0) * (1 - age / 60_000);
+}
 function rateAllow(times, ip, perIp, globalCap,
     exemptGlobal) {
   const now = Date.now();
@@ -253,14 +288,18 @@ function rateAllow(times, ip, perIp, globalCap,
   // leta tha (poll 300->600/min). Zinda overflow
   // ginati upar wali jaanch me bhi judti hai;
   // mari entry yahi saaf.
+  // §454: overflow do-khidki hisaab — pehle
+  // fixed window thi: khidki ke aakhir me
+  // seema bhar kar agle pal dusri poori seema
+  // mil jati thi (~2x burst). Ab pichli khidki
+  // ki ginati samay ke hisaab se ghulti hai.
   let ovLive = 0;
   if (times._overflow) {
     const ov0 = times._overflow.get(ip);
     if (ov0) {
-      if (now - ov0.at >= 60_000) {
+      ovLive = overflowLive(ov0, now);
+      if (ovLive <= 0 && now - ov0.at >= 120_000) {
         times._overflow.delete(ip);
-      } else {
-        ovLive = ov0.n;
       }
     }
   }
@@ -286,7 +325,11 @@ function rateAllow(times, ip, perIp, globalCap,
     if (!times._overflow) times._overflow = new Map();
     let ov = times._overflow.get(ip);
     if (ov && now - ov.at >= 60_000) {
-      times._overflow.delete(ip); ov = null;
+      // §454: khidki ghumao, ginati pichli
+      // khidki me rakho (do-khidki hisaab).
+      ov = { n: 0, at: now,
+        prev: now - ov.at >= 120_000 ? 0 : ov.n };
+      times._overflow.set(ip, ov);
     }
     if (!ov) {
       if (times._overflow.size >= 4096) {
@@ -306,10 +349,11 @@ function rateAllow(times, ip, perIp, globalCap,
             times._overflow.keys().next().value);
         }
       }
-      ov = { n: 0, at: now };
+      ov = { n: 0, at: now, prev: 0 };
       times._overflow.set(ip, ov);
     }
-    if ((times._counts.get(ip) || 0) + ov.n >= perIp) {
+    if ((times._counts.get(ip) || 0) +
+        overflowLive(ov, now) >= perIp) {
       return false;
     }
     ov.n++;
@@ -3265,9 +3309,15 @@ async function handleBridgeSendInner(req, res, room) {
   // ka hash andar rakho (pub me nahi jata) aur
   // wahi compare karo; purane bina-hash message
   // par kata compare hi bachta hai.
+  // §454: lambai-prefix — sirf "\0" jodne par
+  // text/topic ke andar ka "\0" seema ghula
+  // deta tha, alag message deduped kha jata tha.
+  const topicRaw = String(data.topic || "general");
   const fullHash = crypto.createHash("sha256")
-    .update(text).update("\0")
-    .update(String(data.topic || "general"))
+    .update(String(text.length)).update(":")
+    .update(text)
+    .update(String(topicRaw.length)).update(":")
+    .update(topicRaw)
     .digest("hex");
   const existing = room.byId.get(key);
   if (existing) {
@@ -3359,6 +3409,12 @@ async function handleBridgeSendInner(req, res, room) {
       truncated, message: pub });
 }
 function handleBridgeInbox(req, res, url) {
+  // §454: kul egress bucket khaali ho toh mana
+  // (sthapit kamra reserve tak).
+  if (!bridgeEgressOk(req)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   // §440: byte karz ho toh bridge padhai mana —
   // pehle egress sirf charge hota tha, jaanch
   // kahin nahi: 120/min x ~400KB (escape-heavy
@@ -3438,6 +3494,11 @@ function handleBridgeInbox(req, res, url) {
   return;
 }
 function handleBridgeMessage(req, res, msgId) {
+  // §454: kul egress jaanch inbox wala hi.
+  if (!bridgeEgressOk(req)) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
   // §440: byte karz jaanch inbox wala hi.
   if (httpByteBucket(clientIp(req)).tokens < 0) {
     return sendJson(res, 429,
@@ -3878,6 +3939,15 @@ function wsDecode(socket, onData, onClose) {
         len = Number(head.readBigUInt64BE(2)); off = 10;
       }
       if (len > 262_144) return socket.destroy();
+      // §454: control frame (ping/pong) 125 byte
+      // se bada nahi hota (RFC6455). Pehle 256KB
+      // ping ka poora payload pong me wapas jata
+      // tha — ginati-bucket trip hi nahi hota
+      // tha, ~2.6MB/s pong egress per socket.
+      if ((op === 9 || op === 10) && len > 125) {
+        socket.destroy();
+        return onClose && onClose();
+      }
       const maskOff = off; if (masked) off += 4;
       if (total < off + len) return;
       // §425/§426: frame ginati poora frame milne

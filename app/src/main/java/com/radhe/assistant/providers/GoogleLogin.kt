@@ -173,7 +173,15 @@ object GoogleLogin {
     // andar hi padho/likho taaki aadha-badla cache
     // (naya token, purana hash) kabhi na dikhe.
     private val cacheLock = Any()
-    private val cacheGeneration = AtomicLong(0)
+    // §454: access aur project ki peedhi alag.
+    // Ek sajhi peedhi thi: 403 par sirf project
+    // saaf karna bhi peedhi badha deta tha aur
+    // saath chalti token-refresh safal hote hue
+    // bhi jhootha "login expired" phenkti thi;
+    // ulta mara-access saaf karna chalti project
+    // fetch gira deta tha.
+    private val accessGeneration = AtomicLong(0)
+    private val projectGeneration = AtomicLong(0)
     @Volatile private var cachedAccessToken = ""
     @Volatile private var cachedAccessExpiryMs = 0L
     @Volatile private var cachedForRefreshHash = ""
@@ -196,7 +204,8 @@ object GoogleLogin {
      *  purani fetch natija cache me wapas nahi bharegi. */
     fun clearCaches() {
         synchronized(cacheLock) {
-            cacheGeneration.incrementAndGet()
+            accessGeneration.incrementAndGet()
+            projectGeneration.incrementAndGet()
             cachedAccessToken = ""
             cachedAccessExpiryMs = 0L
             cachedForRefreshHash = ""
@@ -219,7 +228,12 @@ object GoogleLogin {
             val projectDead =
                 cachedProjectForRefreshHash == hash
             if (!accessDead && !projectDead) return
-            cacheGeneration.incrementAndGet()
+            if (accessDead) {
+                accessGeneration.incrementAndGet()
+            }
+            if (projectDead) {
+                projectGeneration.incrementAndGet()
+            }
             if (accessDead) {
                 cachedAccessToken = ""
                 cachedAccessExpiryMs = 0L
@@ -257,10 +271,11 @@ object GoogleLogin {
         val hash = sha256Hex(refresh)
         synchronized(cacheLock) {
             if (cachedProjectForRefreshHash != hash) return
-            // Peedhi badhao taaki peeche chal rahi
-            // purani project fetch stale id cache me
-            // wapas na bhare.
-            cacheGeneration.incrementAndGet()
+            // Project peedhi badhao taaki peeche
+            // chal rahi purani project fetch stale
+            // id cache me wapas na bhare. Access
+            // peedhi achhuti (§454).
+            projectGeneration.incrementAndGet()
             cachedProject = ""
             cachedProjectForRefreshHash = ""
             cachedProjectAtMs = 0L
@@ -581,7 +596,7 @@ object GoogleLogin {
                                     (tokens.third -
                                         elapsedSeconds)
                                         .coerceAtLeast(0),
-                                    cacheGeneration.get()
+                                    accessGeneration.get()
                                 )
                             }
                         }
@@ -988,7 +1003,7 @@ object GoogleLogin {
             }
             cachedAccessIfValid(hash)?.let { return@withLock it }
             currentCoroutineContext().ensureActive()
-            val generation = cacheGeneration.get()
+            val generation = accessGeneration.get()
             val root = try {
                 tokenPost(
                     "client_id" to CLIENT_ID,
@@ -1041,7 +1056,7 @@ object GoogleLogin {
             // Refresh ke beech logout/account badal gaya
             // ho toh purane account ka token wapas nahi
             // jayega (ChatGptLogin wala hi jaal).
-            if (generation != cacheGeneration.get() ||
+            if (generation != accessGeneration.get() ||
                 !isStillStored(hash, storedLoginHash)
             ) {
                 throw ModelCallException(
@@ -1062,7 +1077,7 @@ object GoogleLogin {
         generation: Long
     ) {
         synchronized(cacheLock) {
-            if (generation != cacheGeneration.get()) return
+            if (generation != accessGeneration.get()) return
             cachedAccessToken = access
             cachedForRefreshHash = sha256Hex(refresh.trim())
             cachedAccessExpiryMs = System.currentTimeMillis() +
@@ -1134,7 +1149,7 @@ object GoogleLogin {
             }
             cachedProjectIfValid(hash)?.let { return@withLock it }
             currentCoroutineContext().ensureActive()
-            val generation = cacheGeneration.get()
+            val generation = projectGeneration.get()
             val metadata = buildJsonObject {
                 put("ideType", "IDE_UNSPECIFIED")
                 put("platform", "PLATFORM_UNSPECIFIED")
@@ -1243,7 +1258,7 @@ object GoogleLogin {
                 )
             }
             synchronized(cacheLock) {
-                if (generation == cacheGeneration.get()) {
+                if (generation == projectGeneration.get()) {
                     cachedProject = project
                     cachedProjectForRefreshHash = hash
                     cachedProjectAtMs =
@@ -1252,7 +1267,7 @@ object GoogleLogin {
             }
             // Beech me logout/account badla ho toh
             // purane account ka project wapas nahi.
-            if (generation != cacheGeneration.get() ||
+            if (generation != projectGeneration.get() ||
                 !isStillStored(hash, storedLoginHash)
             ) {
                 throw ModelCallException(
