@@ -88,6 +88,49 @@ object ProactiveMessages {
     @Volatile
     private var memBriefNotifiedDay: Int = 0
 
+    // Pehle-message khabar pakki gayi, us din ke tarah
+    // (§462): prefs commit fail ho toh process zinda
+    // rehte khabar dohra nahi jayegi; process marne ke
+    // baad prefs wala nishan sach hai — woh bhi na ho
+    // toh taaza (2 ghante ke andar) message ki khabar
+    // ek baar phir ja sakti hai, khoyegi nahi. Sirf
+    // sendMutex ke andar badalta hai.
+    @Volatile
+    private var memNotifiedDay: Int = 0
+
+    @Volatile
+    private var memNotifiedKinds: Set<String> = emptySet()
+
+    private fun notifiedKinds(
+        settings: com.radhe.assistant.core.SettingsStore,
+        day: Int
+    ): Set<String> =
+        (if (settings.proactiveNotifiedDay == day) {
+            parseKinds(settings.proactiveNotifiedKinds)
+        } else {
+            emptySet()
+        }) + if (memNotifiedDay == day) {
+            memNotifiedKinds
+        } else {
+            emptySet()
+        }
+
+    /** Khabar pakki jaane ke BAAD hi bulaya jata hai. */
+    private fun markNotified(
+        settings: com.radhe.assistant.core.SettingsStore,
+        day: Int, kind: String
+    ) {
+        val kinds = notifiedKinds(settings, day) + kind
+        memNotifiedDay = day
+        memNotifiedKinds = kinds
+        try {
+            settings.markProactiveNotified(
+                day, kinds.joinToString(",")
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
+
     private fun rememberSent(day: Int, kind: String, at: Long) {
         memKinds = if (memDay == day) memKinds + kind
         else setOf(kind)
@@ -288,29 +331,34 @@ object ProactiveMessages {
         val recentChat = lastChat > 0L &&
             now - lastChat < RECENT_CHAT_MS
 
-        // Heal wala message chat me gaya tha par uski
-        // khabar nishan se pehle mar gayi thi — khabar
-        // ek baar ab bhej do (nishan pehle lag chuka,
-        // isliye dohra nahi; commit fail + process
-        // maut par bell dohra mumkin hai, chat me
-        // message ek hi rahega). Raat ki chuppi me ya
-        // abhi baat chal rahi ho toh khabar nahi —
-        // message chat me hai hi. Is run me aur koi
-        // pehle-message nahi jayega.
-        val healedRow = proof.latestHealedRow(healedKinds)
-        // Heal khabar sirf taaze message par (§346):
-        // ghanton purani line, ya uske baad user baat
-        // kar chuka ho, toh sirf nishan heal hoga —
+        // Khabar bachi ho toh ek baar ab bhej do
+        // (§462): heal wala message (nishan kho gaya
+        // tha) ho ya aam bheja message jiski khabar
+        // fail hui thi — pehle dusri haalat me khabar
+        // hamesha ke liye kho jati thi, kyunki nishan
+        // lag chuka tha aur heal kabhi chalta hi nahi
+        // tha. Sirf taaza message (2 ghante ke andar,
+        // ghante wali jaanch se ek mauka pakka mile)
+        // aur user uske baad baat na kar chuka ho —
         // purani baat ki bell dobara nahi bajegi.
-        val healedFresh = healedRow != null &&
-            healedRow.createdAt in 1..now &&
-            now - healedRow.createdAt < 60L * 60_000L &&
-            lastChat <= healedRow.createdAt
-        if (healedRow != null && healedFresh &&
-            !silent && !recentChat
-        ) {
-            notify(ctx, healedRow.content)
-            return healedRow.content
+        // Subah-haal yaha nahi aata (uski khabar
+        // MorningWorker ki hai, firstRow me woh hai
+        // hi nahi). Is run me aur koi pehle-message
+        // nahi jayega.
+        val notified = notifiedKinds(settings, day)
+        val pendingRow = proof.firstRowByKind.entries
+            .filter { (kind, row) ->
+                kind in kindsToday && kind !in notified &&
+                    row.createdAt in 1..now &&
+                    now - row.createdAt < 2L * 60 * 60_000L &&
+                    lastChat <= row.createdAt
+            }
+            .maxByOrNull { it.value.createdAt }
+        if (pendingRow != null && !silent && !recentChat) {
+            if (notify(ctx, pendingRow.value.content)) {
+                markNotified(settings, day, pendingRow.key)
+            }
+            return pendingRow.value.content
         }
 
         // Raat ki chuppi: 21:30-06:30 pareshan nahi.
@@ -410,7 +458,12 @@ object ProactiveMessages {
             (kindsToday + kind).joinToString(","),
             sentAt
         )
-        notify(ctx, message)
+        // Khabar fail ho toh nishan nahi lagega — agle
+        // ghante upar wala pending raasta sirf khabar
+        // phir bhejega, message dohra save nahi hoga.
+        if (notify(ctx, message)) {
+            markNotified(settings, day, kind)
+        }
         return message
     }
 
@@ -430,12 +483,6 @@ object ProactiveMessages {
         val lastAt: Long
             get() = atByKind.values.maxOrNull() ?: 0L
 
-        /** Heal hue tarahon me sabse taaza message. */
-        fun latestHealedRow(
-            healedKinds: Set<String>
-        ): com.radhe.assistant.memory.MessageEntity? =
-            healedKinds.mapNotNull { firstRowByKind[it] }
-                .maxByOrNull { it.createdAt }
     }
 
     /**
@@ -921,20 +968,29 @@ object ProactiveMessages {
         return pool[index]
     }
 
-    private fun notify(context: Context, message: String) {
+    /**
+     * Sach = bell ya shade, ek bhi pakka gaya (§462).
+     * Pehle natija nigal liya jata tha — dono fail hon
+     * toh bhi bulane wala khabar gayi maan leta tha.
+     */
+    private fun notify(
+        context: Context, message: String
+    ): Boolean {
         // Bell fail ho toh shade wali khabar phir bhi
         // jaye — pehle bell ki galti poori khabar rok
         // deti thi (message chat me, khabar kahin nahi).
-        try {
+        val bellOk = try {
             com.radhe.assistant.core.NewsStore.add(
                 context, "💬", "Jenna", message, "main"
             )
         } catch (ignored: Throwable) {
+            false
         }
+        var shadeOk = false
         try {
             val manager = context.getSystemService(
                 NotificationManager::class.java
-            ) ?: return
+            ) ?: return bellOk
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager.createNotificationChannel(
                     NotificationChannel(
@@ -988,8 +1044,10 @@ object ProactiveMessages {
                     .setPublicVersion(publicVersion)
                     .build()
             )
+            shadeOk = true
         } catch (ignored: Throwable) {
         }
+        return bellOk || shadeOk
     }
 }
 

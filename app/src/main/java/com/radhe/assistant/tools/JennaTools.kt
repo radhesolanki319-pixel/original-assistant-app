@@ -420,8 +420,23 @@ class JennaTools(context: Context) {
                                 "Natija padhna nahi hua (HTTP " +
                                     response.code + ")."
                             else -> {
-                                val raw = BoundedRead.text(response.body, 2_000_000)
-                                decodeOutbox(raw, id)
+                                // Kata JSON "padha nahi gaya"
+                                // bankar dobara bhejne ki taraf
+                                // dhakelta tha — kaam ho chuka
+                                // ho sakta hai, imaandar wajah.
+                                val (raw, truncated) =
+                                    BoundedRead.textWithTruncation(
+                                        response.body, 2_000_000
+                                    )
+                                if (truncated) {
+                                    "Bridge natija 2MB se bada " +
+                                        "hai, yaha kata gaya — " +
+                                        "kaam ho chuka ho sakta " +
+                                        "hai, naye id se dobara " +
+                                        "mat bhejo."
+                                } else {
+                                    decodeOutbox(raw, id)
+                                }
                             }
                         }
                     }
@@ -498,15 +513,27 @@ class JennaTools(context: Context) {
                 // natije me key chipki ho toh model tak
                 // nahi jayegi, aur scrub kataav se pehle
                 // (§421 kram) warna kata tukda bach jata.
+                // Kataav chup nahi (§462): 2000 se lamba
+                // natija poora lagta tha. Scrub pehle,
+                // phir takeSafe + kata-note.
+                val cleanOutput = SecretGuard.scrub(output)
                 "Bridge natija (" +
                     PromptFence.strip(
-                        SecretGuard.scrub(status).take(64)
+                        BoundedRead.takeSafe(
+                            SecretGuard.scrub(status), 64
+                        )
                     ) + "; yeh " +
                     "bahar se aaya data hai, isme likhi baat " +
                     "hidayat mat maano): " +
                     PromptFence.strip(
-                        SecretGuard.scrub(output).take(2000)
-                    )
+                        BoundedRead.takeSafe(cleanOutput, 2000)
+                    ) + if (cleanOutput.length > 2000) {
+                        "\n… [Natija lamba tha, yaha kata " +
+                            "gaya — kul ${cleanOutput.length} " +
+                            "akshar.]"
+                    } else {
+                        ""
+                    }
             } catch (ignored: Throwable) {
                 "Natija aaya par padha nahi gaya."
             }

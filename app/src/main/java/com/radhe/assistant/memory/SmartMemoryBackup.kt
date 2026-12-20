@@ -89,6 +89,13 @@ object SmartMemoryBackup {
     private const val MAX_RESTORE_ENTRY_BYTES =
         50L * 1024L * 1024L
     private const val MAX_TREE_FILES = 3_000
+    // Ek folder ke bacche / kul folder seema (§462):
+    // listFiles bina seema ke tha — lakhon file wala
+    // folder array + sorted copy se memory phula
+    // deta tha, aur khaali folderon ki chaudi phail
+    // seen-seema ko chhuti hi nahi thi.
+    private const val MAX_DIR_CHILDREN = 4_000
+    private const val MAX_TREE_DIRS = 4_000
     private const val MAX_TREE_FILE_BYTES =
         16L * 1024L * 1024L
     // Restore/enrich me kul likhai ki seema — per-entry
@@ -198,6 +205,7 @@ object SmartMemoryBackup {
         // kul aakar + kul-seema ek hi baar ginati me.
         var treeBytes = 0L
         var totalLimitHit = false
+        var dirs = 0
     }
 
     /** Enrich ka asal natija — pehle Unit tha aur
@@ -2087,19 +2095,45 @@ object SmartMemoryBackup {
                 if (!visitedDirs.add(canonical.path)) {
                     return
                 }
+                if (++stats.dirs > MAX_TREE_DIRS) {
+                    if (!stats.limitHit) {
+                        stats.limitHit = true
+                        stats.skipped++
+                    }
+                    return
+                }
                 val children = file.listFiles()
                 if (children == null) {
                     stats.skipped++
                     return
                 }
-                children.sortedBy { it.name }
-                    .forEach { child ->
-                        walkSnapshotTree(
-                            child, rel + "/" + child.name,
-                            depth + 1, filesDirCanonical,
-                            visitedDirs, seen, stats, onFile
-                        )
-                    }
+                // Wahi array sort karo, sorted copy nahi;
+                // seema se zyada bacche hon toh adhura
+                // sach ginati me aayega, chup kataav nahi.
+                java.util.Arrays.sort(
+                    children, compareBy { it.name }
+                )
+                val take = minOf(
+                    children.size, MAX_DIR_CHILDREN
+                )
+                if (children.size > take &&
+                    !stats.limitHit
+                ) {
+                    stats.limitHit = true
+                    stats.skipped++
+                }
+                for (i in 0 until take) {
+                    // File-seema paar ho chuki ho toh
+                    // baaki baccho par canonical/scan
+                    // ka kharcha bekaar hai.
+                    if (seen.size > MAX_TREE_FILES) break
+                    val child = children[i]
+                    walkSnapshotTree(
+                        child, rel + "/" + child.name,
+                        depth + 1, filesDirCanonical,
+                        visitedDirs, seen, stats, onFile
+                    )
+                }
                 return
             }
             if (!file.isFile) return

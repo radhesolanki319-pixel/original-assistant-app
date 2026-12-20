@@ -24694,3 +24694,58 @@ DOM pin), widget phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §462 Audit jaal 4 (2026-12-20 shaam, 18:03 run)
+
+§461 ke bache jaal band, design/boli/persona achhuta:
+- **Bridge natija kataav:** outbox 2MB kata JSON
+  "padha nahi gaya" bankar dobara bhejne ki taraf
+  dhakelta tha; output 2000 par chup kataav poora
+  natija lagta tha. Ab textWithTruncation imaandar
+  wajah (kaam ho chuka ho sakta hai, dobara mat
+  bhejo), scrub-pehle takeSafe + kata-note kul
+  akshar ke saath.
+- **MorningWorker save-fail retry:** namaste ja
+  chuka ho aur haal save fail ho jaye toh retry
+  (runAttemptCount > 0) save chhod deta tha —
+  khabar jaati, chat copy kho jati. Ab pehchan
+  chat hai: pending null + asal lines = save
+  hoga, koshish koi bhi ho; khaali haal + namaste
+  gaya par dohra namaste nahi.
+- **ProactiveMessages khabar-fail:** notify ka
+  natija nigal liya jata tha; bell+shade dono fail
+  hon toh nishan lag chuka hone se khabar hamesha
+  ke liye kho jati thi. Ab khabar ka alag nishan
+  (prefs commit + yaad wala, subah-haal pattern),
+  notify sach/jhooth deta hai, aur taaza (2 ghante)
+  bina-khabar message ki sirf khabar agle ghante
+  phir jati hai — dohra save nahi, purani bell
+  dobara nahi.
+- **walkSnapshotTree seema:** listFiles bina seema
+  ke tha — lakhon baccho wala folder array+sorted
+  copy se memory phulata, khaali folderon ki chaudi
+  phail seen-seema chhuti hi nahi thi. Ab ek folder
+  4000 bacche, kul 4000 folder, wahi array sort,
+  seema paar adhura sach ginati me, file-seema paar
+  baaki baccho ka kharcha band.
+
+Jaanch: saari 107 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1499 class,
+sirf purani warning. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§462 agle ek-saath build me jayenge.
+Bache jaal: plugin/MCP enqueue DNS raasta (phone
+test), acked waiter-global, pong data-kataar
+peeche, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

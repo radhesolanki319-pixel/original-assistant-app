@@ -2636,6 +2636,46 @@ class SettingsStore(context: Context) {
             }
         }
 
+    /**
+     * Pehle-message ki khabar (bell/shade) kis din kin
+     * tarahon ki pakki gayi — "gaya" nishan se alag
+     * (§462, subah-haal wala hi pattern). Message chat
+     * me save + nishan lag jaye par khabar fail ho toh
+     * sirf "gaya" dekh kar agla ghanta khabar chhod
+     * deta tha aur woh hamesha ke liye kho jati thi.
+     */
+    val proactiveNotifiedDay: Int
+        get() = try {
+            prefs.getInt(KEY_PROACTIVE_NOTIFIED_DAY, 0)
+        } catch (ignored: Throwable) {
+            0
+        }
+
+    val proactiveNotifiedKinds: String
+        get() = try {
+            prefs.getString(KEY_PROACTIVE_NOTIFIED_KINDS, "")
+                ?: ""
+        } catch (ignored: Throwable) {
+            ""
+        }
+
+    /** Sach = likh gaya; ek hi commit, aadha nishan nahi. */
+    fun markProactiveNotified(
+        day: Int, kinds: String
+    ): Boolean = synchronized(SHARED_LOCK) {
+        if (kinds.length > 64) {
+            return@synchronized false
+        }
+        try {
+            prefs.edit()
+                .putInt(KEY_PROACTIVE_NOTIFIED_DAY, day)
+                .putString(KEY_PROACTIVE_NOTIFIED_KINDS, kinds)
+                .commit()
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     /** Jenna ka abhi ka mood (khush/gussa/sharma/udaas/pyaar/normal). */
     var jennaMood: String
         // Seema paar stored mulya kata mood bankar
@@ -3531,6 +3571,10 @@ class SettingsStore(context: Context) {
         private const val KEY_PROACTIVE_LAST_AT = "proactive_last_at"
         private const val KEY_MORNING_BRIEF_NOTIFIED_DAY =
             "morning_brief_notified_day"
+        private const val KEY_PROACTIVE_NOTIFIED_DAY =
+            "proactive_notified_day"
+        private const val KEY_PROACTIVE_NOTIFIED_KINDS =
+            "proactive_notified_kinds"
         private const val KEY_POWER_PREFIX = "power_on_"
         private const val KEY_BRIDGE_REPO = "bridge_repo"
         private const val KEY_CLOUD_WORKER_URL = "cloud_worker_url"

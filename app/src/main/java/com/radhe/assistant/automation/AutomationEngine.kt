@@ -1597,8 +1597,19 @@ class MorningWorker(
                         // (pendingBriefText) — pehli koshish
                         // ho tab bhi save/nishan dohra nahi,
                         // sirf khabar jayegi.
+                        // Save-fail retry (§462): pehli
+                        // koshish me namaste ja chuka ho aur
+                        // haal save fail ho jaye, toh retry
+                        // par runAttemptCount > 0 dekh kar
+                        // save chhod jata tha — khabar jaati,
+                        // chat copy hamesha ke liye kho jati.
+                        // Asal pehchan chat hai: pending null
+                        // + asal lines = haal chat me nahi
+                        // hai, koshish koi bhi ho save hoga.
+                        // Khaali haal + namaste gaya = dohra
+                        // namaste nahi, save nahi hoga.
                         if (pendingBriefText == null &&
-                            (!subahSent || runAttemptCount == 0)
+                            (!subahSent || lines.isNotEmpty())
                         ) {
                             val app = com.radhe.assistant
                                 .AssistantApp.from(ctx)
