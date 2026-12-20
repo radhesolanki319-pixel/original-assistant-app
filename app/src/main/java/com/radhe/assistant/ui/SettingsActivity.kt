@@ -1974,8 +1974,10 @@ class SettingsActivity : Activity() {
                     ) {
                         Toast.makeText(
                             this@SettingsActivity,
-                            "Key save nahi hui — purani setting " +
-                                "waisi hi hai. Key phir daal kar " +
+                            "Setting save nahi hui — purani " +
+                                "setting waisi hi hai. Pata/" +
+                                "model hadd se lamba ho sakta " +
+                                "hai, ya key phir daal kar " +
                                 "Save karo",
                             Toast.LENGTH_LONG
                         ).show()

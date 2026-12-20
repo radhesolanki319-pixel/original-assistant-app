@@ -23051,3 +23051,92 @@ phone jaanch.
 proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §439 Do-agent audit jaal 11 (2026-12-20 subah, 06:03 run)
+
+Relay (5) + Android (6) jaal band,
+design/boli/persona achhuta:
+
+Relay:
+- **HTTP byte-rate bucket:** pehle sirf ginati-
+  rate tha — reply 600/min x 1MB = 600MB/min ek
+  IP se, bogus id par bhi poora padh+parse;
+  replay/lookup egress bina ginati. Ab per-IP
+  bucket (burst 8MB, bharav 512KB/s): ingress
+  chunk-dar-chunk charge, karz ho toh body
+  padhne se pehle 429; egress karz me ja sakta
+  hai (chalta jawab kabhi nahi rukta), lookup
+  karz par 429. Map cap 4096 + sajha bucket.
+- **Poll itihaas bacha:** cleanupRoom har poll-
+  cycle par kamra mita deta tha, firstPollAt
+  reset — asal Jenna kabhi 30-min sthapit banti
+  hi nahi thi, §437 waiting reserve bekaar tha.
+  Taaza poll wala kamra 10 minute rakha jata
+  hai; evict pehla daur ab bhi hata sakta hai.
+- **Reserved reader:** kul-16 shart hati —
+  nakli trickle 16 reserved bhar de toh asal
+  ack khaali slot hote hue 429 khata tha. Ab
+  sub-cap hi cap: ack 32, reply 28, per-IP 3.
+- **Poller reserve:** aakhri 8 jagah sirf 30-min
+  sthapit kamre ko (waiting/taaza-poll nakli
+  kamre me aasan the, 64 ke 64 nakli bhar
+  sakte the). Restart ke pehle 30 min asal bhi
+  56 kataar me — svikaar kinara.
+- **Termux paired reserve:** aakhri 8 socket
+  sirf 30-min purane + pehle pair hue kamre ko,
+  per-room 2 jodi seema — self-pair flood asal
+  SSH hamesha band kar deta tha.
+
+Android:
+- **Taint dabba nakli line:** key kachcha judta
+  tha, value ke newline waise hi — nakli field
+  asal jaisi dikh kar haan le sakti thi. Key
+  bhi strip+scrub, dono ek line me escape.
+- **learning_search summary:** MCP dabbe me
+  kachcha JSON (unicode-escape query padha hi
+  nahi jata tha). Decode query ek line me,
+  500 seema summary + run dono me.
+- **Aux kata jawab:** length/MAX_TOKENS/error/
+  content_filter/refusal ya builder cap par
+  auxCall null — aadha saar cache me pakka
+  hokar beech ki baat gayab nahi karega.
+- **Mana-tool ginati:** meta seema/executedCall
+  ab onStarted (asal run) par — mana/abort par
+  seema kharch nahi, dohraai mana-maang dabba
+  dobara kholegi.
+- **Error preview kataav:** chaaro client me
+  take(4000) hata — kata JSON parse fail hokar
+  retryDelay/quota pehchan kho jati thi. Pura
+  scrubbed preview (8192 bandha), extract apna
+  output khud bandhta hai.
+- **Provider kata save:** lamba pata/model/kind
+  kaat kar save nahi hoga — seema paar par kuch
+  badle bina false, setter bhi wahi; Settings
+  sandesh wajah ke hisaab se aam.
+
+Jaanch: saari 107 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 0 error, 1481 class, sirf purani
+warnings. Relay node --check saaf; local smoke
+healthz 200, door→poll→ack→reply 200, waiting
+kamre par 900KB bogus-reply flood 9 ke baad
+429 (byte bucket) pass. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka,
+push/APK nahi — §381–§439 agle ek-saath
+build me jayenge.
+Bache jaal: MoA/plan/subagent kata jawab,
+aux/model setter kataav (bache setter), poll
+rate-exempt sthapit pehchan, Jobs HATAO
+confirm (UI, user-guide), ScreenControl
+do-exact-label (phone proof), update checker
+versionCode (workflow web UI), Drive resumable
+upload (phone test pehle), user-faisla wale
+(LAN HTTP chaabi, diagnostic cron-read,
+FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM
+pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music phone proof.
+'Sab chalta hai' proof se pehle nahi.

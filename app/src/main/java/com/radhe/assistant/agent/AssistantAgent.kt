@@ -2129,11 +2129,14 @@ class AssistantAgent(
                         invalid
                     }
                 } else {
-                    executedCall = true
-                    if (toolCall.name in META_TOOLS) {
-                        metaToolCounts[toolCall.name] =
-                            metaCount + 1
-                    }
+                    // §439: ginati/executedCall asal run
+                    // shuru hone par (onStarted) — pehle
+                    // mana/abort/tool-na-mile par bhi
+                    // meta seema kharch hoti thi aur
+                    // dohraai mana-maang purana mana-
+                    // natija "pehle wala" bankar lautati
+                    // thi, dabba dobara khulta hi nahi.
+
                     // Naam sirf asal chalane par (anumati
                     // ke baad, runToolQuietly ke andar):
                     // offer-na-hua/seema-roka/user-mana/
@@ -2145,6 +2148,13 @@ class AssistantAgent(
                         onStatus, perResultCap,
                         onStarted = {
                             attemptedTools.add(toolCall.name)
+                            executedCall = true
+                            if (toolCall.name in META_TOOLS) {
+                                metaToolCounts[toolCall.name] =
+                                    (metaToolCounts[
+                                        toolCall.name
+                                    ] ?: 0) + 1
+                            }
                         }
                     )
                 }
@@ -2899,7 +2909,8 @@ class AssistantAgent(
             // (streamWithRouteDeadlines dekho). Dusra
             // hissa sach ho toh budget kataav se kataar
             // adhuri rahi — woh asal fail nahi hai.
-            streamWithRouteDeadlines(
+            var builderCapped = false
+            val auxResult = streamWithRouteDeadlines(
                 snap, snap.auxModel,
                 listOf(
                     ChatMessage(
@@ -2931,7 +2942,29 @@ class AssistantAgent(
                             MAX_AUX_CHARS - text.length
                         )
                     )
+                    if (text.length >= MAX_AUX_CHARS) {
+                        builderCapped = true
+                    }
+                } else if (piece.isNotEmpty()) {
+                    builderCapped = true
                 }
+            }
+            // §439: kata jawab (length/MAX_TOKENS/
+            // error/content_filter/refusal ya builder
+            // cap) saar-cache/review/naam me pakka
+            // nahi hoga — aadha saar boundary aage
+            // badha kar beech ki baat hamesha ke liye
+            // gayab kar deta tha. Null = Tier-1/
+            // chhod do, wahi purana fail raasta.
+            val finish = auxResult.finishReason
+                ?.lowercase()
+            if (builderCapped || finish in setOf(
+                    "length", "max_tokens", "error",
+                    "content_filter", "refusal",
+                    "model_context_window_exceeded"
+                )
+            ) {
+                return null to false
             }
             // Chhote model ka jawab bhi saaf: mood tag/
             // soch session-naam ya saar-cache me ghus
@@ -3565,13 +3598,33 @@ class AssistantAgent(
                             null -> ""
                             else -> rawValue.toString()
                         }
-                        val clean = PromptFence.strip(
-                            SecretGuard.scrub(value)
+                        // §439: key kachcha judta tha aur
+                        // value ke newline waise hi rehte
+                        // the — nakli field-line asal
+                        // jaisi dikh kar haan le sakti
+                        // thi. Key bhi strip+scrub, dono
+                        // ek hi line me escape bandh.
+                        fun oneLine(s: String): String =
+                            s.replace("\\", "\\\\")
+                                .replace("\n", "\\n")
+                                .replace("\r", "\\r")
+                                .replace("\t", "\\t")
+                        val cleanKey = oneLine(
+                            PromptFence.strip(
+                                SecretGuard.scrub(key)
+                            )
                         )
-                        if (clean.length > 1_500) {
+                        val clean = oneLine(
+                            PromptFence.strip(
+                                SecretGuard.scrub(value)
+                            )
+                        )
+                        if (clean.length > 1_500 ||
+                            cleanKey.length > 100
+                        ) {
                             tooBig = true
                         }
-                        fieldLines.append(key)
+                        fieldLines.append(cleanKey)
                             .append(": ")
                             .append(
                                 BoundedRead.takeSafe(

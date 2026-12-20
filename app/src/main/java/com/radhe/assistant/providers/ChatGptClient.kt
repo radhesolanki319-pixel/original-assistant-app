@@ -294,9 +294,12 @@ class ChatGptClient(
                     // mitao (§346) — kataav ke baad
                     // aadha rahasya aakar-jaal se bach
                     // sakta tha.
+                    // §439: kata preview nahi —
+                    // extract/retry pehchan tail me
+                    // hoti hai (Gemini wala jaal).
                     val preview = scrubExactSecrets(
                         rawPreview, secrets
-                    ).take(4_000)
+                    )
                     // Error body me usage khane hon toh
                     // khate me rakho — sirf ank niklte
                     // hain, galti ka sandesh waisa hi.

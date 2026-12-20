@@ -8,6 +8,7 @@ import com.radhe.assistant.core.StoreGuard
 
 import android.content.Context
 import com.radhe.assistant.tools.PreparedApproval
+import com.radhe.assistant.tools.dialogSafe
 import com.radhe.assistant.tools.Tool
 import com.radhe.assistant.tools.ToolArgs
 import kotlinx.serialization.json.Json
@@ -495,8 +496,35 @@ class LearningSearchTool(private val context: Context) : Tool {
             "\"query\":{\"type\":\"string\",\"description\":\"Khoj ke shabd\"}" +
             "},\"required\":[\"query\"]}"
 
+    // §439: MCP dabbe me kachcha JSON jata tha —
+    // unicode-escape query user padh hi nahi sakta
+    // tha, haan andhi thi (memory_search wala jaal
+    // yaha chhoota tha). Decode ki query ek line me.
+    override fun approvalSummary(argsJson: String): String {
+        val query = ToolArgs.string(
+            ToolArgs.parse(argsJson), "query"
+        ).trim()
+        val oneLine = dialogSafe(query)
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        return "Purani seekhon me khoju: \"" +
+            oneLine.take(500) + "\"" +
+            if (query.length > 500) {
+                " (kul ${query.length} akshar — " +
+                    "seema se lamba, chalega nahi)"
+            } else {
+                ""
+            }
+    }
+
     override suspend fun run(argsJson: String): String {
         val query = ToolArgs.string(ToolArgs.parse(argsJson), "query")
+        if (query.isBlank()) return "Khojne ke shabd khaali hain."
+        if (query.length > 500) {
+            return "Khojne ke shabd hadd se lambe hain " +
+                "(500 akshar seema) — chhota karke khojo."
+        }
         // Kharab suchi par search khaali deta tha aur jawab
         // "koi seekh nahi mili" jhooth banta tha.
         if (LearningStore.loadOrNull(context) == null) {

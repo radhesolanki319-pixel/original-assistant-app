@@ -419,9 +419,14 @@ class GeminiClient(
                     // mitao (§346) — kataav ke baad
                     // aadha rahasya aakar-jaal se bach
                     // sakta tha.
+                    // §439: kata preview extract ko jata
+                    // tha — 4000 paar JSON parse fail,
+                    // retryDelay/quota tag kho jata tha.
+                    // Pura scrubbed preview (8192 bandha
+                    // hai), extract apna output bandhta hai.
                     val preview = scrubExactSecrets(
                         rawPreview, secrets
-                    ).take(4_000)
+                    )
                     // Error body me usageMetadata ho toh
                     // khate me rakho — sirf ank niklte
                     // hain, galti ka sandesh waisa hi.

@@ -353,8 +353,14 @@ class SettingsStore(context: Context) {
     var providerUrl: String
         get() = prefs.getString(KEY_PROVIDER_URL, "") ?: ""
         set(value) {
-            if (value.isNotBlank()) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_PROVIDER_URL, value.trim().take(2048)).apply()
+            // §439: lamba pata kaat kar dusra endpoint
+            // nahi banega — seema paar ho toh purana
+            // waisa hi (kata save jhoothi safalta thi).
+            val clean = value.trim()
+            if (clean.isNotBlank() &&
+                clean.length <= 2048
+            ) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_PROVIDER_URL, clean).apply()
             }
         }
 
@@ -366,8 +372,10 @@ class SettingsStore(context: Context) {
             // tha. Saaf chuna naam waisa hi rehta hai.
             val clean = com.radhe.assistant.providers
                 .cleanModelName(value)
-            if (clean.isNotBlank()) synchronized(SHARED_LOCK) {
-                prefs.edit().putString(KEY_MODEL, clean.take(256)).apply()
+            if (clean.isNotBlank() &&
+                clean.length <= 256
+            ) synchronized(SHARED_LOCK) {
+                prefs.edit().putString(KEY_MODEL, clean).apply()
             }
         }
 
@@ -423,6 +431,22 @@ class SettingsStore(context: Context) {
         var vaultOldKey: String? = null
         var vaultChanged = false
         try {
+            // §439: lambai jaanch vault chhune se
+            // pehle — kata pata/model chup-chaap save
+            // hokar "Saved" bolta tha, key kate
+            // endpoint par ja sakti thi. Seema paar
+            // = kuch nahi badla, false.
+            if ((!url.isNullOrBlank() &&
+                    url.trim().length > 2048) ||
+                (!modelName.isNullOrBlank() &&
+                    com.radhe.assistant.providers
+                        .cleanModelName(modelName)
+                        .length > 256) ||
+                (kindId != null &&
+                    kindId.trim().length > 32)
+            ) {
+                return@synchronized false
+            }
             val cleanKey = key?.let { SecretClean.clean(it) }
                 .orEmpty()
             val oldKey = vault.get()
@@ -447,7 +471,7 @@ class SettingsStore(context: Context) {
             val editor = prefs.edit()
             if (!url.isNullOrBlank()) {
                 editor.putString(
-                    KEY_PROVIDER_URL, url.trim().take(2048)
+                    KEY_PROVIDER_URL, url.trim()
                 )
             }
             if (!modelName.isNullOrBlank()) {
@@ -455,13 +479,13 @@ class SettingsStore(context: Context) {
                     .cleanModelName(modelName)
                 if (cleanModel.isNotBlank()) {
                     editor.putString(
-                        KEY_MODEL, cleanModel.take(256)
+                        KEY_MODEL, cleanModel
                     )
                 }
             }
             if (kindId != null) {
                 editor.putString(
-                    KEY_PROVIDER_KIND, kindId.trim().take(32)
+                    KEY_PROVIDER_KIND, kindId.trim()
                 )
             }
             if (editor.commit()) {

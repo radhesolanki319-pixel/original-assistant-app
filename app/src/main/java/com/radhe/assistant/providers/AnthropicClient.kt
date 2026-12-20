@@ -369,9 +369,12 @@ class AnthropicClient : ModelClient {
                     val preview = try {
                         // Server galti me isi key ko ghuma
                         // sakta hai — kataav se pehle mitao.
+                        // §439: kata preview nahi —
+                        // extract/retry pehchan tail me
+                        // hoti hai (Gemini wala jaal).
                         scrubExactSecret(
                             rawPreview, apiKey
-                        ).take(4_000)
+                        )
                     } catch (ignored: Throwable) {
                         ""
                     }

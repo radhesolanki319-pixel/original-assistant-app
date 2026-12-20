@@ -135,6 +135,48 @@ function readerCapError() {
 function isReaderCap(e) {
   return e && e.code === "TOO_MANY_READERS";
 }
+// §439: HTTP byte-rate bucket per-IP (burst 8MB,
+// bharav 512KB/s). Pehle sirf ginati-rate tha:
+// reply 600/min x 1MB = 600MB/min ek IP se, bogus
+// id par bhi poora padh+parse hota tha; door/
+// lookup replay egress 144/96MB/min bina ginati.
+// Ingress chunk-dar-chunk charge, bucket karz me
+// ho toh agli body padhne se pehle 429. Egress
+// (sendJson/sendStored/waiter jawab) karz me ja
+// sakta hai — chalta jawab kabhi nahi rukta,
+// agli maang rukegi. Asal 800KB jawab kabhi-
+// kabhi aata hai, burst use sambhal lega.
+const httpByteBuckets = new Map();
+const sharedHttpByteBucket = { tokens: 8_000_000, at: 0 };
+let httpByteSweepAt = 0;
+function httpByteBucket(ip) {
+  const now = Date.now();
+  let b = httpByteBuckets.get(ip);
+  if (!b) {
+    if (httpByteBuckets.size >= 4096 &&
+        now - httpByteSweepAt > 5_000) {
+      httpByteSweepAt = now;
+      for (const [k, v] of httpByteBuckets) {
+        if (now - v.at > 60_000) {
+          httpByteBuckets.delete(k);
+        }
+      }
+    }
+    if (httpByteBuckets.size >= 4096) {
+      b = sharedHttpByteBucket;
+    } else {
+      b = { tokens: 8_000_000, at: now };
+      httpByteBuckets.set(ip, b);
+    }
+  }
+  b.tokens = Math.min(8_000_000,
+    b.tokens + (now - b.at) * 512);
+  b.at = now;
+  return b;
+}
+function chargeHttpBytes(ip, n) {
+  httpByteBucket(ip).tokens -= n;
+}
 // §426: per-IP + kul rate seema ek jagah. times
 // samay-kram me rehti hai; seema paar wali koshish
 // ginati me nahi judti, warna lagatar flood khidki
@@ -573,10 +615,19 @@ function cleanupRoom(room) {
       !cancelSentFresh(room, Date.now())) {
     room.cancelSent = null;
   }
+  // §439: taaza poll wala kamra 10 minute rakho —
+  // pehle har poll-cycle par kamra mit jata tha,
+  // firstPollAt reset, asal Jenna kabhi 30-min
+  // sthapit banti hi nahi thi aur §437 waiting
+  // reserve uske kaam aata hi nahi tha. Evict
+  // pehla daur ab bhi aise kamre ko sabse purane
+  // lastTouch par hata sakta hai, pin nahi hai.
+  const pollFresh = room.lastPollAt &&
+    Date.now() - room.lastPollAt < 600_000;
   if (!room.poller && room.queue.length === 0 &&
       room.waiting.size === 0 && room.pending === 0 &&
       room.cancelled.size === 0 && !room.cancelSent &&
-      room.commands.size === 0 &&
+      room.commands.size === 0 && !pollFresh &&
       rooms.get(room.hash) === room) {
     rooms.delete(room.hash);
   }
@@ -629,6 +680,7 @@ function sendJson(res, code, obj) {
   armFlushDeadline(res);
   const body = Buffer.from(JSON.stringify(obj), "utf8");
   const req = res.req;
+  if (req) chargeHttpBytes(clientIp(req), body.length);
   const unread = unreadBody(req);
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
@@ -807,6 +859,10 @@ function sendStored(res, code, body) {
   // bheji body keep-alive par agli request ki
   // framing bigaad sakti thi.
   const req = res.req;
+  if (req) {
+    chargeHttpBytes(clientIp(req),
+      Buffer.byteLength(body));
+  }
   const unread = unreadBody(req);
   const headers = {
     "Content-Type": "application/json; charset=utf-8",
@@ -893,6 +949,12 @@ function readBody(req, limit, reserved, deadlineMs, kind) {
     return Promise.reject(new Error("body-badi"));
   }
   const ip = clientIp(req);
+  // §439: byte karz ho toh body padhne se pehle
+  // mana — bogus-reply flood charge hone se pehle
+  // hi kha jata tha.
+  if (httpByteBucket(ip).tokens < 0) {
+    return Promise.reject(readerCapError());
+  }
   // Aakhri 8 slot Jenna ke poll/ack/reply ke liye
   // rakhe hain: bina-chaabi raaste (pair/door)
   // slow-body se pool bhar dein toh bhi asal
@@ -901,8 +963,12 @@ function readBody(req, limit, reserved, deadlineMs, kind) {
   // aam pool me jayegi (mana nahi) — asal Jenna ke
   // 4ve ack/reply par bhi raasta khula rahe, par
   // ek IP reserved pool pura nahi gherega.
+  // §439: kul-16 shart hati — nakli reply/ack
+  // trickle 16 reserved bhar de toh asal ack
+  // khaali slot 25-32 hote hue bhi 429 khata tha.
+  // Sub-cap hi asal cap: ack 32, reply 28 (aakhri
+  // 4 sirf ack), per-IP 3 bandha hai.
   const useReserved = reserved &&
-    reservedReaders < 16 &&
     (kind !== "reply" || replyReservedReaders < 10) &&
     (reservedReadersByIp.get(ip) || 0) <
       MAX_RESERVED_READERS_PER_IP;
@@ -968,8 +1034,21 @@ function readBody(req, limit, reserved, deadlineMs, kind) {
     let chunks = [];
     let size = 0;
     let overflow = false;
+    let byteOverflow = false;
     req.on("data", (c) => {
       size += c.length;
+      // §439: har chunk byte bucket se charge;
+      // karz hadd paar ho toh baaki phenko, ant
+      // par 429 (socket todne se jawab nahi
+      // pahunchta, overflow wala hi bartav).
+      chargeHttpBytes(ip, c.length);
+      if (!overflow &&
+          httpByteBucket(ip).tokens < -1_000_000) {
+        overflow = true;
+        chunks = [];
+        segments.length = 0;
+        byteOverflow = true;
+      }
       if (size > max) {
         // Socket turant todne se 413 jawab client tak
         // pahunchta hi nahi tha (reset milta tha). Baaki
@@ -998,7 +1077,8 @@ function readBody(req, limit, reserved, deadlineMs, kind) {
       }
     });
     req.on("end", () => {
-      if (overflow) done(reject, new Error("body-badi"));
+      if (byteOverflow) done(reject, readerCapError());
+      else if (overflow) done(reject, new Error("body-badi"));
       else done(resolve,
         Buffer.concat([...segments, ...chunks])
           .toString("utf8"));
@@ -1167,9 +1247,14 @@ async function handlePoll(req, res) {
   // kamre ke liye rakhi hain: nakli poller 56 bhar
   // dein toh bhi asal Jenna (maang intezaar me ho
   // ya abhi-abhi poll kiya ho) jud jayegi.
-  const pollerCap = (room.waiting.size > 0 ||
-    Date.now() - room.lastPollAt < RECENT_POLL_MS)
-    ? 64 : 56;
+  // §439: aakhri 8 poller jagah sirf 30-min
+  // sthapit kamre ko — waiting/taaza-poll dono
+  // nakli kamre me aasan the, 64 ke 64 nakli
+  // poller bhar kar asal Jenna 429 khati thi.
+  // Relay restart ke baad pehle 30 min asal bhi
+  // 56 wali kataar me hai (aaj ke 64-bharne se
+  // behtar, jaan-bujh kar svikaar kinara).
+  const pollerCap = roomEstablished(room) ? 64 : 56;
   if (!room.poller && totalPollers >= pollerCap) {
     cleanupRoom(room);
     return sendJson(res, 429, {
@@ -1528,6 +1613,10 @@ async function handleReply(req, res) {
       // slow-read socket connection hamesha
       // bandhe rakhta tha (§433 wala jaal).
       armFlushDeadline(waiter.res);
+      if (waiter.res.req) {
+        chargeHttpBytes(
+          clientIp(waiter.res.req), bodyBytes);
+      }
       waiter.res.writeHead(code, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": bodyBytes,
@@ -1559,6 +1648,12 @@ function handleCommandLookup(req, res, key) {
         peekRoom.waiting.size > 0 ||
         (peekRoom.commands &&
           peekRoom.commands.size > 0))))) {
+    return sendJson(res, 429,
+      { ok: false, error: "Thodi der ruko." });
+  }
+  // §439: replay egress karz me ho toh lookup
+  // yahi ruke (GET par readBody wala jaal nahi).
+  if (httpByteBucket(clientIp(req)).tokens < 0) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -3020,7 +3115,17 @@ server.on("upgrade", (req, socket, head) => {
       // wapas, warna har bhari-pal asal phone ki
       // idle judai bhi marti thi aur tunnel khaali
       // ho jata tha.
-      if (termuxPaired.size >= 126 ||
+      // §439: aakhri 8 socket (4 jodi) sirf 30-min
+      // purane + pehle pair hue kamre ko — 16 IP
+      // self-pair karke 63 jodi latka dein toh
+      // asal SSH hamesha band rehta tha (idle par
+      // reserve tha, paired par nahi). Per-room
+      // 2 jodi seema bhi (asal ek SSH, margin ek).
+      const pairCap = (room.everPaired &&
+        Date.now() - (room.firstSeen || 0) >
+          1_800_000) ? 126 : 118;
+      if (termuxPaired.size >= pairCap ||
+          room.paired >= 2 ||
           termuxPairedIpCount(a._termuxIp) >= 8 ||
           termuxPairedIpCount(b._termuxIp) >= 8) {
         if (!a.destroyed && room.idle.length < 8) {

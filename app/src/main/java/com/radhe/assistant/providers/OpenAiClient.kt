@@ -272,9 +272,12 @@ class OpenAiClient : ModelClient {
                         // Server galti me isi key ko ghuma
                         // sakta hai — kataav se pehle mitao,
                         // warna aadhi key bach sakti thi.
+                        // §439: kata preview nahi —
+                        // extract/retry pehchan tail me
+                        // hoti hai (Gemini wala jaal).
                         scrubExactSecret(
                             rawPreview, apiKey
-                        ).take(4_000)
+                        )
                     } catch (ignored: Throwable) {
                         ""
                     }
