@@ -26833,3 +26833,21 @@ Phone proof: call dabaa kar bolo -> jawab awaaz me;
 beech me toko -> Kiwi ruke; relay se ring -> ghanti
 + screen, uthao -> baat. 'Ho gaya' proof se pehle
 nahi. Abhi APK nahi bana, code kadam 1 taiyaar hai.
+
+## §499 CallEngine — dusra kadam (2026-12-21 raat)
+CallEngine.kt ban gaya: on-device mic loop (aam
+recognizer par girna nahi, awaaz server nahi jayegi),
+bola hua AgentEngine.reply ko (teen-dimag peeche),
+jawab VoiceEngine awaaz me, phir sunna. Call chale
+toh wake mic pauseMic malik-naam se chhodta hai,
+khatm par resume. Generation jaanch se purana
+jawab/mic callback band call ke baad nahi chalta.
+Chuppi par halki yaad, ghanti 45s band, mute asal,
+bargeIn() tap se (bolte waqt mic band, apni awaaz
+khud ko na toke; awaaz se tokna agla charan).
+Dimag setup na ho toh imaandar Kiwi-boli line.
+Jaanch: 111 Kotlin file standalone kotlinc exit 0
+(1558 class, .compile-jars classpath). Abhi page
+jodna (kadam 3) + relay ring (kadam 4) baaki hai;
+APK v196 ek bada build sab ke saath, drip-feed nahi.
+Phone proof uske baad hi, 'ho gaya' abhi nahi.
