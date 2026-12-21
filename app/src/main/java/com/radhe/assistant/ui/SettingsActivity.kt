@@ -1721,7 +1721,7 @@ class SettingsActivity : Activity() {
         }
         advancedBox.addView(wakeStatusView)
         val wakePhraseField = field(
-            "Wake phrase (empty = hey jenna)",
+            "Wake phrase (empty = hey kiwi)",
             settings.wakePhrase, secret = false
         )
         advancedBox.addView(wakePhraseField)

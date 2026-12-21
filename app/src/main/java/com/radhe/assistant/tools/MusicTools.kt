@@ -45,7 +45,7 @@ import kotlin.coroutines.resume
  *    jata hai. Lark Player chal raha ho toh pehle wahi.
  * 2) Anumati na ho toh bhi play/pause/next/previous media-
  *    button raaste se chalte hain (jo app aakhri me baja,
- *    usi ko), sirf gaane ka naam nahi milta. Tab Jenna
+ *    usi ko), sirf gaane ka naam nahi milta. Tab Kiwi
  *    apni boli me anumati maangti hai, raw English nahi.
  *
  * Band haalat ki seekh (phone par sabit): gaana band ho
@@ -127,11 +127,30 @@ import kotlin.coroutines.resume
  * 1189, anumati mili), par Lark session cold haalat
  * me peeche se jaga hi nahi. Ab jagane me bind +
  * media-button broadcast bhi hai, aur fir bhi session
- * na mile ya Lark file na chalaye toh Jenna ka apna
+ * na mile ya Lark file na chalaye toh Kiwi ka apna
  * peeche wala player fallback bajata hai (media
  * session sahit, screen bilkul nahi khulta). Lark
  * mile toh Lark hi pehle; fallback par jawab me saaf
- * bola jata hai gaana Jenna baja rahi hai, Lark nahi.
+ * bola jata hai gaana Kiwi baja rahi hai, Lark nahi.
+ *
+ * §496 gaano ki library + galat naam (user order
+ * 2026-12-21: "sare song scan kar lo taki tum ko
+ * pata chale ki kya hai or kya nahi, main har baar
+ * song ka naam batane me mistake karta hu woh bhi
+ * tum dekh lena"): scan_library peeche (IO) sare
+ * gaane scan karke library banata hai — MediaStore
+ * + Lark folder, naam/singer/file, dedup, cache;
+ * queue diagnostic me library ki ginati + kuch naam
+ * milte hain. play_named usi library par fuzzy match
+ * karta hai: spelling galti (sumbar = sombr, artist
+ * match title ke sombra se upar), suna-sunaya naam
+ * (takit = take it, shabd jod kar), shabd aage-peeche,
+ * singer se gaana. Takkar ke do gaane hon toh galat
+ * wala chup-chaap nahi bajta — paas wale naam jawab
+ * me aate hain, user chunega. Na mile toh sabse paas
+ * ke 3-5 naam, sirf "nahi mila" nahi. Scan/rank
+ * peeche hota hai, screen kuch nahi khulta, aur
+ * takkar/na-mile par bajta gaana chhua bhi nahi jata.
  */
 class MusicControlTool(
     private val context: Context,
@@ -283,16 +302,18 @@ class MusicControlTool(
             "action: now_playing (chal raha gaana batao), play, " +
             "pause, toggle, next, previous, play_named " +
             "(query me gaane ka naam do, jaise 'spider man' — " +
-            "playlist kataar se seedha wahi gaana peeche se " +
-            "lagega, next-next nahi hoga), queue (playlist " +
-            "kataar ke gaane batao), open_lark " +
+            "naam galat bhi bolo toh library se paas wala " +
+            "gaana peeche se lagega, next-next nahi hoga), " +
+            "scan_library (phone ke sare gaane peeche scan " +
+            "karke library banao/taaza karo), queue (playlist " +
+            "kataar + library ke gaane batao), open_lark " +
             "(Lark Player kholo), request_permission " +
             "(gaane ka naam padhne ki anumati wali screen kholo)."
     override val parametersJson =
         """{"type":"object","properties":{""" +
             """"action":{"type":"string","enum":["now_playing",""" +
             """"play","pause","toggle","next","previous",""" +
-            """"play_named","queue","open_lark",""" +
+            """"play_named","scan_library","queue","open_lark",""" +
             """"request_permission"]},""" +
             """"query":{"type":"string","description":""" +
             """"play_named ke liye gaane ka naam"}},""" +
@@ -326,6 +347,7 @@ class MusicControlTool(
             "previous" -> "music_control:previous"
             "play_named" -> "music_control:play_named"
             "queue" -> "music_control:read"
+            "scan_library" -> "music_control:read"
             else -> null
         }
 
@@ -340,6 +362,7 @@ class MusicControlTool(
             "play_named" -> "Naam wala gaana lagana hai: " +
                 PromptFence.strip(queryOf(argsJson)).take(80)
             "queue" -> "Playlist kataar ke gaane dekhne hain"
+            "scan_library" -> "Phone ke sare gaane scan karne hain"
             "open_lark" -> "Lark Player kholna hai"
             "request_permission" ->
                 "Music anumati wali Settings screen kholni hai"
@@ -363,7 +386,7 @@ class MusicControlTool(
             // asal shuruaat se chalegi, kataar se nahi.
             instanceGate.withLock {
             when (val action = actionOf(argsJson)) {
-                "now_playing", "queue" -> {
+                "now_playing", "queue", "scan_library" -> {
                     resetRunState()
                     // §478: padhna bhi revoke/ghadi
                     // jaanch se guzre — pehle kataar
@@ -375,6 +398,8 @@ class MusicControlTool(
                     if (fireAllowed(500L)) {
                         if (action == "queue") {
                             queueList()
+                        } else if (action == "scan_library") {
+                            scanLibraryReport()
                         } else {
                             nowPlaying()
                         }
@@ -712,7 +737,7 @@ class MusicControlTool(
 
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
-        if (packageName == context.packageName) return "Jenna"
+        if (packageName == context.packageName) return "Kiwi"
         return try {
             val info = context.packageManager
                 .getApplicationInfo(packageName, 0)
@@ -862,7 +887,7 @@ class MusicControlTool(
 
     private fun permissionHint(): String =
         "Gaane ka naam padhne ke liye mujhe ek anumati " +
-            "chahiye 🥺 Phone ki Settings me jaakar Jenna ko " +
+            "chahiye 🥺 Phone ki Settings me jaakar Kiwi ko " +
             "notification padhne ki anumati de do, fir main " +
             "chal raha gaana bata bhi dungi aur badal bhi " +
             "dungi. Bina anumati ke bhi play, pause, agla " +
@@ -880,10 +905,10 @@ class MusicControlTool(
             return "Gaana pakka nahi bata sakti — " +
                 "notification seva abhi judi nahi hai. " +
                 "Thodi der baad phir poochho, ya " +
-                "Settings me Jenna ki notification " +
+                "Settings me Kiwi ki notification " +
                 "anumati band karke phir chalu karo."
         }
-        // §494 Jenna fallback baj raha ho aur Lark na
+        // §494 Kiwi fallback baj raha ho aur Lark na
         // baj raha ho toh wahi sach saaf bolo.
         if (JennaPlayer.isPlaying &&
             sessions().none {
@@ -1167,13 +1192,13 @@ class MusicControlTool(
                     "notification seva judi na hone se " +
                     "ruka pakka nahi hai. Awaaz aati " +
                     "rahe toh Lark me rok do, aur " +
-                    "Settings me Jenna ki notification " +
+                    "Settings me Kiwi ki notification " +
                     "anumati band karke phir chalu karo."
             } else {
                 "Gaana pakka nahi rok sakti — " +
                     "notification seva abhi judi nahi " +
                     "hai. Lark me rok do, aur Settings " +
-                    "me Jenna ki notification anumati " +
+                    "me Kiwi ki notification anumati " +
                     "band karke phir chalu karo."
             }
         }
@@ -1184,7 +1209,7 @@ class MusicControlTool(
         // yaad karo — Lark saamne lana pade toh gaana
         // bajte hi wapas yahin bhej denge.
         capturePreviousApp()
-        // §494 Jenna fallback baj/load ho toh pause/
+        // §494 Kiwi fallback baj/load ho toh pause/
         // next/previous/play wahi se chalega, jab tak
         // Lark khud na baj raha ho (Lark pehle wala
         // niyam waisa hi hai).
@@ -1781,61 +1806,539 @@ class MusicControlTool(
             "kar", "do", "na", "toh", "please", "the",
             "a", "an", "mujhe", "sunna", "hai"
         )
+        // Dohraya shabd ek baar: "im back im back"
+        // asal me "I'm Back" hai, do baar wala naam
+        // koi gaana nahi hota.
         return normalizeName(query).split(" ")
             .filter { it.isNotBlank() && it !in filler }
+            .distinct()
     }
 
     /**
-     * Naam kitna pakka mila, 0 matlab nahi mila.
-     * Sabse pakka pehle: pura naam barabar, fir
-     * bina-faasla roop naam ke andar (spiderman),
-     * fir saare shabd naam/gayak me, fir shabd-
-     * shuruaat. Ek chhota shabd dusre shabd ke
-     * beech me mile toh match nahi — "man" se
-     * "manager" wala gaana nahi lagega.
+     * §496 library ka ek gaana, match ke liye pehle
+     * se saaf roop sahit — scan ke samay banta hai,
+     * play_named par har baar normalize nahi hota.
      */
+    private data class IndexedSong(
+        val file: FileSong,
+        val titleNorm: String,
+        val artistNorm: String,
+        val titleTokens: List<String>,
+        val artistTokens: List<String>
+    )
+
+    private fun indexOf(file: FileSong): IndexedSong {
+        val titleNorm = normalizeName(file.title)
+        val artistNorm = normalizeName(file.artist)
+        return IndexedSong(
+            file = file,
+            titleNorm = titleNorm,
+            artistNorm = artistNorm,
+            titleTokens = titleNorm.split(" ")
+                .filter { it.isNotBlank() },
+            artistTokens = artistNorm.split(" ")
+                .filter { it.isNotBlank() }
+        )
+    }
+
+    /** §496 scan ki hui library — ginati sahit, taaki
+     *  diagnostic sach bole kya hai kya nahi. */
+    private data class SongLibrary(
+        val songs: List<IndexedSong>,
+        val mediaCount: Int,
+        val folderCount: Int,
+        val scannedAtElapsedMs: Long,
+        val permissionGranted: Boolean
+    )
+
+    /**
+     * Sare gaane peeche scan karke library banao.
+     * IO par chalta hai, app slow nahi hota. Cache
+     * 10 minute taaza rehta hai; force par dobara
+     * scan hota hai aur library taaza ho jati hai.
+     * Dedup: ek hi naam do raaste (MediaStore +
+     * folder) se aaye toh ek hi entry, singer wala
+     * aur MediaStore wala pehle. Ek naam ke do alag
+     * singer hon toh dono rehte hain.
+     */
+    private suspend fun songLibrary(
+        force: Boolean
+    ): SongLibrary = withContext(Dispatchers.IO) {
+        synchronized(LIBRARY_LOCK) {
+            val cached = cachedLibrary
+            val now = SystemClock.elapsedRealtime()
+            if (!force && cached != null &&
+                now - cached.scannedAtElapsedMs <
+                LIBRARY_FRESH_MS
+            ) {
+                return@synchronized cached
+            }
+            val media = mediaStoreSongs()
+            val folder = folderSongs()
+            val byTitle =
+                LinkedHashMap<String, MutableList<FileSong>>()
+            for (song in media + folder) {
+                val key = normalizeName(song.title)
+                if (key.isBlank()) continue
+                val bucket = byTitle.getOrPut(key) {
+                    mutableListOf()
+                }
+                val artistNorm =
+                    normalizeName(song.artist)
+                val same = bucket.indexOfFirst { old ->
+                    val oldArtist =
+                        normalizeName(old.artist)
+                    oldArtist.isBlank() ||
+                        artistNorm.isBlank() ||
+                        oldArtist == artistNorm
+                }
+                if (same < 0) {
+                    bucket += song
+                } else {
+                    val old = bucket[same]
+                    val oldScore =
+                        (if (old.artist.isNotBlank()) 2 else 0) +
+                            (if (old.source == "MediaStore") 1 else 0)
+                    val newScore =
+                        (if (song.artist.isNotBlank()) 2 else 0) +
+                            (if (song.source == "MediaStore") 1 else 0)
+                    if (newScore > oldScore) {
+                        bucket[same] = song
+                    }
+                }
+            }
+            val songs = byTitle.values.flatten()
+                .map { indexOf(it) }
+                .sortedBy { it.titleNorm }
+            val library = SongLibrary(
+                songs = songs,
+                mediaCount = media.size,
+                folderCount = folder.size,
+                scannedAtElapsedMs =
+                    SystemClock.elapsedRealtime(),
+                permissionGranted = audioReadGranted()
+            )
+            // Samay ki tangi me scan kata ho toh aadhi
+            // library cache me pakki mat karo — agla
+            // scan phir pura karega.
+            if (remainingMs() > 5_000L) {
+                cachedLibrary = library
+            }
+            library
+        }
+    }
+
+    /** Library ki ek-line haalat + kuch naam. */
+    private fun libraryLine(library: SongLibrary): String {
+        val artists = library.songs
+            .map { it.artistNorm }
+            .filter { it.isNotBlank() }
+            .distinct().size
+        val sample = if (library.songs.isEmpty()) {
+            ""
+        } else {
+            val step = maxOf(
+                1, library.songs.size / 10
+            )
+            val names = library.songs
+                .filterIndexed { index, _ ->
+                    index % step == 0
+                }
+                .take(10)
+                .joinToString("; ") { song ->
+                    PromptFence.strip(song.file.title)
+                        .take(50) +
+                        if (song.file.artist.isNotBlank()) {
+                            " — " + PromptFence
+                                .strip(song.file.artist)
+                                .take(30)
+                        } else {
+                            ""
+                        }
+                }
+            " Kuch naam: $names."
+        }
+        return "Library me kul ${library.songs.size} " +
+            "alag gaane hain (MediaStore me " +
+            "${library.mediaCount}, Lark folder me " +
+            "${library.folderCount}), $artists singer " +
+            "ke naam mile, gaane padhne ki anumati " +
+            (if (library.permissionGranted) {
+                "hai."
+            } else {
+                "nahi hai."
+            }) + sample
+    }
+
+    /** scan_library: force scan, asal ginati jawab me. */
+    private suspend fun scanLibraryReport(): String {
+        val library = songLibrary(force = true)
+        if (library.songs.isEmpty()) {
+            return "Gaane scan ho gaye, par library " +
+                "khaali mili 🫠 " + libraryLine(library) +
+                if (!library.permissionGranted) {
+                    " Settings me Kiwi ko gaane/file " +
+                        "anumati de do, fir scan karo."
+                } else {
+                    ""
+                }
+        }
+        return "Gaane scan ho gaye 😌 " +
+            libraryLine(library) +
+            " Ab naam galat bhi bolo toh paas wala " +
+            "gaana dhoondh lungi, takkar ho toh naam " +
+            "bata kar poochhungi."
+    }
+
+    /** Do shabdon me kitne akshar badalne padte hain. */
+    private fun editDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    prev[j] + 1,
+                    curr[j - 1] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            val swap = prev
+            prev = curr
+            curr = swap
+        }
+        return prev[b.length]
+    }
+
+    /** Vowel hata kar iskeletan: sumbar/sombr dono
+     *  "smbr" — suna-sunaya naam aise pakda jata hai. */
+    private fun skeleton(word: String): String =
+        word.filter { it !in "aeiou" }
+            .ifBlank { word }
+
+    /** Ek shabd dusre se kitna milta hai, 0..1. */
+    private fun tokenQuality(a: String, b: String): Double {
+        if (a == b) return 1.0
+        if (minOf(a.length, b.length) >= 3 &&
+            (b.startsWith(a) || a.startsWith(b))
+        ) {
+            return 0.88
+        }
+        if (a.length >= 4 && b.length >= 4 &&
+            skeleton(a) == skeleton(b) &&
+            skeleton(a).length >= 3
+        ) {
+            return 0.84
+        }
+        val maxLen = maxOf(a.length, b.length)
+        if (maxLen == 0) return 0.0
+        val distance = editDistance(a, b)
+        val similarity = 1.0 - distance.toDouble() / maxLen
+        return when {
+            distance <= 1 -> maxOf(similarity, 0.82)
+            distance == 2 && maxLen >= 5 ->
+                maxOf(similarity, 0.72)
+            distance == 3 && maxLen >= 8 ->
+                maxOf(similarity, 0.62)
+            else -> similarity
+        }
+    }
+
+    /**
+     * Naam kitna pakka mila, 0..100. 70 se upar
+     * bajane layak, usse neeche sirf "paas wala
+     * naam" batane ke kaam ka.
+     *
+     * Kram: pura naam barabar, saare shabd naam me,
+     * singer barabar, saare shabd naam+singer me,
+     * shabd-jod barabar (imback = I'm Back), shabd-
+     * seema par jod (spiderman = spider man), shabd-
+     * shuruaat, fir fuzzy — spelling galti aur
+     * suna-sunaya naam (sumbar = sombr; singer wala
+     * match naam wale sombra se upar rehta hai, wahi
+     * purani galti thi), aur shabd jod kar fuzzy
+     * (takit = take it). Ek chhota shabd dusre shabd
+     * ke beech me mile toh match nahi — "man" se
+     * "manager" wala gaana nahi lagega, aur "sombr"
+     * se "sombra" wala bhi nahi.
+     */
+    private fun scoreSong(
+        tokens: List<String>,
+        titleNorm: String,
+        artistNorm: String,
+        titleTokens: List<String>,
+        artistTokens: List<String>
+    ): Int {
+        val raw = scoreSongRaw(
+            tokens, titleNorm, artistNorm,
+            titleTokens, artistTokens
+        )
+        if (raw >= 98) return raw
+        // Slowed/remix/cover wala version asal gaane
+        // se upar na aaye, jab tak user ne wahi na
+        // manga ho.
+        val versionWords = setOf(
+            "slowed", "reverb", "remix", "sped",
+            "nightcore", "karaoke", "instrumental",
+            "cover", "live", "edit", "mix", "mashup"
+        )
+        val unaskedVersion = titleTokens.any {
+            it in versionWords && it !in tokens
+        }
+        return if (unaskedVersion) {
+            maxOf(0, raw - 8)
+        } else {
+            raw
+        }
+    }
+
+    private fun scoreSongRaw(
+        tokens: List<String>,
+        titleNorm: String,
+        artistNorm: String,
+        titleTokens: List<String>,
+        artistTokens: List<String>
+    ): Int {
+        if (tokens.isEmpty()) return 0
+        val queryNorm = tokens.joinToString(" ")
+        val queryCompact = tokens.joinToString("")
+        val titleSet = titleTokens.toSet()
+        val artistSet = artistTokens.toSet()
+        val combinedSet = titleSet + artistSet
+        if (titleNorm == queryNorm) return 100
+        val titleCompact = titleTokens.joinToString("")
+        if (queryCompact.length >= 4 &&
+            titleCompact == queryCompact
+        ) {
+            return 98
+        }
+        if (tokens.all { it in titleSet }) {
+            val extra = (titleTokens.size - tokens.size)
+                .coerceAtLeast(0)
+            return 97 - minOf(8, extra)
+        }
+        if (artistNorm.isNotBlank() &&
+            artistNorm == queryNorm
+        ) {
+            return 92
+        }
+        if (tokens.all { it in combinedSet }) {
+            val extra = (titleTokens.size +
+                artistTokens.size - tokens.size)
+                .coerceAtLeast(0)
+            return 91 - minOf(6, extra)
+        }
+        // Shabd-seema par jod: query ke shabd jod kar
+        // naam ke lagatar shabdon ke barabar hon.
+        if (queryCompact.length >= 5) {
+            var offset = 0
+            val starts = HashSet<Int>()
+            val ends = HashSet<Int>()
+            for (token in titleTokens) {
+                starts += offset
+                offset += token.length
+                ends += offset
+            }
+            var from = titleCompact.indexOf(queryCompact)
+            while (from >= 0) {
+                if (from in starts &&
+                    from + queryCompact.length in ends
+                ) {
+                    return 88
+                }
+                from = titleCompact.indexOf(
+                    queryCompact, from + 1
+                )
+            }
+        }
+        if (tokens.all { token ->
+                token.length >= 3 &&
+                    titleTokens.any {
+                        it.startsWith(token)
+                    }
+            }
+        ) {
+            return 86
+        }
+        if (tokens.all { token ->
+                token.length >= 3 &&
+                    combinedSet.any {
+                        it.startsWith(token)
+                    }
+            }
+        ) {
+            return 84
+        }
+        // Fuzzy: har bola shabd naam/singer ke kisi
+        // shabd se kitna milta hai. Singer se mila
+        // shabd zyada wazan rakhta hai — user singer
+        // ka naam galat bolta hai, gaane ke naam ke
+        // paas wale shabd par galat gaana nahi lagega.
+        var qualitySum = 0.0
+        var artistHits = 0
+        var weakest = 1.0
+        for (token in tokens) {
+            val titleBest = titleTokens.maxOfOrNull {
+                tokenQuality(token, it)
+            } ?: 0.0
+            val artistBest = artistTokens.maxOfOrNull {
+                tokenQuality(token, it)
+            } ?: 0.0
+            val best = maxOf(titleBest, artistBest)
+            if (artistBest >= titleBest &&
+                artistBest >= 0.6
+            ) {
+                artistHits++
+            }
+            qualitySum += best
+            weakest = minOf(weakest, best)
+        }
+        val avgQuality = qualitySum / tokens.size
+        var fuzzy = 0
+        if (weakest >= 0.6) {
+            fuzzy = (50 + 30 * avgQuality +
+                6.0 * artistHits / tokens.size).toInt()
+        }
+        // Shabd jod kar fuzzy: "takit" asal me
+        // "take it" hai — bole shabd jod kar naam ke
+        // lagatar shabdon ke jod se milao.
+        var compactFuzzy = 0
+        if (queryCompact.length >= 5) {
+            val combined = titleTokens + artistTokens
+            val maxWindow = minOf(
+                combined.size, tokens.size + 2
+            )
+            var bestSimilarity = 0.0
+            for (start in combined.indices) {
+                var joined = ""
+                for (end in start until
+                    minOf(combined.size, start + maxWindow)) {
+                    joined += combined[end]
+                    if (joined.length <
+                        queryCompact.length * 0.7 ||
+                        joined.length >
+                        queryCompact.length * 1.4
+                    ) {
+                        continue
+                    }
+                    val similarity = 1.0 -
+                        editDistance(queryCompact, joined)
+                            .toDouble() /
+                        maxOf(queryCompact.length, joined.length)
+                    if (similarity > bestSimilarity) {
+                        bestSimilarity = similarity
+                    }
+                }
+            }
+            if (bestSimilarity >= 0.78) {
+                compactFuzzy =
+                    (50 + 32 * bestSimilarity).toInt()
+            } else if (bestSimilarity >= 0.55) {
+                compactFuzzy =
+                    (bestSimilarity * 55).toInt()
+            }
+        }
+        val best = maxOf(fuzzy, compactFuzzy)
+        if (best > 0) return best
+        // Bajane layak nahi, par "paas wala naam"
+        // batane ke liye halka score rakho.
+        return if (avgQuality >= 0.45) {
+            (avgQuality * 55).toInt()
+        } else {
+            0
+        }
+    }
+
     private fun matchScore(
         query: String,
         title: String,
         artist: String
     ): Int {
-        val tokens = queryTokens(query)
-        if (tokens.isEmpty()) return 0
-        val queryNorm = tokens.joinToString(" ")
-        val queryCompact = tokens.joinToString("")
         val titleNorm = normalizeName(title)
-        val combinedNorm =
-            (titleNorm + " " + normalizeName(artist)).trim()
-        val titleCompact = titleNorm.replace(" ", "")
-        val combinedCompact =
-            combinedNorm.replace(" ", "")
-        if (titleNorm == queryNorm) return 100
-        if (queryCompact.length >= 4 &&
-            titleCompact.contains(queryCompact)
-        ) return 90
-        val combinedTokens = combinedNorm.split(" ")
-            .filter { it.isNotBlank() }.toSet()
-        if (tokens.all { it in combinedTokens }) {
-            return 80
-        }
-        if (queryCompact.length >= 4 &&
-            combinedCompact.contains(queryCompact)
-        ) return 75
-        if (tokens.all { token ->
-                token.length >= 3 &&
-                    combinedTokens.any {
-                        it.startsWith(token)
-                    }
-            }
-        ) return 65
-        return 0
+        val artistNorm = normalizeName(artist)
+        return scoreSong(
+            queryTokens(query),
+            titleNorm,
+            artistNorm,
+            titleNorm.split(" ").filter { it.isNotBlank() },
+            artistNorm.split(" ").filter { it.isNotBlank() }
+        )
     }
 
-    /** §494 Jenna fallback ki asal haalat, saaf shabdon
-     *  me — gaana Jenna baja rahi hai, Lark nahi. */
+    /** Rank ki hui ummeedwar suchi, sabse pakka pehle. */
+    private data class Ranked<T>(
+        val item: T,
+        val title: String,
+        val artist: String,
+        val titleNorm: String,
+        val score: Int,
+        val index: Int
+    )
+
+    private fun rankLibrary(
+        wanted: String,
+        library: SongLibrary
+    ): List<Ranked<IndexedSong>> {
+        val tokens = queryTokens(wanted)
+        return library.songs.withIndex()
+            .map { (index, song) ->
+                Ranked(
+                    item = song,
+                    title = song.file.title,
+                    artist = song.file.artist,
+                    titleNorm = song.titleNorm,
+                    score = scoreSong(
+                        tokens,
+                        song.titleNorm,
+                        song.artistNorm,
+                        song.titleTokens,
+                        song.artistTokens
+                    ),
+                    index = index
+                )
+            }
+            .filter { it.score > 0 }
+            .sortedWith(
+                compareByDescending<Ranked<IndexedSong>> {
+                    it.score
+                }.thenBy { it.index }
+            )
+    }
+
+    /** Ek hi naam ki do entries takkar na banein. */
+    private fun <T> distinctRanked(
+        ranked: List<Ranked<T>>
+    ): List<Ranked<T>> {
+        val seen = HashSet<String>()
+        return ranked.filter { seen.add(it.titleNorm) }
+    }
+
+    /** Paas wale naam gin kar batao, user chun sake. */
+    private fun candidateNames(
+        ranked: List<Ranked<*>>
+    ): String = ranked.take(5)
+        .mapIndexed { index, song ->
+            "${index + 1}. \"" +
+                PromptFence.strip(song.title).take(70) +
+                "\"" +
+                if (song.artist.isNotBlank()) {
+                    " — " + PromptFence.strip(song.artist)
+                        .take(40)
+                } else {
+                    ""
+                }
+        }
+        .joinToString("; ")
+
+    /** §494 Kiwi fallback ki asal haalat, saaf shabdon
+     *  me — gaana Kiwi baja rahi hai, Lark nahi. */
     private fun describeJenna(): String {
         val song = JennaPlayer.current
-            ?: return "Jenna ke player me koi gaana load nahi hai."
+            ?: return "Kiwi ke player me koi gaana load nahi hai."
         val naam = "\"" +
             PromptFence.strip(song.title).take(120) + "\"" +
             if (song.artist.isNotBlank()) {
@@ -1845,14 +2348,14 @@ class MusicControlTool(
             }
         return if (JennaPlayer.isPlaying) {
             "Abhi baj raha hai: $naam " +
-                "(Jenna peeche baja rahi hai, Lark nahi)"
+                "(Kiwi peeche baja rahi hai, Lark nahi)"
         } else {
             "Ruka hua hai: $naam " +
-                "(Jenna ke player me, Lark nahi)"
+                "(Kiwi ke player me, Lark nahi)"
         }
     }
 
-    /** §494 Jenna player bajne ka sakht proof: wahi
+    /** §494 Kiwi player bajne ka sakht proof: wahi
      *  naam, isPlaying, position aage badhta dikhe. */
     private suspend fun awaitJennaPlaying(
         wanted: String,
@@ -1864,9 +2367,9 @@ class MusicControlTool(
         var proofSince = 0L
         while (true) {
             val song = JennaPlayer.current
-            val nameOk = song != null && (
-                matchScore(wanted, song.title, song.artist) > 0
-                )
+            val nameOk = song != null &&
+                matchScore(wanted, song.title, song.artist) >=
+                PLAY_SCORE_MIN
             if (JennaPlayer.isPlaying && nameOk) {
                 val pos = JennaPlayer.positionMs()
                 val now = SystemClock.elapsedRealtime()
@@ -1899,7 +2402,7 @@ class MusicControlTool(
     }
 
     /**
-     * §494 Jenna ka apna peeche wala player fallback.
+     * §494 Kiwi ka apna peeche wala player fallback.
      * Sirf tab jab Lark session na mile ya Lark file na
      * chalaye. Kataar phone ke saare gaane (naam se
      * dedup), chuna gaana pehle bajega, next/previous
@@ -1938,9 +2441,9 @@ class MusicControlTool(
             false
         }
         firedSideEffect = true
-        if (started && awaitJennaPlaying(wanted)) {
+        if (started && awaitJennaPlaying(song.title)) {
             return describeJenna() + " $larkBaat, isliye " +
-                "Jenna ne khud peeche baja diya — screen " +
+                "Kiwi ne khud peeche baja diya — screen " +
                 "par kuch nahi khula."
         }
         val wajah = JennaPlayer.lastError?.let {
@@ -1948,11 +2451,11 @@ class MusicControlTool(
         } ?: ""
         return "\"" + PromptFence.strip(wanted).take(80) +
             "\" wala gaana peeche se nahi laga payi 🫠 " +
-            "$larkBaat. Jenna ke apne player se bhi baja " +
+            "$larkBaat. Kiwi ke apne player se bhi baja " +
             "pakka nahi hua.$wajah Abhi: " + describeJenna()
     }
 
-    /** §494 Jenna player par play/pause/next/previous,
+    /** §494 Kiwi player par play/pause/next/previous,
      *  asal haalat jaanch kar jawab. */
     private suspend fun ownControl(action: String): String {
         if (!fireAllowed(4_000L)) return deadlineMessage()
@@ -1993,7 +2496,7 @@ class MusicControlTool(
             }
             return describeJenna() + badla
         }
-        return "Gaana Jenna ke player se shuru pakka " +
+        return "Gaana Kiwi ke player se shuru pakka " +
             "nahi hua 🫠 " + describeJenna()
     }
 
@@ -2001,7 +2504,7 @@ class MusicControlTool(
      *  bajega/badlega nahi. Kataar khaali mile toh
      *  wahi sach, taaki pata chale Lark kataar
      *  deta hai ya nahi. */
-    private fun queueList(): String {
+    private suspend fun queueList(): String {
         if (!MusicListenerService.isEnabled(context)) {
             return permissionHint()
         }
@@ -2016,19 +2519,14 @@ class MusicControlTool(
         // ya nahi — naam wala raasta kahan atka hai
         // ek jaanch me pakka ho jayega.
         val jennaBaat = if (JennaPlayer.isLoaded) {
-            " Jenna player: " + describeJenna()
+            " Kiwi player: " + describeJenna()
         } else {
             ""
         }
-        val fileBaat = "Phone ke gaane: MediaStore " +
-            "me ${mediaStoreSongs().size}, Lark " +
-            "folder me ${folderSongs().size}; gaane " +
-            "padhne ki anumati " +
-            (if (audioReadGranted()) {
-                "hai."
-            } else {
-                "nahi hai."
-            })
+        // §496 library scan peeche (cache taaza ho
+        // toh wahi) — ginati + kuch naam, taaki pata
+        // rahe phone me kya hai kya nahi.
+        val fileBaat = libraryLine(songLibrary(false))
         val controller = pickFor("play", sessions())
             ?: return "Playlist kataar khaali mili — " +
                 "Lark ka session hi nahi mila, gaana " +
@@ -2058,24 +2556,15 @@ class MusicControlTool(
             "hain: $names"
     }
 
-    /** File suchi me sabse pakka naam match. */
+    /** Library me sabse pakka naam match, bajane
+     *  layak score ke saath hi. */
     private fun bestFileSong(
         wanted: String,
-        files: List<FileSong>
-    ): FileSong? = files.withIndex()
-        .map { (index, song) ->
-            Triple(
-                matchScore(wanted, song.title, song.artist),
-                index, song
-            )
-        }
-        .filter { it.first > 0 }
-        .sortedWith(
-            compareByDescending<Triple<Int, Int, FileSong>> {
-                it.first
-            }.thenBy { it.second }
-        )
-        .firstOrNull()?.third
+        library: SongLibrary
+    ): FileSong? = distinctRanked(
+        rankLibrary(wanted, library)
+    ).firstOrNull { it.score >= PLAY_SCORE_MIN }
+        ?.item?.file
 
     /**
      * §493: mili hui file Lark session ko peeche se
@@ -2122,10 +2611,13 @@ class MusicControlTool(
         val playing = awaitPlaying(fresh, 6000)
         val after = freshOf(fresh)
         val afterTitle = realTitle(after)
-        val nameOk = afterTitle != null && (
-            matchScore(wanted, afterTitle, "") > 0 ||
-                matchScore(song.title, afterTitle, "") > 0
-            )
+        // Proof chune gaane ke asal naam par hai,
+        // bole hue galat naam par nahi — warna
+        // "sumbar" par sombra baj kar bhi safal
+        // bol deta.
+        val nameOk = afterTitle != null &&
+            matchScore(song.title, afterTitle, "") >=
+            PLAY_SCORE_MIN
         return when {
             playing && nameOk -> true to describe(after)
             playing -> false to
@@ -2158,14 +2650,16 @@ class MusicControlTool(
     }
 
     /**
-     * §491: naam se direct gaana. Kataar me naam
-     * mile toh skipToQueueItem se seedha wahi,
-     * peeche se. Na mile toh playFromSearch(naam)
-     * ek koshish. Dono na chalein toh imaandar
-     * diagnostic — kataar kitni badi thi, kuch
-     * naam kya the, abhi kya baj raha hai.
-     * Safalta tabhi jab wahi naam wala gaana asal
-     * me bajta dikhe.
+     * Naam se direct gaana, peeche se. Pehle library
+     * scan/rank (galat naam bhi samjhe — §496), fir
+     * faisla: takkar ho ya naam na mile toh bajta
+     * gaana chhua hi nahi jata, paas wale naam jawab
+     * me aate hain. Pakka ek gaana mile toh Lark
+     * pehle (kataar skip / playFromUri), na chale
+     * toh Kiwi khud peeche bajati hai, saaf bol kar.
+     * Safalta tabhi jab wahi gaana asal naam ke saath
+     * bajta dikhe. Screen/app/chooser kuch nahi
+     * khulta.
      */
     private suspend fun playNamed(query: String): String {
         val wanted = query.trim()
@@ -2176,83 +2670,153 @@ class MusicControlTool(
                 "Gaane ka naam bolo, seedha wahi laga " +
                 "dungi."
         }
-        if (!listenerReady()) {
-            MusicListenerService.requestRebind(context)
-            return "Naam wala gaana pakka nahi laga " +
-                "sakti — notification seva judi nahi " +
-                "hai, isliye playlist kataar padh hi " +
-                "nahi payi. Settings me Jenna ki " +
-                "notification anumati band karke phir " +
-                "chalu karo, fir naam bolo."
-        }
         if (!fireAllowed(3_000L)) return deadlineMessage()
         capturePreviousApp()
-        var controller = pickFor("play", sessions())
-        if (controller == null ||
-            !sessionLoaded(controller)
+        // §496 pehle library: scan peeche, rank peeche.
+        // Naam pakka mile tabhi bajane wala kadam
+        // fire hoga.
+        var library = songLibrary(force = false)
+        var ranked = distinctRanked(
+            rankLibrary(wanted, library)
+        )
+        var top = ranked.firstOrNull()
+        if ((top == null || top.score < PLAY_SCORE_MIN) &&
+            SystemClock.elapsedRealtime() -
+            library.scannedAtElapsedMs > 60_000L &&
+            remainingMs() > 20_000L
         ) {
-            // §493 cold haalat: Lark ko peeche se
-            // jagao, activity khole bina. User ne
-            // saaf mana kiya hai Lark saamne kholna.
-            controller = wakeLarkBackground() ?: controller
+            // Library purani ho sakti hai — ek baar
+            // taaza scan karke phir dhoondho.
+            library = songLibrary(force = true)
+            ranked = distinctRanked(
+                rankLibrary(wanted, library)
+            )
+            top = ranked.firstOrNull()
         }
-        if (controller == null) {
-            val files = mediaStoreSongs() + folderSongs()
-            val fileBest = bestFileSong(wanted, files)
-            // §494 file mil gayi par Lark session peeche
-            // se jaga hi nahi — Jenna khud peeche
-            // bajayegi, saaf bol kar ki Lark nahi hai.
-            if (fileBest != null) {
-                return withRestore(
-                    jennaFallback(
-                        fileBest, files, wanted,
-                        "Lark ka session peeche se jaga " +
-                            "hi nahi"
+        // Lark kataar bhi ummeedwar hai, par sirf
+        // pehle se zinda session ki — naam pakka hue
+        // bina Lark jagaya bhi nahi jayega.
+        var controller = pickFor("play", sessions())
+        val queueRanked = if (controller != null &&
+            sessionLoaded(controller)
+        ) {
+            val tokens = queryTokens(wanted)
+            distinctRanked(
+                queueSongs(freshOf(controller))
+                    .withIndex()
+                    .map { (index, song) ->
+                        val titleNorm =
+                            normalizeName(song.title)
+                        val artistNorm =
+                            normalizeName(song.artist)
+                        Ranked(
+                            item = song,
+                            title = song.title,
+                            artist = song.artist,
+                            titleNorm = titleNorm,
+                            score = scoreSong(
+                                tokens,
+                                titleNorm,
+                                artistNorm,
+                                titleNorm.split(" ")
+                                    .filter { it.isNotBlank() },
+                                artistNorm.split(" ")
+                                    .filter { it.isNotBlank() }
+                            ),
+                            index = index
+                        )
+                    }
+                    .filter { it.score > 0 }
+                    .sortedWith(
+                        compareByDescending<Ranked<QueueSong>> {
+                            it.score
+                        }.thenBy { it.index }
                     )
+            )
+        } else {
+            emptyList()
+        }
+        val queueTop = queueRanked.firstOrNull()
+        // Takkar jaanch dono suchi mila kar: ek hi
+        // naam do jagah ho toh takkar nahi hai.
+        val merged = distinctRanked(
+            (ranked.map {
+                Ranked<Any>(
+                    it.item, it.title, it.artist,
+                    it.titleNorm, it.score, it.index
                 )
+            } + queueRanked.map {
+                Ranked<Any>(
+                    it.item, it.title, it.artist,
+                    it.titleNorm, it.score, it.index
+                )
+            }).sortedByDescending { it.score }
+        )
+        val mergedTop = merged.firstOrNull()
+        if (mergedTop == null ||
+            mergedTop.score < PLAY_SCORE_MIN
+        ) {
+            val paas = merged.filter { it.score >= 35 }
+                .take(5)
+            val paasBaat = if (paas.isEmpty()) {
+                "Paas wala koi naam bhi nahi mila."
+            } else {
+                "Sabse paas wale naam yeh hain: " +
+                    candidateNames(paas) +
+                    ". Inme se hai toh pura naam bolo."
             }
-            val fileBaat = when {
-                !audioReadGranted() ->
-                    "Gaane padhne ki anumati bhi nahi " +
-                        "hai, isliye phone ke gaano me " +
-                        "naam dhoondh hi nahi payi. " +
-                        "Settings me Jenna ko gaane/" +
-                        "file anumati de do, fir naam " +
-                        "bolo."
-                else ->
-                    "Phone ke ${files.size} gaano me " +
-                        "bhi yeh naam nahi mila."
-            }
+            val anumatiBaat =
+                if (!library.permissionGranted) {
+                    " Gaane padhne ki anumati bhi nahi " +
+                        "hai — Settings me Kiwi ko " +
+                        "gaane/file anumati de do, fir " +
+                        "scan karke naam bolo."
+                } else {
+                    ""
+                }
             return withRestore(
                 "\"" + PromptFence.strip(wanted)
                     .take(80) +
-                    "\" wala gaana peeche se nahi " +
-                    "laga payi 🫠 $fileBaat"
+                    "\" wala gaana library ke " +
+                    "${library.songs.size} gaano me " +
+                    "pakka nahi mila 🫠 $paasBaat" +
+                    anumatiBaat
             )
         }
-        val fresh = freshOf(controller)
-        val songs = queueSongs(fresh)
-        val best = songs.withIndex()
-            .map { (index, song) ->
-                Triple(
-                    matchScore(wanted, song.title, song.artist),
-                    index, song
-                )
-            }
-            .filter { it.first > 0 }
-            .sortedWith(
-                compareByDescending<Triple<Int, Int, QueueSong>> {
-                    it.first
-                }.thenBy { it.second }
+        val second = merged.getOrNull(1)
+        if (second != null &&
+            second.score >= PLAY_SCORE_MIN &&
+            mergedTop.score - second.score <=
+            AMBIGUITY_MARGIN
+        ) {
+            val takkar = merged.filter {
+                it.score >= PLAY_SCORE_MIN &&
+                    mergedTop.score - it.score <=
+                    AMBIGUITY_MARGIN + 4
+            }.take(5)
+            return withRestore(
+                "\"" + PromptFence.strip(wanted)
+                    .take(80) +
+                    "\" se takkar ke gaane mile, galat " +
+                    "wala chup-chaap nahi bajaya 🙈 " +
+                    candidateNames(takkar) +
+                    ". Kaunsa lagau, pura naam bolo."
             )
-            .firstOrNull()
-        if (best != null) {
-            val song = best.third
-            // Wahi gaana pehle se baj raha ho toh
-            // dobara koodna nahi — bas bata do.
+        }
+        val files = library.songs.map { it.file }
+        // Kataar wala pakka aur library se upar ho
+        // toh Lark kataar se seedha wahi.
+        if (queueTop != null &&
+            queueTop.score >= PLAY_SCORE_MIN &&
+            queueTop.score >= (top?.score ?: 0) &&
+            controller != null
+        ) {
+            val fresh = freshOf(controller)
+            val song = queueTop.item
             val currentTitle = realTitle(fresh)
             if (isPlaying(fresh) && currentTitle != null &&
-                matchScore(wanted, currentTitle, "") > 0 &&
+                matchScore(song.title, currentTitle, "") >=
+                PLAY_SCORE_MIN &&
                 trackSnap(fresh).queueId == song.queueId
             ) {
                 return withRestore(describe(fresh))
@@ -2271,19 +2835,15 @@ class MusicControlTool(
             val after = freshOf(fresh)
             val afterTitle = realTitle(after)
             val nameOk = afterTitle != null &&
-                matchScore(wanted, afterTitle, "") > 0
+                matchScore(song.title, afterTitle, "") >=
+                PLAY_SCORE_MIN
             val queueOk =
                 trackSnap(after).queueId == song.queueId
             if (playing && (nameOk || queueOk)) {
-                // Lark baja raha hai toh Jenna chup.
                 if (JennaPlayer.isPlaying) JennaPlayer.pause()
                 return withRestore(describe(after))
             }
-            // §494 kataar wala Lark se nahi baja — file
-            // mile toh Jenna fallback, warna wahi
-            // imaandar diagnostic.
-            val files = mediaStoreSongs() + folderSongs()
-            val fileBest = bestFileSong(wanted, files)
+            val fileBest = bestFileSong(wanted, library)
             if (fileBest != null && !playing) {
                 return withRestore(
                     jennaFallback(
@@ -2312,77 +2872,62 @@ class MusicControlTool(
                 }
             )
         }
-        // §493 kataar me naam nahi mila (Lark kataar
-        // deta hi nahi, phone proof ho chuka hai) —
-        // ab phone ke gaano me asal file dhoondho aur
-        // Lark session ko peeche se wahi chalane ko
-        // do. playFromSearch wala kadam hata diya:
-        // usse screen par chooser khul gaya tha aur
-        // galat gaana load hua tha.
-        val mediaSongs = mediaStoreSongs()
-        val folderList = folderSongs()
-        val files = mediaSongs + folderList
-        val fileBest = bestFileSong(wanted, files)
-        if (fileBest != null) {
-            val (larkOk, larkMsg) =
-                playFileSong(fresh, fileBest, wanted)
-            if (larkOk) {
-                if (JennaPlayer.isPlaying) JennaPlayer.pause()
-                return withRestore(larkMsg)
-            }
-            if (deadlineHit || revokedHit) {
-                return withRestore(larkMsg)
-            }
-            // §494 Lark session mila par file chalayi
-            // nahi (ya galat gaana baja) — galat gaana
-            // baj raha ho toh pehle use roko, fir Jenna
-            // fallback sahi gaana peeche bajayegi.
-            val afterFresh = freshOf(fresh)
-            if (isAudibleState(afterFresh)) {
-                try {
-                    afterFresh.transportControls.pause()
-                    firedSideEffect = true
-                } catch (ignored: Throwable) {
-                }
-                delay(minOf(600L, maxOf(0L, remainingMs())))
-            }
+        // Library wala pakka gaana: Lark pehle, na
+        // chale toh Kiwi peeche.
+        val fileBest = top?.takeIf {
+            it.score >= PLAY_SCORE_MIN
+        }?.item?.file
+            ?: return withRestore(
+                "\"" + PromptFence.strip(wanted)
+                    .take(80) +
+                    "\" wala gaana pakka nahi mila 🫠 " +
+                    "Sabse paas wale naam: " +
+                    candidateNames(merged.take(5)) + "."
+            )
+        if (controller == null ||
+            !sessionLoaded(controller)
+        ) {
+            // Cold haalat: Lark ko peeche se jagao,
+            // activity khole bina.
+            controller = wakeLarkBackground() ?: controller
+        }
+        if (controller == null) {
             return withRestore(
                 jennaFallback(
                     fileBest, files, wanted,
-                    "Lark ne file peeche se chalayi nahi"
+                    "Lark ka session peeche se jaga " +
+                        "hi nahi"
                 )
             )
         }
-        val sample = songs.take(6).joinToString("; ") {
-            PromptFence.strip(it.title).take(60)
+        val fresh = freshOf(controller)
+        val (larkOk, larkMsg) =
+            playFileSong(fresh, fileBest, wanted)
+        if (larkOk) {
+            if (JennaPlayer.isPlaying) JennaPlayer.pause()
+            return withRestore(larkMsg)
         }
-        val kataarBaat = if (songs.isEmpty()) {
-            "Lark ne playlist kataar di hi nahi " +
-                "(0 gaane mile)"
-        } else {
-            "Playlist kataar ke ${songs.size} gaano " +
-                "me yeh naam nahi mila. Kuch naam " +
-                "yeh the: $sample"
+        if (deadlineHit || revokedHit) {
+            return withRestore(larkMsg)
         }
-        val fileBaat = if (!audioReadGranted()) {
-            "Gaane padhne ki anumati nahi hai, " +
-                "isliye phone ke gaano me naam " +
-                "dhoondh hi nahi payi (MediaStore me " +
-                "${mediaSongs.size}, Lark folder me " +
-                "${folderList.size} gaane dikhe). " +
-                "Settings me Jenna ko gaane/file " +
-                "anumati de do, fir naam bolo."
-        } else {
-            "Phone ke gaano me bhi naam nahi mila " +
-                "(MediaStore me ${mediaSongs.size}, " +
-                "Lark folder me ${folderList.size} " +
-                "gaane dikhe)."
+        // Lark session mila par file chalayi nahi
+        // (ya galat gaana baja) — galat gaana baj
+        // raha ho toh pehle use roko, fir Kiwi
+        // fallback sahi gaana peeche bajayegi.
+        val afterFresh = freshOf(fresh)
+        if (isAudibleState(afterFresh)) {
+            try {
+                afterFresh.transportControls.pause()
+                firedSideEffect = true
+            } catch (ignored: Throwable) {
+            }
+            delay(minOf(600L, maxOf(0L, remainingMs())))
         }
         return withRestore(
-            "\"" + PromptFence.strip(wanted).take(80) +
-                "\" wala gaana peeche se nahi laga " +
-                "payi 🫠 $kataarBaat. $fileBaat Abhi: " +
-                describe(freshOf(fresh))
+            jennaFallback(
+                fileBest, files, wanted,
+                "Lark ne file peeche se chalayi nahi"
+            )
         )
     }
 
@@ -2462,7 +3007,7 @@ class MusicControlTool(
                 "notification seva judi na hone se " +
                 "asal haalat dekh nahi payi. Awaaz na " +
                 "aaye toh Lark me playlist wala gaana " +
-                "dabaa do, aur Settings me Jenna ki " +
+                "dabaa do, aur Settings me Kiwi ki " +
                 "notification anumati band karke phir " +
                 "chalu karo."
         } else if (larkOpened && screenSevaBand) {
@@ -2471,7 +3016,7 @@ class MusicControlTool(
             // pakka raasta hai aur woh screen seva
             // se hota hai, jo band hai.
             "Lark Player khola, par gaana shuru nahi " +
-                "hua 🫠 Jenna ki screen seva band hai, " +
+                "hua 🫠 Kiwi ki screen seva band hai, " +
                 "isliye Lark ke andar play main khud " +
                 "nahi dabaa payi. Ek baar screen seva " +
                 "chalu kar do, fir band haalat se bhi " +
@@ -3350,7 +3895,7 @@ class MusicControlTool(
                 MusicListenerService.requestRebind(context)
                 return "Anumati mili hui hai, par seva " +
                     "abhi judi nahi hai 🫠 Settings me " +
-                    "Jenna ki notification anumati band " +
+                    "Kiwi ki notification anumati band " +
                     "karke phir chalu karo, fir gaana " +
                     "bata bhi dungi aur badal bhi dungi."
             }
@@ -3360,7 +3905,7 @@ class MusicControlTool(
         val opened = MusicListenerService.openSettings(context)
         if (opened) firedSideEffect = true
         return if (opened) {
-            "Anumati wali screen khol di hai. Wahan Jenna " +
+            "Anumati wali screen khol di hai. Wahan Kiwi " +
                 "ko chalu kar do, fir main chal raha gaana " +
                 "bata bhi dungi aur badal bhi dungi 🎵"
         } else {
@@ -3386,5 +3931,25 @@ class MusicControlTool(
         // rakho, warna service fir so sakti hai.
         val heldConnections =
             mutableListOf<ServiceConnection>()
+
+        // §496 gaano ki library cache — scan peeche
+        // hota hai, play_named wahi padhta hai. Tool
+        // ki nayi copy bane toh bhi library wahi.
+        val LIBRARY_LOCK = Any()
+
+        @Volatile
+        var cachedLibrary: SongLibrary? = null
+
+        const val LIBRARY_FRESH_MS = 10 * 60_000L
+
+        // Isse upar wala match hi bajega; neeche wala
+        // sirf paas-wala naam batane ke kaam ka hai.
+        const val PLAY_SCORE_MIN = 70
+
+        // Sabse upar wale se itne ke andar dusra
+        // gaana ho toh takkar hai — galat wala
+        // chup-chaap nahi bajega, naam bata kar
+        // poochha jayega.
+        const val AMBIGUITY_MARGIN = 4
     }
 }

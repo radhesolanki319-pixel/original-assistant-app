@@ -22,7 +22,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 
 /**
- * §494 Jenna ka apna peeche wala player (fallback).
+ * §494 Kiwi ka apna peeche wala player (fallback).
  *
  * Phone proof 2026-12-21 v191: Sunflower ki asal file
  * mil gayi (MediaStore 987, Lark folder 1189 gaane,
@@ -32,11 +32,11 @@ import android.os.SystemClock
  * mila, isliye playFromUri bolne ko koi tha hi nahi.
  * Screen saamne nahi khuli, woh sahi raha.
  *
- * User ne pehle Lark wala raasta chuna tha Jenna player
+ * User ne pehle Lark wala raasta chuna tha Kiwi player
  * ke bajaye, isliye yeh sirf fallback hai: Lark session
  * mile toh Lark hi pehle, na mile ya Lark file na
- * chalaye tabhi Jenna khud peeche bajati hai, aur jawab
- * me saaf bola jata hai gaana Jenna baja rahi hai, Lark
+ * chalaye tabhi Kiwi khud peeche bajati hai, aur jawab
+ * me saaf bola jata hai gaana Kiwi baja rahi hai, Lark
  * nahi. Screen/app/chooser kuch nahi khulta — sirf
  * foreground-service notification (Android ka niyam hai,
  * peeche gaana bajane ke liye lazmi) aur media session,
@@ -266,7 +266,7 @@ object JennaPlayer {
                         .build()
                 ).setOnAudioFocusChangeListener { change ->
                     // Lark ya koi aur app focus le le toh
-                    // Jenna chup ho jaye — do gaane saath
+                    // Kiwi chup ho jaye — do gaane saath
                     // kabhi nahi.
                     if (change ==
                         AudioManager.AUDIOFOCUS_LOSS ||
@@ -309,7 +309,7 @@ object JennaPlayer {
     /**
      * Apna media session — pause/next/now_playing aur
      * system ke media button yahi se chalte hain. Naam
-     * asal gaane ka, app Jenna: chhupana kuch nahi.
+     * asal gaane ka, app Kiwi: chhupana kuch nahi.
      */
     private fun ensureSession(context: Context) {
         if (session != null) return
@@ -414,7 +414,7 @@ object JennaPlayer {
  * Foreground service sirf isliye ki Android peeche
  * gaana bajane de aur process zinda rahe. Screen par
  * kuch nahi khulta; notification me gaane ka naam aur
- * Jenna saaf dikhta hai.
+ * Kiwi saaf dikhta hai.
  */
 class JennaPlayerService : Service() {
 
@@ -553,7 +553,7 @@ class JennaPlayerService : Service() {
                     manager.createNotificationChannel(
                         NotificationChannel(
                             CHANNEL_ID,
-                            "Jenna gaana",
+                            "Kiwi gaana",
                             NotificationManager.IMPORTANCE_LOW
                         )
                     )
@@ -561,11 +561,11 @@ class JennaPlayerService : Service() {
                 }
             }
             val song = JennaPlayer.current
-            val title = song?.title ?: "Jenna"
+            val title = song?.title ?: "Kiwi"
             val text = when {
                 song == null -> "Gaana ruka hai"
                 JennaPlayer.isPlaying ->
-                    (song.artist.ifBlank { "Jenna peeche baja rahi hai" })
+                    (song.artist.ifBlank { "Kiwi peeche baja rahi hai" })
                 else -> "Ruka hua hai"
             }
             val builder = if (Build.VERSION.SDK_INT >= 26) {

@@ -2410,7 +2410,7 @@ class SettingsStore(context: Context) {
     fun setWakeWordEnabled(value: Boolean): Boolean =
         commitSensitiveBoolean(KEY_WAKE_ENABLED, value)
 
-    /** Jagane wala shabd; khaali ho toh asal "hey jenna". */
+    /** Jagane wala shabd; khaali ho toh asal "hey kiwi". */
     var wakePhrase: String
         get() = prefs.getString(KEY_WAKE_PHRASE, "") ?: ""
         set(value) {
@@ -2424,7 +2424,7 @@ class SettingsStore(context: Context) {
         }
 
     fun wakePhraseOrDefault(): String =
-        wakePhrase.ifBlank { "hey jenna" }
+        wakePhrase.ifBlank { "hey kiwi" }
 
     // ---- WhatsApp darwaza (Phase 6 bacha hissa) ----
     // Cloud API webhook localhost gateway par aata hai; Meta seedha

@@ -73,7 +73,7 @@ import java.nio.charset.StandardCharsets
  *   write text/base64 (append tukdo me upload),
  *   install system installer kholta hai (user tap),
  *   update naya release APK peeche download karta hai
- * - POST /muse/message       {text} Jenna ko bolo, jawab lo
+ * - POST /muse/message       {text} Kiwi ko bolo, jawab lo
  * - POST /muse/screen        {action} screen padho/chalao
  *   (read|tap_text|tap_xy|type|scroll|global; Accessibility
  *   seva user ne chalu ki ho tabhi, rahasya dabbe band)
@@ -1675,7 +1675,7 @@ object MuseDoorServer {
             if (frame.isNullOrBlank()) {
                 return screenMana(
                     "Screen vision chal nahi raha — " +
-                        "frame nahi mila. Jenna me " +
+                        "frame nahi mila. Kiwi me " +
                         "\"screen dekho\" bolo aur " +
                         "permission wala dabba haan " +
                         "karo, fir frame milega.",
@@ -1718,7 +1718,7 @@ object MuseDoorServer {
             // replay na ho.
             ?: return screenMana(
                 "Screen control seva band hai. Phone ki " +
-                    "Settings > Accessibility me Jenna ki " +
+                    "Settings > Accessibility me Kiwi ki " +
                     "screen seva chalu karo, phir try karo.",
                 notStarted = true
             )
@@ -1926,6 +1926,9 @@ object MuseDoorServer {
                 result.startsWith("Abhi baj raha hai:")
             "queue" ->
                 result.startsWith("Playlist kataar")
+            "scan_library" ->
+                result.startsWith("Gaane scan ho gaye") &&
+                    !result.contains("library khaali")
             "toggle" ->
                 result.startsWith("Abhi baj raha hai:") ||
                     result.startsWith("Ruka hua hai:") ||
@@ -1988,7 +1991,7 @@ object MuseDoorServer {
             return JSONObject().put("ok", false).put(
                 "error",
                 "Notification padhne ki anumati nahi mili hai. " +
-                    "Settings me Jenna ko woh anumati de do."
+                    "Settings me Kiwi ko woh anumati de do."
             )
         }
         if (!MusicListenerService.isConnected()) {
@@ -2205,7 +2208,7 @@ object MuseDoorServer {
                         "Folder padha nahi gaya — khaali " +
                             "hai, yeh pakka nahi hai."
                     } else {
-                        "Folder nahi khula — Jenna ko " +
+                        "Folder nahi khula — Kiwi ko " +
                             "All files access anumati nahi " +
                             "hai. Settings > Muse " +
                             "Connection se anumati do."
@@ -2871,7 +2874,7 @@ object MuseDoorServer {
             }
             return fileError(
                 "Install anumati band hai — settings " +
-                    "khol di hai, Jenna ko anumati " +
+                    "khol di hai, Kiwi ko anumati " +
                     "dekar phir bolo."
             ).put("needs_user_tap", true)
         }
@@ -2880,7 +2883,7 @@ object MuseDoorServer {
         // bada APK disk bhar deta tha, caller kat
         // jaye toh bhi copy poori hoti thi, aur
         // har install ki copy cache me jama hoti
-        // thi (Jenna APK ~500MB, hafte me kai GB).
+        // thi (Kiwi APK ~500MB, hafte me kai GB).
         // Update wala hi hisaab: 1.2GB chhat,
         // jagah pehle, tukdo me copy har tukde
         // par alive jaanch, purani copy sirf
@@ -2990,8 +2993,8 @@ object MuseDoorServer {
     private var updateState: String = "idle"
 
     /**
-     * Jenna update: GitHub latest release ka APK
-     * peeche Download/Jenna-update.apk me utarta
+     * Kiwi update: GitHub latest release ka APK
+     * peeche Download/Kiwi-update.apk me utarta
      * hai; haalat update_status se, fir install
      * action se installer (user tap). Download
      * lamba hai isliye maang turant laut ti hai.
@@ -3025,7 +3028,7 @@ object MuseDoorServer {
                     "Accept", "application/vnd.github+json"
                 )
                 conn.setRequestProperty(
-                    "User-Agent", "JennaDoor/1.0"
+                    "User-Agent", "KiwiDoor/1.0"
                 )
                 // §473: API jawab bandha hua — bina
                 // seema readBytes() bade/kharab jawab
@@ -3095,7 +3098,7 @@ object MuseDoorServer {
                         .getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS
                         ),
-                    "Jenna-update.apk"
+                    "Kiwi-update.apk"
                 )
                 dest.parentFile?.mkdirs()
                 // §473: tmp ka pakka naam user ki usi
@@ -3159,7 +3162,7 @@ object MuseDoorServer {
                 dl.connectTimeout = 15_000
                 dl.readTimeout = 60_000
                 dl.setRequestProperty(
-                    "User-Agent", "JennaDoor/1.0"
+                    "User-Agent", "KiwiDoor/1.0"
                 )
                 try {
                     dl.inputStream.use { input ->
@@ -3266,7 +3269,7 @@ object MuseDoorServer {
             Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS
             ),
-            "Jenna-update.apk"
+            "Kiwi-update.apk"
         )
         return JSONObject().put("ok", true)
             .put("state", updateState)
@@ -3278,7 +3281,13 @@ object MuseDoorServer {
             .put("needs_user_tap", true)
     }
 
-    /** Jenna ko message bhejo, jawab lo — Muse kaam karwaye. */
+    /**
+     * Kiwi ko message bhejo, jawab lo — peeche se
+     * Kiwi is body ko chalaye. as_kiwi=true ho toh
+     * text seedha Kiwi ke jawab ke roop me chat
+     * bulbule me lag jata hai, dimag setup ho ya na
+     * ho, screen saamne khule bina.
+     */
     private fun message(
         context: Context,
         body: String,
@@ -3309,7 +3318,43 @@ object MuseDoorServer {
                     "kaata hua hissa chalaya nahi gaya."
             )
         }
+        val asKiwi = try {
+            val parsed = JSONObject(body)
+            parsed.optBoolean("as_kiwi", false) ||
+                parsed.optString("mode").trim()
+                    .lowercase() == "kiwi"
+        } catch (ignored: Throwable) {
+            false
+        }
         val app = AssistantApp.from(context)
+        if (asKiwi) {
+            val saved = try {
+                runBlocking {
+                    val sessionId =
+                        app.sessions.currentSessionId()
+                    app.sessions.saveMessage(
+                        sessionId, "assistant", text
+                    )
+                }
+            } catch (ignored: Throwable) {
+                false
+            }
+            return if (saved) {
+                JSONObject().put("ok", true)
+                    .put(
+                        "result",
+                        "Kiwi ka message chat me lag " +
+                            "gaya, screen nahi khula."
+                    )
+            } else {
+                JSONObject().put("ok", false)
+                    .put(
+                        "error",
+                        "Kiwi ka message chat me nahi " +
+                            "lag paya."
+                    )
+            }
+        }
         var kata = false
         var revoked = false
         var clientGone = false
@@ -3407,7 +3452,7 @@ object MuseDoorServer {
                                 "sakta hai — bina jaanche " +
                                 "phir mat bhejo."
                         else ->
-                        "Jenna ka jawab samay par nahi aaya."
+                        "Kiwi ka jawab samay par nahi aaya."
                     }
                 )
         } else {
@@ -3613,6 +3658,7 @@ object MuseDoorServer {
     private val MUSIC_ACTIONS = setOf(
         "now_playing", "play", "pause", "toggle",
         "next", "previous", "play_named", "queue",
+        "scan_library",
         "open_lark"
     )
     private val SCREEN_ACTIONS = setOf(

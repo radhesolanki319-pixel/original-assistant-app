@@ -23,8 +23,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Jenna khud pehle message kare (user order 2026-12-14:
- * "Jenna khud pehle message kare, jaise asal ladki karti
+ * Kiwi khud pehle message kare (user order 2026-12-14:
+ * "Kiwi khud pehle message kare, jaise asal ladki karti
  * hai"). Subah namaste, der tak baat na ho toh yaad,
  * raat ko sone se pehle baat.
  *
@@ -35,13 +35,13 @@ import kotlinx.coroutines.sync.withLock
  * - Raat 21:30 se subah 06:30 tak bilkul chup. Raat wala
  *   message 20:30-21:30 ke beech hi jata hai.
  * - Abhi-abhi baat hui ho toh pehle message nahi jata.
- * - Settings me "Jenna messages first" band karte hi sab
+ * - Settings me "Kiwi messages first" band karte hi sab
  *   band; stored chunav kabhi reset nahi hota.
  *
  * Boli har baar ek jaisi nahi: din aur mood ke hisaab se
  * alag line chunti hai. Message chat me bhi judta hai
  * (purani baatcheet me dikhega) aur notification bhi
- * aata hai, dabane par Jenna khulti hai. Model/net par
+ * aata hai, dabane par Kiwi khulti hai. Model/net par
  * nirbhar nahi — net band ho toh bhi subah wali baat
  * rukti nahi.
  */
@@ -560,7 +560,7 @@ object ProactiveMessages {
             }
             // Dohre text-milan par MITAYE nahi jate
             // (§346): pehchan sirf text se hai, koi
-            // provenance nahi — aam baatcheet me Jenna
+            // provenance nahi — aam baatcheet me Kiwi
             // wahi line bol de toh asal jawab mit
             // sakta tha. Pehla saboot nishan heal +
             // dohra rokne ke liye kaafi hai; dohra
@@ -981,7 +981,7 @@ object ProactiveMessages {
         // deti thi (message chat me, khabar kahin nahi).
         val bellOk = try {
             com.radhe.assistant.core.NewsStore.add(
-                context, "💬", "Jenna", message, "main"
+                context, "💬", "Kiwi", message, "main"
             )
         } catch (ignored: Throwable) {
             false
@@ -995,7 +995,7 @@ object ProactiveMessages {
                 manager.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
-                        "Jenna ke message",
+                        "Kiwi ke message",
                         NotificationManager.IMPORTANCE_DEFAULT
                     )
                 )
@@ -1020,8 +1020,8 @@ object ProactiveMessages {
             // Lock-screen par niji baat nahi dikhegi — wahi
             // niyam jo cron/automation khabar par hai.
             val publicVersion = builder()
-                .setContentTitle("Jenna")
-                .setContentText("Jenna ne kuch kaha hai")
+                .setContentTitle("Kiwi")
+                .setContentText("Kiwi ne kuch kaha hai")
                 .setSmallIcon(
                     android.R.drawable.ic_dialog_info
                 )
@@ -1029,7 +1029,7 @@ object ProactiveMessages {
             manager.notify(
                 NOTIFICATION_ID,
                 builder()
-                    .setContentTitle("Jenna")
+                    .setContentTitle("Kiwi")
                     .setContentText(message)
                     .setStyle(
                         Notification.BigTextStyle()
@@ -1051,7 +1051,7 @@ object ProactiveMessages {
     }
 }
 
-/** Ghante-ghante jaanch: samay ho toh Jenna pehle bole. */
+/** Ghante-ghante jaanch: samay ho toh Kiwi pehle bole. */
 class ProactiveWorker(
     context: Context,
     params: WorkerParameters

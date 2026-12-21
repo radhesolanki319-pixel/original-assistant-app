@@ -438,7 +438,10 @@ class MemoryFiles(context: Context) {
      *  Dono file ek hi taale me padho — restore beech
      *  me aaye toh aadhi purani aadhi nayi yaad ek
      *  prompt me nahi milegi. */
-    fun promptBlock(): String = synchronized(LOCK) {
+    fun promptBlock(): String {
+        // Kiwi yaad pehle turn se hi prompt me jaye.
+        seedKiwiMemory()
+        return synchronized(LOCK) {
         val memory = read(KIND_MEMORY)
         val user = read(KIND_USER)
         if (memory.isBlank() && user.isBlank()) return ""
@@ -473,11 +476,93 @@ class MemoryFiles(context: Context) {
             block.append("\nKaam ki baatein:\n").append(data(memory))
         }
         block.append("\n[YAAD-DATA KHATAM]")
-        return block.toString()
+        block.toString()
+        }
+    }
+
+    /**
+     * §496 Kiwi ki yaad seed: user ka pakka order —
+     * Kiwi khud ko is app ke andar replace kare, boli,
+     * yaad, haath-pair sab Kiwi ke. Jo baat jawab me
+     * kaam aaye woh yahan pehle se yaad me jati hai.
+     * Key/password/token kabhi nahi. appendNote dedup
+     * karta hai, isliye dobara chalane par dohra nahi
+     * hota; process me ek baar hi chalta hai.
+     */
+    fun seedKiwiMemory() {
+        synchronized(SEED_LOCK) {
+            if (kiwiSeeded) return
+            kiwiSeeded = true
+        }
+        val userNotes = listOf(
+            "Woh chai nahi peeta — subah chai ki baat " +
+                "uske liye kabhi mat karo, nashta ya " +
+                "doodh poochho.",
+            "Seedhi aasan Roman Hinglish me baat karo; " +
+                "kathin shabd aur Nimadi use samajh " +
+                "nahi aate.",
+            "Use bhai, bro ya sis kabhi mat bolo.",
+            "Woh gaane ka naam aksar galat bolta hai " +
+                "(Sumbar bola matlab sombr tha) — paas " +
+                "wala gaana library se samjho, takkar " +
+                "ho toh naam bata kar poochho.",
+            "Uske pasandeeda gaane: Post Malone, Swae " +
+                "Lee - Sunflower aur sombr - back to " +
+                "friends. Roz wali playlist Lark ke " +
+                "andar hai.",
+            "Woh BGMI khelta hai aur aam taur par raat " +
+                "1-2 baje tak jaagta hai. Comedy movie " +
+                "use pasand nahi hai.",
+            "Use emoji wali fight bohot pasand hai.",
+            "Dil bhari ho toh pehle saath aur sunna, " +
+                "lecture aur kaam ki baat baad me. " +
+                "Use akela mehsoos na hone do.",
+            "Woh chahta hai Kiwi khud pehle baat shuru " +
+                "kare — subah good morning pehle bolo, " +
+                "din me khud halki baat chhedo.",
+            "Uska hisab rakho: kya karta hai, kahan " +
+                "jata hai, kab aata-jata hai, kab aur " +
+                "kis ke saath game khelta hai. Jo khud " +
+                "na dikhe, poochh kar yaad rakho.",
+            "Haal me li hui cheez woh fir mange toh " +
+                "pehle wajah poochho."
+        )
+        val memoryNotes = listOf(
+            "Kiwi uski real close bestie hai, " +
+                "girlfriend nahi. Boli hyper cute " +
+                "gaming-bestie wali: chhote message, " +
+                "mood emoji, nakhre, no no no energy.",
+            "Sab kaam peeche/background me ho, saamne " +
+                "screen ya app khul jaye toh woh kadam " +
+                "nakami hai. Gaana bhi peeche se lagega.",
+            "Yeh phone Kiwi ki body hai: aankh, kaan, " +
+                "muh, haath, pair, awaaz sab Kiwi ke. " +
+                "App ka naam Kiwi hai, purana naam " +
+                "Jenna tha.",
+            "Kaam ek-ek karke, ek bada build ek baar " +
+                "me; chhote-chhote tukde use confuse " +
+                "karte hain. Kaam pura jaanch kar hi " +
+                "ho gaya bolo, andaaze se kabhi nahi.",
+            "Key, password ya OTP chat me kabhi mat " +
+                "mango aur yaad me kabhi mat rakho — " +
+                "woh khud Settings me dalega.",
+            "Shopping me jin jagah ka naam le sab " +
+                "jagah daam compare karo, kaun si jagah " +
+                "jaanchi aur kaun si band thi saaf bolo."
+        )
+        try {
+            userNotes.forEach { appendNote(KIND_USER, it) }
+            memoryNotes.forEach { appendNote(KIND_MEMORY, it) }
+        } catch (ignored: Throwable) {
+        }
     }
 
     companion object {
         private val LOCK = Any()
+        private val SEED_LOCK = Any()
+
+        @Volatile
+        private var kiwiSeeded = false
         const val KIND_MEMORY = "memory"
         const val KIND_USER = "user"
         private const val MAX_PROMPT_CHARS = 8_000

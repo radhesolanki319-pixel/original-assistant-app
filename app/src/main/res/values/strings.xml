@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Jenna</string>
-    <string name="accessibility_description">Screen control: sirf tab, jab aap chat me anumati do, Jenna screen padhkar tap/type/scroll kar sakta hai. Password kabhi nahi padha jata.</string>
-    <string name="widget_description">Chat and voice with Jenna</string>
+    <string name="app_name">Kiwi</string>
+    <string name="accessibility_description">Screen control: sirf tab, jab aap chat me anumati do, Kiwi screen padhkar tap/type/scroll kar sakta hai. Password kabhi nahi padha jata.</string>
+    <string name="widget_description">Chat and voice with Kiwi</string>
     <string name="shortcut_voice">Talk by voice</string>
-    <string name="shortcut_voice_long">Talk to Jenna by voice</string>
+    <string name="shortcut_voice_long">Talk to Kiwi by voice</string>
 </resources>

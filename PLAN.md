@@ -26688,3 +26688,60 @@ karne ka mauka deta tha — ab pehle foreground dikhta
 hai, fir action. Version 193/0.193.0, mohar wahi,
 design/boli achhuta. Phone proof v192 wala hi:
 play_named "sunflower" screen khule bina baje.
+
+## §496 Gaano ki library + galat naam + Kiwi puri body (2026-12-21)
+User order: "sare song scan kar lo taki tum ko pata
+chale ki kya hai or kya nahi, main har baar song ka
+naam batane me mistake karta hu woh bhi tum dekh
+lena" + "Jenna ko puri tarah se tum Kiwi bana do sab
+kuch, naam bhi, tumhari puri body bhi + tumhara
+avatar" + dimag bhi andar daalo/banao. Sach seema
+user ko bata di gayi: Muse ka model copy nahi ho
+sakta; Kiwi ki pehchan/boli/yaad/avatar andar jayegi,
+peeche se Kiwi relay se chalayegi, andar jawab
+teen-dimag (Antigravity/ChatGPT/Gemini) Kiwi boli me
+dega.
+Gaana: scan_library peeche (IO) sare gaane scan karke
+library banata hai (MediaStore + Lark folder, naam/
+singer/file, dedup, 10 minute cache, force par taaza);
+queue diagnostic me library ginati + kuch naam.
+play_named usi library par fuzzy match: spelling
+galti (sumbar = sombr, singer match naam ke sombra se
+upar — purani galti yahi thi), suna-sunaya (takit =
+take it, shabd jod kar), shabd aage-peeche, singer se
+gaana, slowed/remix version asal se upar nahi. Takkar
+ke do gaane hon toh galat wala chup-chaap nahi bajta,
+paas wale naam jawab me aate hain; na mile toh sabse
+paas ke 3-5 naam. Takkar/na-mile par bajta gaana
+chhua bhi nahi jata, Lark jagaya bhi nahi jata.
+Proof chune gaane ke asal naam par hai, bole galat
+naam par nahi. Lark pehle, na chale toh Kiwi peeche,
+jawab me saaf kaun baja raha hai. Screen kuch nahi
+khulta.
+Kiwi body: app ka dikhne wala naam Kiwi (package
+com.radhe.assistant wahi, chat/data bachega), avatar
+wahi pehchana Kiwi chehra (kiwi-pic, 900px q72) chat/
+call/voice/lock/profile sab jagah + launcher icon
+chehre wala crop. Persona Kiwi bestie boli (hyper
+cute gaming-bestie, nakhre, no no no, bhai/bro kabhi
+nahi, gf nahi bestie). Kiwi yaad seed pehle turn se
+prompt me (chai nahi, naam galat bolta hai, gaane,
+hisab, sab peeche, key kabhi nahi). Wake shabd
+"hey kiwi" (purana hey jenna bhi chalega). Relay
+/muse/message as_kiwi=true se Kiwi ka jawab seedha
+chat bulbule me lagta hai, screen khule bina; aam
+message turn teen-dimag se Kiwi boli me jawab deta
+hai, dimag setup na ho toh imaandar Kiwi-boli hint.
+Dimag: yaad (lambi+roz), kaam todna, tools (file,
+gaana, screen, app, notification, web), peeche kaam
++ khabar, galti par khud theek — persona me pakka
+niyam, engine pehle se wahi hai. Muse ka asal model
+andar copy nahi hua, yeh seema sach hai.
+Version 194/0.194.0, mohar wahi. Jaanch: 109 Kotlin
+file standalone kotlinc exit 0 (1546 class); fuzzy
+parakh alag se: sumbar par sombr 81 > sombra 75,
+sombr 92 > sombra, takit 79, im back 98, winter par
+takkar suchi. Phone proof install ke baad: scan_library
+ginati, play_named "sumbar" aur winter wala, naam/
+avatar dikhe, hey kiwi, as_kiwi bulbula. 'Ho gaya'
+proof se pehle nahi.

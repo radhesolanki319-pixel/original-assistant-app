@@ -131,9 +131,9 @@ object WakeWordEngine {
     private val pauseLock = Any()
 
     // §469: mic viram malik-wise. Pehle ek hi jhanda +
-    // ek hi seema thi: Jenna mic (300s) chalte recording
+    // ek hi seema thi: Kiwi mic (300s) chalte recording
     // tool (62s) seema chhoti kar deta tha aur uska
-    // resume Jenna mic khula hote hue viram kaat deta
+    // resume Kiwi mic khula hote hue viram kaat deta
     // tha; ulta bhi. Ab har malik (activity khud, tool
     // ka har run alag token) apna hissa rakhta hai —
     // aakhri malik hate tabhi viram tail par aata hai,
@@ -251,7 +251,7 @@ object WakeWordEngine {
             listening && failStreak >= 3 ->
                 "Wake word: sun nahi pa raha — " +
                     (deadReason ?: "lagatar galti") +
-                    ". Jenna khol kar dekho."
+                    ". Kiwi khol kar dekho."
             listening && now - lastReadyAtMs < 120_000L ->
                 "Wake word: sun raha hai — " +
                     "\"${settings.wakePhraseOrDefault()}\" bolo"
@@ -260,7 +260,7 @@ object WakeWordEngine {
             listening ->
                 "Wake word: sun nahi pa raha — " +
                     "seva jawab nahi de rahi. " +
-                    "Jenna khol kar dekho."
+                    "Kiwi khol kar dekho."
             deadReason != null ->
                 "Wake word: chalu hai par band pada hai — " +
                     deadReason
@@ -268,7 +268,7 @@ object WakeWordEngine {
                 "Wake word: chalu hai, sunna shuru ho raha hai"
             else ->
                 "Wake word: chalu hai par band pada hai — " +
-                    "Jenna dobara kholo"
+                    "Kiwi dobara kholo"
         }
     } catch (ignored: Throwable) {
         "Wake word: haal nahi mila"
@@ -1241,7 +1241,7 @@ object WakeWordEngine {
         }
         checkWakeResume()
         // Tala laga ho toh "Haan, bolo" bhi nahi: suna
-        // kaam/mic Jenna tala par chhod degi aur PIN
+        // kaam/mic Kiwi tala par chhod degi aur PIN
         // khulne par imaandar note degi — purana kaam
         // khulne ke baad apne aap kabhi nahi chalega.
         // Screen phir bhi khulegi taaki PIN daal sake.
@@ -1274,19 +1274,19 @@ object WakeWordEngine {
         } catch (ignored: Throwable) {
             // Peeche se screen khulna Android rok de toh
             // suna hua kaam chup-chaap gayab nahi hoga —
-            // bell me khabar, tap karke Jenna khulegi.
+            // bell me khabar, tap karke Kiwi khulegi.
             try {
                 NewsStore.addThrottled(
                     ctx,
                     "wake_open_fail",
                     "🔔",
-                    "Jenna ne sun liya",
+                    "Kiwi ne sun liya",
                     if (command.isBlank()) {
-                        "Screen nahi khul payi. Jenna " +
+                        "Screen nahi khul payi. Kiwi " +
                             "khol kar bolo."
                     } else {
                         "Tumhara kaam sun liya tha par " +
-                            "screen nahi khuli. Jenna " +
+                            "screen nahi khuli. Kiwi " +
                             "khol kar phir bolo."
                     }
                 )
@@ -1303,7 +1303,7 @@ object WakeWordEngine {
         val phrase = try {
             AssistantApp.from(context).settings.wakePhraseOrDefault()
         } catch (ignored: Throwable) {
-            "hey jenna"
+            "hey kiwi"
         }
         return matchWakePhrase(phrase, heardRaw)
     }
@@ -1342,7 +1342,18 @@ object WakeWordEngine {
 
     private fun variantsFor(phrase: String): List<String> {
         val base = mutableListOf(phrase)
-        if (phrase == "hey jenna" || phrase == "jenna") {
+        if (phrase == "hey kiwi" || phrase == "kiwi" ||
+            phrase == "hey jenna" || phrase == "jenna"
+        ) {
+            // §496 naam Kiwi ho gaya: hey kiwi mukhya,
+            // purana hey jenna bhi chalta rahega.
+            base += listOf(
+                "hey kiwi", "hello kiwi", "ok kiwi", "hi kiwi",
+                "हे कीवी", "हेलो कीवी", "हे किवी"
+            )
+            if (phrase == "kiwi") {
+                base += listOf("कीवी", "किवी")
+            }
             // hi-IN pehchan aksar Devanagari ya alag roop deti hai.
             // Khaali naam ("जेना") sirf tab jab chuna
             // shabd khud khaali naam ho — "hey jenna"
