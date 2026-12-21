@@ -1,5 +1,7 @@
 package com.radhe.assistant.mcp
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
@@ -119,6 +121,7 @@ object McpServerEndpoint {
         onCallJob: ((Job?) -> Unit)? = null
     ): String {
         val request = try {
+            if (jsonTooDeep(body)) throw IllegalArgumentException()
             JSONObject(body)
         } catch (ignored: Throwable) {
             return error(null, -32700, "JSON samajh nahi aaya.")

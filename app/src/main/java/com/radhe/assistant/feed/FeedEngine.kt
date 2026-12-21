@@ -1,5 +1,7 @@
 package com.radhe.assistant.feed
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -740,9 +742,11 @@ object FeedEngine {
         } else if (!f.exists()) {
             emptyList<JSONObject>() to 0L
         } else {
-            val root = JSONObject(
-                BoundedRead.fileText(f, 1_000_000)
-            )
+            val cacheText = BoundedRead.fileText(f, 1_000_000)
+            if (jsonTooDeep(cacheText)) {
+                throw IllegalArgumentException()
+            }
+            val root = JSONObject(cacheText)
             val array = root.optJSONArray("items")
                 ?: JSONArray()
             // Cache file ke hisse bhi seema-band: kharab/

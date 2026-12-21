@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.BoundedRead
 import android.content.Context
 import com.radhe.assistant.AssistantApp
@@ -340,6 +342,7 @@ object WhatsAppGateway {
     /** Body me koi text message hai kya (status se alag).
      *  Malik number na dala ho tab kaam aata hai. */
     private fun hasTextMessage(body: String): Boolean = try {
+        if (jsonTooDeep(body)) throw IllegalArgumentException()
         val entries = JSONObject(body).optJSONArray("entry")
         var found = false
         var scanned = 0
@@ -430,6 +433,7 @@ object WhatsAppGateway {
         phoneNumberId: String
     ): Pair<List<Incoming>, Boolean> {
         val out = mutableListOf<Incoming>()
+        if (jsonTooDeep(body)) return out to false
         val root = JSONObject(body)
         val entries = root.optJSONArray("entry")
             ?: return out to false
@@ -787,6 +791,7 @@ object WhatsAppGateway {
                     // khidki band, 131031 account band —
                     // khud theek nahi honge.
                     val code = try {
+                        if (jsonTooDeep(raw)) throw IllegalArgumentException()
                         JSONObject(raw)
                             .optJSONObject("error")
                             ?.optInt("code", 0) ?: 0

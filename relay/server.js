@@ -408,12 +408,22 @@ function overflowLive(ov, now) {
     (ov.prev || 0) * (1 - age / 60_000);
 }
 function rateAllow(times, ip, perIp, globalCap,
-    exemptGlobal) {
+    exemptGlobal, cheapExempt) {
+  // §485: sasti chhoot (apna kamra bana kar turant
+  // milne wali — waiting/taaza-poll/command) kul
+  // bucket se bilkul bahar thi: ek chaabi kai IP
+  // me baant kar har IP per-IP seema tak bhejta,
+  // kul aggregate bina seema. Ab sasti chhoot ka
+  // apna aggregate cap (globalCap) hai, aam se
+  // alag; asal sthapit (30-min itihaas/tombstone)
+  // pehle ki tarah bilkul bahar — sasta flood
+  // use kabhi band nahi karega.
   const now = Date.now();
   if (times._counts === undefined) {
     times._head = 0;
     times._counts = new Map();
     times._nonExempt = 0;
+    times._cheap = 0;
   }
   while (times._head < times.length &&
       times[times._head].t < now - 60_000) {
@@ -423,6 +433,9 @@ function rateAllow(times, ip, perIp, globalCap,
     else times._counts.set(old.ip, n);
     if (!old.exempt && times._nonExempt > 0) {
       times._nonExempt--;
+    }
+    if (old.cheap && times._cheap > 0) {
+      times._cheap--;
     }
   }
   if (times._head >= 1024 &&
@@ -476,7 +489,9 @@ function rateAllow(times, ip, perIp, globalCap,
     : perIp;
   if ((times._counts.get(ip) || 0) + ovLive >= ipCap ||
       (!exemptGlobal &&
-        times._nonExempt >= globalCap)) {
+        times._nonExempt >= globalCap) ||
+      (cheapExempt &&
+        (times._cheap || 0) >= globalCap)) {
     return false;
   }
   // §437: sthapit (exempt) maang bhi suchi me
@@ -485,7 +500,7 @@ function rateAllow(times, ip, perIp, globalCap,
   // tha, yaad bina seema. Suchi 12000 paar ho toh
   // sthapit maang bina likhe jaane do: yaad bandhi
   // rahegi, asal maang rukegi bhi nahi.
-  if (exemptGlobal &&
+  if (exemptGlobal && !cheapExempt &&
       times.length - times._head >= 12000) {
     // §438: pehle yaha bina likhe haan milti thi —
     // suchi bharte hi taaza IP ki per-IP seema hi
@@ -550,9 +565,11 @@ function rateAllow(times, ip, perIp, globalCap,
     ov.n++;
     return true;
   }
-  times.push({ t: now, ip, exempt: !!exemptGlobal });
+  times.push({ t: now, ip, exempt: !!exemptGlobal,
+    cheap: !!cheapExempt });
   times._counts.set(ip, (times._counts.get(ip) || 0) + 1);
   if (!exemptGlobal) times._nonExempt++;
+  if (cheapExempt) times._cheap = (times._cheap || 0) + 1;
   return true;
 }
 
@@ -1556,11 +1573,19 @@ function enforceCommandCap() {
   // break, cap lagta hi nahi tha. 24MB tak
   // khaali karo taaki har store par poori
   // suchi dobara na ghumani pade.
+  // §485: pehle har enforce par saare 2048 kamro
+  // par cleanupRoom chalta tha (har ek command/
+  // cancel scan) — cap bhare par done-reply farm
+  // yahi scan baar-baar chalata tha. Cleanup sirf
+  // un kamro par jinki entry udi hai.
+  const evictedRooms = new Set();
   for (const d of done) {
     if (commandDoneBytes <= 24_000_000) break;
-    deleteCommand(d.room, d.id);
+    if (deleteCommand(d.room, d.id)) {
+      evictedRooms.add(d.room);
+    }
   }
-  for (const room of [...rooms.values()]) {
+  for (const room of evictedRooms) {
     cleanupRoom(room);
   }
 }
@@ -2359,13 +2384,15 @@ async function handlePoll(req, res) {
   // bacha) kul flood me yahi 429 kha jati thi,
   // neeche wala sthapit reserve kaam hi nahi aata
   // tha. Poll-itihaas/tombstone bhi chhoot dega.
-  const established = !!(peeked.room &&
+  const pollCheap = !!(peeked.room &&
     (peeked.room.waiting.size > 0 ||
       Date.now() - peeked.room.lastPollAt <
-        RECENT_POLL_MS)) ||
+        RECENT_POLL_MS));
+  const pollEstablished =
     pollEstablishedPeek(req.headers.authorization);
   if (!rateAllow(pollTimes, ip, 300, 6000,
-      established)) {
+      pollCheap || pollEstablished,
+      pollCheap && !pollEstablished)) {
     return sendJson(res, 429, {
       ok: false, error: "Bahut zyada poller hain.",
     });
@@ -2585,8 +2612,13 @@ async function handlePoll(req, res) {
 
 async function handleAck(req, res) {
   const found = roomPeek(req.headers.authorization, true);
+  const ackCheap = !!(found.room &&
+    found.room.waiting.size > 0);
+  const ackEstablished = !!(found.room &&
+    pollHistoryEstablished(found.room, Date.now()));
   if (!rateAllow(ackTimes, clientIp(req), 600, 6000,
-      !!(found.room && found.room.waiting.size > 0))) {
+      ackCheap || ackEstablished,
+      ackCheap && !ackEstablished)) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
   }
   if (!found.room) {
@@ -2700,11 +2732,15 @@ async function handleReply(req, res) {
   // kho deta tha, jabki neeche command-only
   // reply swikrit hai. Lookup wala hi niyam:
   // command ho toh bhi kul seema se chhoot.
+  const replyCheap = !!(found.room &&
+    (found.room.waiting.size > 0 ||
+      (found.room.commands &&
+        found.room.commands.size > 0)));
+  const replyEstablished = !!(found.room &&
+    pollHistoryEstablished(found.room, Date.now()));
   if (!rateAllow(replyTimes, clientIp(req), 600, 6000,
-      !!(found.room &&
-        (found.room.waiting.size > 0 ||
-          (found.room.commands &&
-            found.room.commands.size > 0))))) {
+      replyCheap || replyEstablished,
+      replyCheap && !replyEstablished)) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
   }
   if (!found.room) {
@@ -2914,12 +2950,17 @@ function handleCommandLookup(req, res, key) {
   // 6000 bhar kar asal caller ka lookup band kar
   // deta tha (§435 wala hi jaal, bache raaste).
   const peekRoom = roomPeekPure(req.headers.authorization);
+  const lookupCheap = !!(peekRoom &&
+    (peekRoom.poller ||
+      peekRoom.waiting.size > 0 ||
+      (peekRoom.commands &&
+        peekRoom.commands.size > 0)));
+  const lookupEstablished = !!(peekRoom &&
+    pollHistoryEstablished(peekRoom, Date.now()));
   if (!rateAllow(commandLookupTimes, clientIp(req),
       120, 6000,
-      !!(peekRoom && (peekRoom.poller ||
-        peekRoom.waiting.size > 0 ||
-        (peekRoom.commands &&
-          peekRoom.commands.size > 0))))) {
+      lookupCheap || lookupEstablished,
+      lookupCheap && !lookupEstablished)) {
     return sendJson(res, 429,
       { ok: false, error: "Thodi der ruko." });
   }
@@ -2981,10 +3022,13 @@ async function handleDoor(req, res, url) {
   // sthapit Jenna ke kamre par Muse ki maang
   // kul flood me yahi 429 kha jati thi (kamra
   // mit chuka ho toh tombstone hi pehchan hai).
+  const doorCheap = !!(peeked.room &&
+    roomPolled(peeked.room));
+  const doorEstablishedPeek =
+    pollEstablishedPeek(req.headers.authorization);
   if (!rateAllow(doorTimes, ip, 180, 6000,
-      !!(peeked.room && roomPolled(peeked.room)) ||
-        pollEstablishedPeek(
-          req.headers.authorization))) {
+      doorCheap || doorEstablishedPeek,
+      doorCheap && !doorEstablishedPeek)) {
     return sendJson(res, 429, { ok: false, error: "Bahut maang ek saath hain, thodi der ruko." });
   }
   const found = roomFor(req.headers.authorization, ip);
@@ -4775,7 +4819,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/termux/status") {
       const auth = String(req.headers.authorization || "");
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-      if (token.length < 32) return sendJson(res, 401, { ok: false });
+      if (token.length < 32 || token.length > 256) return sendJson(res, 401, { ok: false });
       // §377: status sirf padhta hai, kamra banata
       // nahi — nakli tokenon se kamre bhar kar asal
       // tunnel hamesha ke liye band nahi hoga.
@@ -5539,7 +5583,7 @@ server.on("upgrade", (req, socket, head) => {
     const auth = String(req.headers.authorization || "");
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     const key = req.headers["sec-websocket-key"];
-    if (token.length < 32 || !key ||
+    if (token.length < 32 || token.length > 256 || !key ||
         (url.pathname !== "/termux/connect" &&
          url.pathname !== "/termux/ssh")) {
       socket.write(rateAllow(upgradeTimes, ip,

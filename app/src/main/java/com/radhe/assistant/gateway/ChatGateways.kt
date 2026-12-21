@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
@@ -512,6 +514,9 @@ object DiscordGateway {
                     if (raw == null) {
                         fetchFailed = true
                         break
+                    }
+                    if (jsonTooDeep(raw)) {
+                        fetchFailed = true; break
                     }
                     val batch = JSONArray(raw)
                     val batchList = (0 until batch.length())
@@ -1220,7 +1225,9 @@ object DiscordGateway {
                                 http, token,
                                 "guilds/$guildId/roles", gen
                             )
-                            val roles = if (raw == null) {
+                            val roles = if (raw == null ||
+                                jsonTooDeep(raw)
+                            ) {
                                 null
                             } else {
                                 org.json.JSONArray(raw)
@@ -1318,6 +1325,7 @@ object DiscordGateway {
         http: OkHttpClient, token: String, path: String, gen: Long
     ): JSONObject? {
         val raw = getRaw(http, token, path, gen) ?: return null
+        if (jsonTooDeep(raw)) return null
         return try {
             JSONObject(raw)
         } catch (ignored: Throwable) {
@@ -1340,7 +1348,12 @@ object DiscordGateway {
             if (response.code == 429) {
                 // Rate limit: Discord jitna kahe utna ruko.
                 val retry = try {
-                    JSONObject(BoundedRead.text(response.body, 65_536))
+                    val retryText =
+                        BoundedRead.text(response.body, 65_536)
+                    if (jsonTooDeep(retryText)) {
+                        throw IllegalArgumentException()
+                    }
+                    JSONObject(retryText)
                         .optDouble("retry_after", 5.0)
                 } catch (ignored: Throwable) {
                     5.0
@@ -2088,7 +2101,12 @@ object SlackGateway {
                 return null
             }
             val parsed = try {
-                JSONObject(BoundedRead.text(response.body, 4_000_000))
+                val slackText =
+                    BoundedRead.text(response.body, 4_000_000)
+                if (jsonTooDeep(slackText)) {
+                    throw IllegalArgumentException()
+                }
+                JSONObject(slackText)
             } catch (ignored: Throwable) {
                 return null
             }

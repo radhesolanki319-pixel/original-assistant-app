@@ -593,18 +593,33 @@ object JennaPersona {
         // zyada hon toh jodi-regex chhodo — band-na-
         // hua wala niyam (aakhir tak kataav) waisa hi
         // chalega, asal chat me 64 diagram nahi hote.
-        fun fewOpens(needle: String): Boolean {
+        fun fewOpens(needle: String, limit: Int = 64): Boolean {
             var at = 0; var seen = 0
             while (true) {
                 val i = lowerText.indexOf(needle, at)
                 if (i < 0) return true
-                if (++seen > 64) return false
+                if (++seen > limit) return false
                 at = i + needle.length
             }
         }
-        if ("</think>" in lowerText ||
+        // §485: §480 ka jaal kuch jodi-regex par tha;
+        // think/scratchpad/tool/script/iframe wale
+        // bache the — hazaaron khule tag + bemel band
+        // tag par wahi chaukor CPU (naapa 8000 open
+        // = 3.7s, stream batch par dohra). '<' 256
+        // se zyada hon toh saare jodi-regex chhodo;
+        // band-na-hua aakhir-tak kataav waisa hi.
+        val fewAngles = fewOpens("<", 256)
+        fun String.replacePair(
+            regex: Regex, replacement: String = ""
+        ): String = if (fewAngles) {
+            replace(regex, replacement)
+        } else {
+            this
+        }
+        if (fewAngles && ("</think>" in lowerText ||
             "</thinking>" in lowerText ||
-            "</reasoning>" in lowerText
+            "</reasoning>" in lowerText)
         ) {
             raw = raw.replace(
                 Regex(
@@ -628,11 +643,11 @@ object JennaPersona {
         // <scratchpad>/<analysis>/<internal> ke andar
         // ki baat chat me kabhi nahi, band na ho toh
         // aakhir tak kata
-        if ("</scratchpad>" in lowerText ||
+        if (fewAngles && ("</scratchpad>" in lowerText ||
             "</analysis>" in lowerText ||
             "</internal>" in lowerText ||
             "</monologue>" in lowerText ||
-            "</system>" in lowerText
+            "</system>" in lowerText)
         ) {
             raw = raw.replace(
                 Regex(
@@ -651,11 +666,11 @@ object JennaPersona {
         // Hidayat wale dabbe bhi andar ki baat hain:
         // <instruction>/<prompt> ke andar ke niyam
         // chat me kabhi nahi, band na ho toh kata
-        if ("</instruction>" in lowerText ||
+        if (fewAngles && ("</instruction>" in lowerText ||
             "</instructions>" in lowerText ||
             "</prompt>" in lowerText ||
             "</context>" in lowerText ||
-            "</history>" in lowerText
+            "</history>" in lowerText)
         ) {
             raw = raw.replace(
                 Regex(
@@ -1583,14 +1598,15 @@ object JennaPersona {
         // ya <function_calls><invoke ...> jawab ke saath
         // likh dete hain, band na ho toh aakhir tak kata.
         // ReAct wali "Thought:/Action:" line bhi wahi hai
-        raw = raw.replace(
+        if (fewAngles) raw = raw.replace(
             Regex(
                 """(?is)<(tool_call|function_calls|invoke)\b[^>]*>.*?</\1>"""
             ), ""
-        ).replace(
+        )
+        raw = raw.replace(
             Regex("""(?is)<(tool_call|function_calls|invoke)\b[^>]*>.*$"""),
             ""
-        ).replace(
+        ).replacePair(
             // Tool ke natije wala dabba bhi andar ki baat
             // hai: <tool_response>/<function_result> ke
             // andar ka kachcha natija chat me kabhi nahi
@@ -1603,16 +1619,16 @@ object JennaPersona {
                 """(?is)<(tool_response|function_result|""" +
                     """tool_output|observation)\b[^>]*>.*$"""
             ), ""
-        ).replace(
+        ).replacePair(
             // Llama wala bulava roop: <function=naam>...
             // </function> aur <parameter=...> bhi wahi
             // kachcha leak hai, band na ho toh kata
             Regex("""(?is)<function=[^>]*>.*?</function>"""), ""
         ).replace(
             Regex("""(?is)<function=[^>]*>.*$"""), ""
-        ).replace(
+        ).replacePair(
             Regex("""(?is)<parameter=[^>]*>.*?</parameter>"""), ""
-        ).replace(
+        ).replacePair(
             // HTML comment aur XML ghoshna chat me kabhi
             // nahi — andar ki baat bhi saath kati.
             // CDATA me band asal baat bache, kinara hate
@@ -1621,9 +1637,9 @@ object JennaPersona {
             Regex("""(?s)<!--.*$"""), ""
         ).replace(
             Regex("""(?i)<\?xml[^>]*\?>"""), ""
-        ).replace(
+        ).replacePair(
             Regex("""(?s)<!\[CDATA\[(.*?)\]\]>"""), "$1"
-        ).replace(
+        ).replacePair(
             // Hawala dabbe bhi kachche na dikhein:
             // <ref>...</ref> ke andar ka hawala aur
             // <sup>[1]</sup> wala ank chat ki baat nahi
@@ -1651,13 +1667,13 @@ object JennaPersona {
         // aakhir tak kata. MathML me asal ank bache,
         // tag hatein; annotation ke andar ka latex kata.
         // Base64 data-pata bhi lamba kachcha leak hai
-        raw = raw.replace(
+        raw = raw.replacePair(
             Regex(
                 """(?is)<(script|style|svg)\b[^>]*>.*?</\1>"""
             ), ""
         ).replace(
             Regex("""(?is)<(script|style|svg)\b[^>]*>.*$"""), ""
-        ).replace(
+        ).replacePair(
             Regex(
                 """(?is)<annotation\b[^>]*>.*?</annotation>"""
             ), ""
@@ -2106,7 +2122,7 @@ object JennaPersona {
         // Band dabbe wale tag (iframe/video/audio/form)
         // aur link tag kachche na dikhein: dabba pura
         // kata, link ki asal baat bachi
-        out = out.replace(
+        out = out.replacePair(
             Regex(
                 """(?is)<(iframe|object|embed|form|button|""" +
                     """select|textarea|audio|video|canvas)""" +

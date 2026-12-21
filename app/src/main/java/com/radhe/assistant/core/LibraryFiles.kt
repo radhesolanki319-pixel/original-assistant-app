@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -552,11 +553,23 @@ object LibraryFiles {
             // padhta hai (inJustDecodeBounds — pixel
             // memory me nahi aate); asal decode neeche
             // sampled wala ek hi hai.
+            // §485: bounds aur asal decode do alag
+            // open the — beech me file badle toh sample
+            // purani chhoti tasveer ka, decode nayi
+            // hadd-badi ka, bina sampling OOM. Ek hi
+            // fd, rewind karke dono (attach wala jaal).
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
-            BitmapFactory.decodeFile(file.path, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ""
+            val input = FileInputStream(file)
+            try {
+                BitmapFactory.decodeStream(input, null, bounds)
+            } catch (ignored: Throwable) {
+                input.close(); return ""
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                input.close(); return ""
+            }
             var sample = 1
             // §401: lakshya dim hi hai, dim*2 nahi —
             // 4800px photo pehle 2400px (~23MB) decode
@@ -566,10 +579,19 @@ object LibraryFiles {
             ) {
                 sample *= 2
             }
-            bitmap = BitmapFactory.decodeFile(
-                file.path,
-                BitmapFactory.Options().apply { inSampleSize = sample }
-            ) ?: return ""
+            bitmap = try {
+                input.channel.position(0)
+                BitmapFactory.decodeStream(
+                    input, null,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                    }
+                )
+            } catch (ignored: Throwable) {
+                null
+            } finally {
+                try { input.close() } catch (ignored: Throwable) {}
+            } ?: return ""
             val width = bitmap.width
             val height = bitmap.height
             scaled = if (width > dim || height > dim) {
@@ -707,6 +729,15 @@ object LibraryFiles {
                             .OPTION_CLOSEST_SYNC
                     )
                 }
+            }
+            // §485: metadata chhota, asal frame hadd-
+            // bada ho sakta hai (banayi MP4) — rotation
+            // copy se pehle asal aakar jaancho.
+            if (frame != null &&
+                frame.width.toLong() * frame.height >
+                3840L * 2160L
+            ) {
+                frame.recycle(); frame = null
             }
             var thumb = ""
             if (frame != null) {

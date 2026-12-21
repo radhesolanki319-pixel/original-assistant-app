@@ -1,8 +1,11 @@
 // invokeOnCompletion(onCancelling=true): cancel par
+
 // blocking HTTP call turant katne ke liye lazmi hai.
 @file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
 
 package com.radhe.assistant.plugins
+
+import com.radhe.assistant.providers.jsonTooDeep
 
 import android.content.Context
 import com.radhe.assistant.core.AtomicWrite
@@ -234,7 +237,7 @@ object PluginStore {
 
     /** Ek plugin.json ka text jaancho; galat ho toh null. */
     fun parse(raw: String): PluginSpec? {
-        if (raw.length > 64_000) return null
+        if (raw.length > 64_000 || jsonTooDeep(raw)) return null
         val json = try {
             JSONObject(raw)
         } catch (ignored: Throwable) {

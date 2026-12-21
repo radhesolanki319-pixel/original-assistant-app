@@ -26223,3 +26223,64 @@ jaanch.
 Jenna brain key/Google login, LAN door faisla, §426
 background-music + §470 file darwaza phone proof.
 'Sab chalta hai' proof se pehle nahi.
+
+## §485 Do-agent audit jaal 7 (2026-12-21 subah, 05:33 run)
+
+Android 4 + relay 3 jaal band, design/boli/persona achhuta:
+- **cleanForChat bache jodi-regex:** §480 jaal kuch
+  par tha; think/scratchpad/instruction/tool/
+  function/parameter/comment/CDATA/ref/script/
+  annotation/iframe pair-regex bina guard the —
+  hazaaron khule tag + bemel band tag par chaukor
+  CPU (naapa 8000 open = 3.7s, stream batch par
+  dohra). '<' 256 se zyada hon toh saare jodi-
+  regex chhutte hain, band-na-hua kataav waisa hi.
+- **LibraryFiles thumbnail race:** bounds/decode do
+  alag open the; beech me file badle toh sample
+  purani chhoti tasveer ka, decode nayi badi ka —
+  bina sampling OOM. Ek hi fd, rewind karke dono.
+  Video frame asal aakar bhi rotation copy se
+  pehle jaancha (metadata chhota, frame bada).
+- **JSON teh aur entry-point:** MCP server body,
+  plugin.json, Feed cache, WhatsApp webhook/
+  error, Discord batch/roles/get/retry, Slack
+  jawab, MuseDoor music/openApp body — parse se
+  pehle jsonTooDeep, bartav waisa hi.
+- **Relay sasta-chhoot tier-split:** waiting/taaza-
+  poll/command wali sasti chhoot kul bucket se
+  bilkul bahar thi — ek chaabi kai IP me baant
+  kar aggregate bina seema. Ab sasti chhoot ka
+  apna aggregate cap (6000/min, aam se alag);
+  asal sthapit (30-min itihaas/tombstone) bilkul
+  bahar waisa hi, sasta flood use band nahi
+  karega. Poll/ack/reply/lookup/door par lagu.
+- **Relay enforce scan:** cap bhare par saare 2048
+  kamro par cleanupRoom chalta tha; ab sirf
+  evict hue kamro par. Termux token upar seema
+  256 (pehle sirf >=32).
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1513
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§485 agle ek-saath build me jayenge.
+Bache jaal: buildChatExport spool/stream,
+SessionStore UI poora-content load (substr cap),
+Anthropic cache teen-block (persona-kram dekh
+kar), sthapit reserve per-IP hissa, command
+entry eviction, sthapit byte per-IP gate,
+Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof se
+pehle nahi.

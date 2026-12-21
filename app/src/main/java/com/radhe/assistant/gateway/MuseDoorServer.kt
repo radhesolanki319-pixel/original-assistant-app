@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -1350,6 +1352,7 @@ object MuseDoorServer {
         isCancelled: () -> Boolean = { false }
     ): DispatchResult {
         val action = try {
+            if (jsonTooDeep(body)) throw IllegalArgumentException()
             JSONObject(body).optString("action").trim().lowercase()
         } catch (ignored: Throwable) {
             ""
@@ -1436,6 +1439,7 @@ object MuseDoorServer {
         isCancelled: () -> Boolean = { false }
     ): JSONObject {
         val json = try {
+            if (jsonTooDeep(body)) throw IllegalArgumentException()
             JSONObject(body)
         } catch (ignored: Throwable) {
             JSONObject()
