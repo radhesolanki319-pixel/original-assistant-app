@@ -2455,6 +2455,15 @@ data class ProviderProfile(
 
 object ProviderProfiles {
     val all: List<ProviderProfile> = listOf(
+        // §502: user ki apni FreeLLMAPI sabse pehle —
+        // ek tap me pata+model bhar jayega, key user
+        // khud Settings me daalega (key app me bake
+        // nahi hoti, repo public hai).
+        ProviderProfile(
+            "FreeLLMAPI", ProviderKind.OPENAI_COMPAT,
+            "https://freellmapi-backup.onrender.com/v1",
+            "claude-sonnet-5.5"
+        ),
         ProviderProfile(
             "OpenRouter", ProviderKind.OPENAI_COMPAT,
             "https://openrouter.ai/api/v1", "openrouter/auto"

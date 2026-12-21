@@ -26918,3 +26918,23 @@ baad: call dabaa kar bolo -> jawab awaaz me; relay
 ring -> ghanti + screen, Uthao -> baat, Kaato ->
 band; tala par ghanti, wajah chhupi. 'Ho gaya'
 proof se pehle nahi.
+
+## §502 FreeLLMAPI Kiwi app me (2026-12-22 raat)
+User order: Kiwi app ko FreeLLMAPI se jodo taaki
+andar asal jawab aaye. Key app me BAKE NAHI ki —
+repo public hai, key bake matlab chaabi sab ke
+saamne; key user khud Settings me daalega.
+Jo juda: (1) Settings preset suchi me sabse pehle
+FreeLLMAPI (pata freellmapi-backup.onrender.com/v1,
+model claude-sonnet-5.5) ek tap me bhar jayega;
+(2) fresh install / kuch stored na ho toh tasveer
+ka default pata+model FreeLLMAPI wala, sirf key
+daalni bachi — stored provider/model/key kabhi
+override nahi, kuch save bhi nahi hota;
+(3) kataar me chautha raasta FreeLLMAPI, sirf tab
+jab user ne khud uska pata+key rakhi ho, teen-
+dimag ke peeche. Version 197/0.197.0, wahi mohar,
+chat/data bachega. Phone proof install ke baad:
+Settings me FreeLLMAPI preset + key, fir chat me
+asal jawab; bina key imaandar hint. 'Ho gaya'
+proof se pehle nahi.

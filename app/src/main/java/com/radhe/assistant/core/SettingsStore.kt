@@ -737,12 +737,49 @@ class SettingsStore(context: Context) {
                 videoModel = ""
             )
         }
+        // §502: FreeLLMAPI kataar ka chautha raasta —
+        // sirf tab jab user ne khud Settings me
+        // FreeLLMAPI ka pata aur key rakhi ho (key
+        // app me bake nahi hoti). Teen-dimag kataar
+        // ke peeche aata hai; pehla dimag khud
+        // FreeLLMAPI ho toh primary wahi hai, yeh
+        // dohra raasta kind-milan se kat jata hai.
+        fun freeLlmRoute(): ProviderSnapshot? {
+            val host = providerUrl.trim().lowercase()
+                .substringAfter("://")
+                .substringBefore('/').substringBefore(':')
+            if (host != "freellmapi-backup.onrender.com") {
+                return null
+            }
+            val keys = (listOf(storedKey) + storedBackupKeys)
+                .filter { it.isNotBlank() }.distinct()
+            if (keys.isEmpty()) return null
+            return ProviderSnapshot(
+                url = "https://freellmapi-backup" +
+                    ".onrender.com/v1",
+                model = mainModel.ifBlank {
+                    "claude-sonnet-5.5"
+                },
+                apiKey = keys.first(),
+                kind = ProviderKind.OPENAI_COMPAT,
+                backupKeys = keys.drop(1),
+                auxModel = aux.ifBlank {
+                    mainModel.ifBlank { "claude-sonnet-5.5" }
+                },
+                moaModels = emptyList(),
+                imageModel = "",
+                transcriptionModel = "",
+                videoModel = ""
+            )
+        }
         // Kataar ka pakka kram: pehla user ka chuna
         // dimag (neeche primary), phir bache hue jude
         // dimag Antigravity-login, ChatGPT, Gemini key
-        // ke kram me. Har dimag ek hi baar.
+        // ke kram me, aakhir me FreeLLMAPI (§502).
+        // Har dimag ek hi baar.
         val routesByKind = listOfNotNull(
-            googleRoute(), chatGptRoute(), geminiKeyRoute()
+            googleRoute(), chatGptRoute(), geminiKeyRoute(),
+            freeLlmRoute()
         )
         val fallbacks = routesByKind.filter { it.kind != kind }
         // Asal key khaali ho par backup key rakhi ho toh
@@ -823,6 +860,15 @@ class SettingsStore(context: Context) {
                     ".googleapis.com"
             kind == ProviderKind.CHATGPT_LOGIN ->
                 "https://api.openai.com/v1"
+            // §502 fresh default: kuch bhi stored nahi
+            // (pata/model/kind sab khaali) toh tasveer
+            // me FreeLLMAPI ka pata bharo — user ko
+            // sirf key daalni padegi. Stored chunav
+            // ho toh yeh kabhi nahi lagta, kuch save
+            // bhi nahi hota.
+            storedUrl.isBlank() && mainModel.isBlank() &&
+                providerKindId.isBlank() ->
+                "https://freellmapi-backup.onrender.com/v1"
             else -> storedUrl
         }
         // Login pehla dimag ho toh model bhi wahi
@@ -842,6 +888,10 @@ class SettingsStore(context: Context) {
             mainModel.isNotBlank() -> mainModel
             kind == ProviderKind.GEMINI ->
                 geminiModelOrDefault(mainModel)
+            // §502 fresh default model (upar wale pate
+            // ke saath ki jodi, sirf kuch stored na ho).
+            storedUrl.isBlank() && providerKindId.isBlank() ->
+                "claude-sonnet-5.5"
             else -> mainModel
         }
         // Model khaali ho toh chhota (aux) naam bhi
