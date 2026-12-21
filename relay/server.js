@@ -1979,7 +1979,16 @@ function readBody(req, limit, reserved, deadlineMs, kind,
   // kul reserve khaali pada rehta tha (§472 wala
   // hi jaal, byte bucket par band hua tha,
   // ginati cap par bacha tha).
+  // §486: reserve-band (24+) me sthapit per-IP
+  // hissa — pehle sthapit cap pehchan par tha
+  // (32) aur per-IP 11 tak, isliye 3 sthapit IP
+  // poora pool (ack ke aakhri 4 samet) bhar
+  // sakte the. Band me ek IP 5 se zyada reader
+  // nahi lega; asal Jenna ko 4 se kam chahiye,
+  // dusre IP ki bheed uske slot nahi khayegi.
   if (pendingReaders >= cap ||
+      (established && pendingReaders >= 24 &&
+        (pendingReadersByIp.get(ip) || 0) >= 5) ||
       (pendingReadersByIp.get(ip) || 0) >=
         (established
           ? MAX_BODY_READERS_PER_IP + 3
@@ -2001,7 +2010,14 @@ function readBody(req, limit, reserved, deadlineMs, kind,
          // Jenna ka jawab bhi 429 kar deta tha.
          (replyReaderBytesByIp.get(ip) || 0) +
            replyReserve >
-           (established ? 16_000_000
+           // §486: kul stock 24MB paar (reserve
+           // band) ho toh sthapit per-IP hissa
+           // 16MB se 8MB — 2 sthapit IP poora
+           // 32MB stock bhar asal jawab 429 kar
+           // dete the. Band ke bahar waisa hi.
+           (established
+             ? (replyReaderBytes > 24_000_000
+                 ? 8_000_000 : 16_000_000)
              : 8_000_000)))) {
     return Promise.reject(readerCapError());
   }
@@ -3175,6 +3191,30 @@ async function handleDoor(req, res, url) {
         ok: false, error: "Command store bhara hai, thodi der ruko.",
       });
     }
+    // §486: reserve-band (32768+) me creator-IP
+    // hissa — pehle 8192 wala reserve bina hisse
+    // ke tha, 128 sthapit kamre (64 entry har)
+    // use bhar asal Jenna ka command 24h tak
+    // 429 kar sakte the. Band me ek creator-IP
+    // 512 entry se zyada nahi; asal kamra 64 par
+    // bandha hai. Scan sirf band me chalta hai.
+    if (commandEntries >= COMMAND_MAX_ENTRIES) {
+      const myIp = room.creatorIp || "?";
+      let share = 0;
+      for (const r of rooms.values()) {
+        if ((r.creatorIp || "?") === myIp &&
+            r.commands) {
+          share += r.commands.size;
+          if (share >= 512) break;
+        }
+      }
+      if (share >= 512) {
+        cleanupRoom(room);
+        return sendJson(res, 429, {
+          ok: false, error: "Command store bhara hai, thodi der ruko.",
+        });
+      }
+    }
     room.commands.set(id, {
       hash: reqHash, state: "pending", code: 0,
       body: "", bodyBytes: 0,
@@ -3973,11 +4013,32 @@ function bridgeRoomEstablishedRoom(room, now) {
     now - room.lastMsgAt < 86_400_000);
 }
 // §443: sthapit chhoot per creator-IP bandhi —
-// us IP ke sabse purane (firstMsg kram) 8 kamre
-// hi sthapit manenge. Rank ek scan me, sort
-// nahi: yeh jaanch har bridge maang par rate
-// jaanch se pehle chalti hai, flood me bhi
-// sasti rehni chahiye.
+// us IP ke 8 kamre hi sthapit manenge. Rank ek
+// scan me, sort nahi: yeh jaanch har bridge
+// maang par rate jaanch se pehle chalti hai,
+// flood me bhi sasti rehni chahiye.
+// §486: kram pehle-aaya se itihaas par — sajha
+// CGNAT IP par padosi ke 8 kamre pehle sthapit
+// ho jayein toh baad me bana asal kamra rank
+// 9+ par hamesha bina-sthapit rehta tha (roz
+// ek message se lockout zinda). Ab zyada gine
+// message, phir lamba coverage, phir purana —
+// asal baat-cheet nakli 4-message kamro ko
+// peeche chhod degi (tombstone wala hi aakar).
+function bridgeRankAhead(other, room) {
+  const om = other.countedMsgs || 0;
+  const rm = room.countedMsgs || 0;
+  if (om !== rm) return om > rm;
+  const oc = (other.lastMsgAt || 0) -
+    (other.firstMsgAt || 0);
+  const rc = (room.lastMsgAt || 0) -
+    (room.firstMsgAt || 0);
+  if (oc !== rc) return oc > rc;
+  if (other.firstMsgAt !== room.firstMsgAt) {
+    return other.firstMsgAt < room.firstMsgAt;
+  }
+  return other.lastMsgAt < room.lastMsgAt;
+}
 function bridgeRoomEstablishedCapped(room, now) {
   if (!bridgeRoomEstablishedRoom(room, now)) {
     return false;
@@ -3991,11 +4052,9 @@ function bridgeRoomEstablishedCapped(room, now) {
     if (!bridgeRoomEstablishedRoom(other, now)) {
       continue;
     }
-    if (other.firstMsgAt < room.firstMsgAt ||
-        (other.firstMsgAt === room.firstMsgAt &&
-          (other.lastMsgAt < room.lastMsgAt ||
-            (other.lastMsgAt === room.lastMsgAt &&
-              !seenSelf)))) {
+    if (bridgeRankAhead(other, room) ||
+        (!bridgeRankAhead(room, other) &&
+          !seenSelf)) {
       rank++;
       if (rank >= BRIDGE_MAX_ESTABLISHED_PER_IP) {
         return false;
@@ -4021,7 +4080,11 @@ function bridgeEstablishedSet(now) {
   }
   const set = new Set();
   for (const list of byIp.values()) {
+    // §486: capped wala hi itihaas-kram.
     list.sort((a, b) =>
+      (b.countedMsgs || 0) - (a.countedMsgs || 0) ||
+      ((b.lastMsgAt || 0) - (b.firstMsgAt || 0)) -
+        ((a.lastMsgAt || 0) - (a.firstMsgAt || 0)) ||
       a.firstMsgAt - b.firstMsgAt ||
       a.lastMsgAt - b.lastMsgAt);
     for (const room of
@@ -4320,11 +4383,27 @@ function bridgeRoom(req, create) {
           if ((perIpCount.get(r.creatorIp || "?") || 0) < 4) {
             continue;
           }
+          // §486: itihaas wala kamra (2+ gine
+          // message) fair-share se bache — CGNAT
+          // ginati padosi ke kamro se >=4 ho jaye
+          // toh asal pehli-baar kamra sabse purana
+          // hone par victim ban jata tha.
+          if ((r.countedMsgs || 0) >= 2) continue;
           const allRead = r.msgs.every((m) =>
             m.seq <= (r.readUpTo[m.to] || 0));
           if (!allRead) continue;
-          if (!victim ||
-              r.lastTouch < victim[1].lastTouch) {
+          // §486: victim kram sabse bada creator-IP
+          // hissa pehle, phir sabse purana (baaki
+          // eviction wala hi niyam).
+          const share = perIpCount.get(
+            r.creatorIp || "?") || 0;
+          const vShare = victim
+            ? (perIpCount.get(
+                victim[1].creatorIp || "?") || 0)
+            : -1;
+          if (!victim || share > vShare ||
+              (share === vShare &&
+                r.lastTouch < victim[1].lastTouch)) {
             victim = [h, r];
           }
         }
@@ -6154,10 +6233,13 @@ server.on("upgrade", (req, socket, head) => {
           w.socket.removeListener(
             "data", w.socket._waitingData);
           w.socket._waitingData = null;
-          const buf = w.socket._waitingBuf;
-          w.socket._waitingBuf = null;
-          if (buf && buf.length) {
-            w.socket.unshift(buf);
+          const parts = w.socket._waitingParts;
+          w.socket._waitingParts = null;
+          w.socket._waitingBytes = 0;
+          if (parts && parts.length) {
+            w.socket.unshift(
+              parts.length === 1
+                ? parts[0] : Buffer.concat(parts));
           }
         }
         w.send101(); pair(socket, w.socket, false);
@@ -6234,14 +6316,20 @@ server.on("upgrade", (req, socket, head) => {
         // (64 socket x MBs). Idle wala 64KB cap
         // yaha bhi; asal SSH banner kuch byte ka
         // hota hai. Jama data pair par unshift.
-        socket._waitingBuf = Buffer.alloc(0);
+        // §486: tukde suchi me — har chunk par
+        // Buffer.concat chaukor tha (1-byte tukde
+        // 64KB tak ~2.1GB memcpy, idle par §452
+        // me band hua jaal yaha wapas aaya tha).
+        // Pair ke pal ek baar concat.
+        socket._waitingParts = [];
+        socket._waitingBytes = 0;
         socket._waitingData = (chunk) => {
-          if (socket._waitingBuf.length +
+          if (socket._waitingBytes +
               chunk.length > 65536) {
             socket.destroy(); return;
           }
-          socket._waitingBuf = Buffer.concat(
-            [socket._waitingBuf, chunk]);
+          socket._waitingBytes += chunk.length;
+          socket._waitingParts.push(chunk);
         };
         socket.on("data", socket._waitingData);
         // Half-open mari entry 25s timer tak cap

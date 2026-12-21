@@ -629,15 +629,51 @@ object JennaPersona {
         }
         raw = raw
             .replace(Regex("""(?is)<(think|thinking|reasoning)>.*$"""), "")
-        if ("[/thinking]" in lowerText ||
-            "[/reasoning]" in lowerText
+        // §486: [thinking] jodi-regex bina guard tha —
+        // hazaaron khule kinare + bemel/adhura band
+        // kinara = har khula ant tak scan (chaukor,
+        // stream ke har batch par dohra). Ab seedha
+        // rekheey scan: pehla khula, usi ka band,
+        // beech ka kata; band na mile toh aakhir tak
+        // kata (soch chat me kabhi nahi — guard
+        // chhodne par woh leak ho jati).
+        if ("[thinking]" in lowerText ||
+            "[reasoning]" in lowerText
         ) {
-            raw = raw.replace(
-                Regex(
-                    """(?is)\\[(thinking|reasoning)\\].*?\\[/\\1\\]"""
-                ),
-                ""
-            )
+            val sb = StringBuilder(raw.length)
+            var at = 0
+            while (at < raw.length) {
+                val tAt = raw.indexOf(
+                    "[thinking]", at, ignoreCase = true
+                )
+                val rAt = raw.indexOf(
+                    "[reasoning]", at, ignoreCase = true
+                )
+                val openAt = when {
+                    tAt < 0 -> rAt
+                    rAt < 0 -> tAt
+                    else -> minOf(tAt, rAt)
+                }
+                if (openAt < 0) {
+                    sb.append(raw, at, raw.length)
+                    break
+                }
+                val tag = if (openAt == tAt) {
+                    "thinking"
+                } else {
+                    "reasoning"
+                }
+                sb.append(raw, at, openAt)
+                val closeTag = "[/$tag]"
+                val closeAt = raw.indexOf(
+                    closeTag,
+                    openAt + tag.length + 2,
+                    ignoreCase = true
+                )
+                if (closeAt < 0) break
+                at = closeAt + closeTag.length
+            }
+            raw = sb.toString()
         }
         // Soch ke bache dabbe bhi wahi hain:
         // <scratchpad>/<analysis>/<internal> ke andar
@@ -1787,7 +1823,12 @@ object JennaPersona {
         )
         // Markdown link/tasveer kachcha na dikhe: naam ke
         // saath asal pata bacha rehta hai, bracket nahi
-        out = Regex("""!?\[([^\]]+)\]\((https?://[^)\s]+)\)""")
+        // §486: label/pata seema-band — "[a" hazaaron
+        // baar + band kinara na ho toh chaukor scan.
+        out = Regex(
+            """!?\[([^\]]{1,500})\]""" +
+                """\((https?://[^)\s]{1,2000})\)"""
+        )
             .replace(out) { m ->
                 val label = m.groupValues[1].trim()
                 val url = m.groupValues[2]
@@ -1801,12 +1842,18 @@ object JennaPersona {
         // bracket bankar reh jata tha
         // Hawala wali tasveer "![photo][1]" me aage ka
         // "!" akela reh jata tha — naam bache, nishaan nahi
-        out = out.replace(Regex("""!\[([^\]]+)\]\[[^\]]*\]"""), "$1")
+        out = out.replace(
+            Regex("""!\[([^\]]{1,500})\]\[[^\]]{0,500}\]"""),
+            "$1"
+        )
         out = out.replace(
                 Regex("""(?m)^\s*\[\^[^\]]{1,20}\]:.*$"""), ""
             )
             .replace(Regex("""\[\^[^\]]{1,20}\]"""), "")
-            .replace(Regex("""\[([^\]]+)\]\[[^\]]{1,30}\]"""), "$1")
+            .replace(
+                Regex("""\[([^\]]{1,500})\]\[[^\]]{1,30}\]"""),
+                "$1"
+            )
             .replace(
                 Regex("""(?m)^\s*\[\d{1,3}\]:\s*\S+\s*$"""), ""
             )
@@ -1869,13 +1916,22 @@ object JennaPersona {
         // dikhe: [b]baat[/b] saada baat bane, [url] wala
         // naam + pata, [img] wala dabba pura kata,
         // [quote]/[code]/[color] ke kinare hatein baat bache
+        // §486: [img]/[url] andar ka hissa seema-band
+        // (pata/naam hi hota hai) — hazaaron khule
+        // kinare + band na ho toh chaukor scan tha.
         out = out.replace(
-            Regex("""(?is)\[img\].*?\[/img\]"""), ""
+            Regex("""(?is)\[img\][^\[]{0,2000}?\[/img\]"""), ""
         ).replace(
-            Regex("""(?is)\[url=(https?://[^\]]+)\](.*?)\[/url\]"""),
+            Regex(
+                """(?is)\[url=(https?://[^\]]{1,2000})\]""" +
+                    """(.{0,500}?)\[/url\]"""
+            ),
             "$2 ($1)"
         ).replace(
-            Regex("""(?is)\[url\](https?://[^\[]+)\[/url\]"""), "$1"
+            Regex(
+                """(?is)\[url\](https?://[^\[\s]{1,2000})""" +
+                    """\[/url\]"""
+            ), "$1"
         ).replace(
             Regex(
                 """(?i)\[/?(?:b|i|u|s|quote|code|list|center|""" +

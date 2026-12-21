@@ -26284,3 +26284,70 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §486 Do-agent audit jaal 8 (2026-12-21 subah, 06:03 run)
+
+Android 4 + relay 4 jaal band, design/boli/persona achhuta:
+- **SecretGuard scrub chaukor:** userinfo scheme
+  bina-seema tha — lamba bina-jagah token har
+  bindu se backtrack (naapa 20k = 1.9s), cookie
+  "=" se pehle wala hissa bhi bina-seema. Scheme
+  32, cookie-naam 128 seema-band; asal roop
+  (postgres://, Cookie: session=) jaanch pass.
+- **cleanForChat bracket parivar:** [thinking]
+  jodi-regex bina guard tha — hazaaron khule +
+  bemel band = chaukor, stream batch par dohra.
+  Ab rekheey scan (band na mile toh aakhir tak
+  kata, soch leak nahi); markdown/ref link label
+  500/pata 2000, [img]/[url] andar seema-band.
+- **Anthropic cache mood-kaat:** poora system ek
+  cached dabba tha — mood-flip par ~21k persona
+  samet cache-write premium dobara. Mood kinare
+  par kaat: sthir hissa cached, baaki bina cache,
+  kram/shabd hu-ba-hu; kinara na mile toh purana.
+- **backupsDir sweep:** §484 orphan sweep
+  listFiles se poora folder RAM me laati thi.
+  Streaming + 20k scan seema (§462 wala aakar).
+- **Relay reserve-band hisse:** sthapit reader
+  cap pehchan par (32) + per-IP 11 tha — 3
+  sthapit IP poora pool (ack ke aakhri 4 samet)
+  bhar sakte the. Band (24+) me per-IP 5;
+  reply stock band (24MB+) me sthapit per-IP
+  16MB se 8MB; command reserve-band (32768+)
+  me creator-IP 512 entry seema (asal 64).
+- **Bridge rank itihaas par:** per-IP sthapit
+  kram pehle-aaya tha — CGNAT padosi ke 8 kamre
+  pehle hon toh asal kamra hamesha rank 9+
+  (lockout). Ab gine message/coverage/purana;
+  fair-share victim bada-hissa pehle + 2+ gine
+  message wala kamra bacha.
+- **Termux waiting concat:** har chunk par
+  Buffer.concat chaukor tha (1-byte tukde 64KB
+  tak ~2.1GB memcpy). Tukde suchi, pair par ek
+  concat.
+
+Jaanch: saari 108 Kotlin file standalone
+kotlinc 1.9.20 (JDK 21, android-34,
+.compile-jars + ListenableFuture stub, -Xmx3g)
+exit 0, 1516 class, sirf purani warning. Relay
+node --check saaf; smoke healthz 200. Regex
+timing/roop test pass. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§486 agle ek-saath build me jayenge.
+Bache jaal: buildChatExport spool/stream,
+SessionStore UI substr cap (cap-mulya faisla),
+sthapit byte pehchan-bucket (CGNAT), command
+entry eviction, sthapit aggregate bucket,
+Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore
+tracked, ambiguous-POST, share-draft, same-URL
+DOM pin), widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof se
+pehle nahi.

@@ -556,17 +556,30 @@ object SmartMemoryBackup {
         // orphan saaf karo (build taale ke andar
         // hai, dusra build chal nahi raha hoga).
         try {
-            backupsDir.listFiles()?.forEach { f ->
-                // Sirf uniqueTmp wale naam (.tmp /
-                // -N.tmp) — .enrich.tmp dusre taale
-                // ke neeche chal raha ho sakta hai.
-                if (Regex(
-                        "jenna-drive-backup\\.zip" +
-                            "(-\\d+)?\\.tmp"
-                    ).matches(f.name) &&
-                    !StoreGuard.isSymlink(f)
-                ) {
-                    f.delete()
+            // §486: listFiles poora folder RAM me
+            // laata tha — backups folder lakhon
+            // fileon se bhara ho toh har snapshot par
+            // wahi chaudi-directory jaal (§462 wala).
+            // Streaming + scan seema; seema paar ka
+            // orphan agli run me jaancha jayega.
+            var scanned = 0
+            java.nio.file.Files.newDirectoryStream(
+                backupsDir.toPath()
+            ).use { entries ->
+                for (entry in entries) {
+                    if (++scanned > 20_000) break
+                    val f = entry.toFile()
+                    // Sirf uniqueTmp wale naam (.tmp /
+                    // -N.tmp) — .enrich.tmp dusre taale
+                    // ke neeche chal raha ho sakta hai.
+                    if (Regex(
+                            "jenna-drive-backup\\.zip" +
+                                "(-\\d+)?\\.tmp"
+                        ).matches(f.name) &&
+                        !StoreGuard.isSymlink(f)
+                    ) {
+                        f.delete()
+                    }
                 }
             }
         } catch (ignored: Throwable) {}

@@ -161,8 +161,16 @@ object SecretGuard {
         )
         // Cookie header ka mulya (session=...; ...) —
         // naam-wala jaal use pakadta hi nahi tha.
+        // §486: "=" se pehle wala hissa seema-band —
+        // ek kataar me hazaaron "cookie:" aur "=" na
+        // ho toh har koshish kataar-ant tak backtrack
+        // karti thi (chaukor CPU, scrub har save par).
+        // Asal cookie naam isse kahin chhota hota hai.
         s = s.replace(
-            Regex("(?i)(cookie\\s*[:=]\\s*)[^\\r\\n]*=[^\\r\\n]*"),
+            Regex(
+                "(?i)(cookie\\s*[:=]\\s*)" +
+                    "[^\\r\\n=]{0,128}=[^\\r\\n]*"
+            ),
             "$1***"
         )
         // Quote me band mulya me jagah ho sakti hai
@@ -245,9 +253,15 @@ object SecretGuard {
         // Authority pehle / ? # par khatam hoti hai.
         // Har scheme ka userinfo: postgres://user:pass@
         // aur redis://:pass@ pehle bach jate the.
+        // §486: scheme seema-band — bina-seema wala
+        // hissa lambe bina-jagah token (base64/log)
+        // ke har bindu se ant tak backtrack karta tha
+        // (naapa 20k token = 1.9s, chaukor). Asal
+        // scheme 32 akshar se lamba hota hi nahi.
         s = s.replace(
             Regex(
-                "(?i)([a-z][a-z0-9+.-]*://)[^/\\s?#]+@"
+                "(?i)([a-z][a-z0-9+.-]{0,31}://)" +
+                    "[^/\\s?#]+@"
             ), "$1***@"
         )
         // Bina-quote password kai shabd ka ho sakta hai

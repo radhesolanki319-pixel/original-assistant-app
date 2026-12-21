@@ -1773,12 +1773,44 @@ class AnthropicClient : ModelClient {
                 // Prompt caching: system hissa har round waisa hi
                 // jata hai, isliye use cache me rakho — agle rounds
                 // saste aur tez padte hain.
+                // §486: mood kinare par kaato — mood har
+                // jawab ke tag se badal sakta hai, aur
+                // poora system ek cached dabba ho toh ek
+                // mood-flip par ~21k akshar ki persona
+                // samet sab par dobara cache-write
+                // premium lagta tha. Pehla (sthir) hissa
+                // cached, mood ke baad wala bina cache;
+                // kram/shabd hu-ba-hu. Kinara na mile
+                // (subagent/isolated) toh purana ek dabba.
+                val moodAt = systemText.indexOf(
+                    "\n\nTumhara abhi ka mood:"
+                )
                 putJsonArray("system") {
-                    addJsonObject {
-                        put("type", "text")
-                        put("text", systemText)
-                        putJsonObject("cache_control") {
-                            put("type", "ephemeral")
+                    if (moodAt > 0) {
+                        addJsonObject {
+                            put("type", "text")
+                            put(
+                                "text",
+                                systemText.substring(0, moodAt)
+                            )
+                            putJsonObject("cache_control") {
+                                put("type", "ephemeral")
+                            }
+                        }
+                        addJsonObject {
+                            put("type", "text")
+                            put(
+                                "text",
+                                systemText.substring(moodAt)
+                            )
+                        }
+                    } else {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", systemText)
+                            putJsonObject("cache_control") {
+                                put("type", "ephemeral")
+                            }
                         }
                     }
                 }
