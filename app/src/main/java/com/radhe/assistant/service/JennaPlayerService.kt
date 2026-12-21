@@ -426,6 +426,11 @@ class JennaPlayerService : Service() {
         startId: Int
     ): Int {
         instance = this
+        // startForegroundService se aaye hon toh pehle
+        // foreground dikhana lazmi hai, warna system
+        // app band kar sakta hai — stop par bhi pehle
+        // dikha kar fir hatao.
+        showForeground()
         when (intent?.action) {
             ACTION_PAUSE -> JennaPlayer.pause()
             ACTION_PLAY -> JennaPlayer.play(this)
@@ -438,7 +443,7 @@ class JennaPlayerService : Service() {
                 return START_NOT_STICKY
             }
         }
-        showForeground()
+        refreshNotification()
         return START_STICKY
     }
 
@@ -524,11 +529,17 @@ class JennaPlayerService : Service() {
             val intent = Intent(
                 context, JennaPlayerService::class.java
             ).setAction(action)
-            return PendingIntent.getService(
-                context, code, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_IMMUTABLE
-            )
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+            return if (Build.VERSION.SDK_INT >= 26) {
+                PendingIntent.getForegroundService(
+                    context, code, intent, flags
+                )
+            } else {
+                PendingIntent.getService(
+                    context, code, intent, flags
+                )
+            }
         }
 
         private fun buildNotification(

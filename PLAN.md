@@ -26677,3 +26677,14 @@ ke baad: play_named "sunflower" — screen khule bina
 Sunflower baje (Lark se ya saaf bol kar Jenna se),
 fir pause/next/now_playing peeche se. 'Ho gaya' proof
 se pehle nahi.
+
+## §495 Player service chhota fix (2026-12-21)
+§494 jaanch me do kami mili phone test se pehle:
+(1) notification ke button PendingIntent.getService
+se the — background se service shuru karne ka sahi
+raasta getForegroundService hai. (2) stop action par
+startForeground bulaye bina rukna system ko app band
+karne ka mauka deta tha — ab pehle foreground dikhta
+hai, fir action. Version 193/0.193.0, mohar wahi,
+design/boli achhuta. Phone proof v192 wala hi:
+play_named "sunflower" screen khule bina baje.
