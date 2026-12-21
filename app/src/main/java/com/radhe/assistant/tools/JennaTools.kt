@@ -6,6 +6,8 @@
 
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import android.util.Base64
 import com.radhe.assistant.core.BoundedRead
@@ -462,6 +464,10 @@ class JennaTools(context: Context) {
             expectedId: String
         ): String {
             return try {
+                // §488: teh jaanch parse se pehle (§479).
+                if (jsonTooDeep(raw)) {
+                    return "Bridge natija padha nahi gaya."
+                }
                 val obj = json.parseToJsonElement(raw).jsonObject
                 val encoded = obj["content"]?.jsonPrimitive
                     ?.contentOrNull.orEmpty()
@@ -470,6 +476,9 @@ class JennaTools(context: Context) {
                     Base64.decode(encoded, Base64.DEFAULT),
                     Charsets.UTF_8
                 )
+                if (jsonTooDeep(decoded)) {
+                    return "Bridge natija padha nahi gaya."
+                }
                 val result = json.parseToJsonElement(decoded).jsonObject
                 // Result par dastakhat nahi hota (protocol
                 // aisa hi hai) — isliye andar ka id/kind
@@ -764,6 +773,13 @@ class JennaTools(context: Context) {
             rawTruncated: Boolean
         ): String {
             val text = try {
+                // §488: teh jaanch parse se pehle (§479);
+                // gehri teh par kachcha text wala raasta.
+                if (jsonTooDeep(raw)) {
+                    throw IllegalStateException(
+                        "cloud JSON teh hadd se zyada"
+                    )
+                }
                 val obj: JsonObject =
                     json.parseToJsonElement(raw).jsonObject
                 listOf("output", "stdout", "result", "text")

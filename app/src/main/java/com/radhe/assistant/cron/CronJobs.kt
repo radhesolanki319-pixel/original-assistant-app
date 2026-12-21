@@ -1,5 +1,7 @@
 package com.radhe.assistant.cron
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.StoreGuard
@@ -164,7 +166,15 @@ class CronStore(context: Context) {
         } else if (!file.exists()) {
             emptyList()
         } else {
-            val array = JSONArray(BoundedRead.fileText(file, 4_000_000))
+            // §488: teh jaanch parse se pehle (§479).
+            val cronText =
+                BoundedRead.fileText(file, 4_000_000)
+            if (jsonTooDeep(cronText)) {
+                throw IllegalStateException(
+                    "cron JSON teh hadd se zyada"
+                )
+            }
+            val array = JSONArray(cronText)
             // Seema se zyada kaam ya hadd se lamba
             // prompt/title/id (crafted restore) chup-
             // chaap kat-ta/girta tha aur pehla badlav

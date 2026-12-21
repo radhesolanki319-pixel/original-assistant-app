@@ -1,5 +1,7 @@
 package com.radhe.assistant.kanban
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
@@ -99,9 +101,18 @@ object KanbanStore {
         } else {
             // Seema-band scan + field (restore/haath se bani badi
             // file ke liye); seema wahi jo add()/save() lagate hain.
-            val root = json.parseToJsonElement(
+            // §488: teh jaanch parse se pehle — 4MB me
+            // ~20 lakh teh StackOverflow de sakti thi,
+            // catch(Throwable) par bharosa nahi (§479).
+            val storeText =
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray
+            if (jsonTooDeep(storeText)) {
+                throw IllegalStateException(
+                    "store JSON teh hadd se zyada"
+                )
+            }
+            val root =
+                json.parseToJsonElement(storeText).jsonArray
             // §445: field seema-paar ho toh kata title/
             // note pehchan badal kar load nahi hoga —
             // file kharab hai (cron/goals wala tareeka):

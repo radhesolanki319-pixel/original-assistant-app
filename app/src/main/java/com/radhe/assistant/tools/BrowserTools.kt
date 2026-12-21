@@ -272,12 +272,18 @@ object BrowserBridge {
 
     /** Page ka naam — load pura hone ka saboot nahi hai. */
     fun noteTitle(title: String) {
-        currentTitle = title
+        // §488: title page ke haath me hai — lakhon
+        // akshar ka title yaad me rakha rehta tha.
+        // describe() ki khidki (200+1024) jitna hi
+        // rakho; kataav ghuste hi, bojh pehle nahi.
+        currentTitle = com.radhe.assistant.core
+            .BoundedRead.takeSafe(title, 200 + 1024)
     }
 
     fun onPageFinished(url: String, title: String) {
         currentUrl = url
-        currentTitle = title
+        currentTitle = com.radhe.assistant.core
+            .BoundedRead.takeSafe(title, 200 + 1024)
         // Sirf wahi load-puri waiter pura karegi jiska
         // page hamare navigation ke baad shuru hua tha.
         // Purane page ki der wali load-puri waiter ko

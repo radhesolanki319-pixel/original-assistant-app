@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
@@ -117,7 +119,15 @@ private class TodoStore(context: Context) {
             if (StoreGuard.isSymlink(file)) {
                 null
             } else if (file.isFile) {
-                JSONArray(BoundedRead.fileText(file, 4_000_000))
+                // §488: teh jaanch parse se pehle (§479).
+                val todoText =
+                    BoundedRead.fileText(file, 4_000_000)
+                if (jsonTooDeep(todoText)) {
+                    throw IllegalStateException(
+                        "todo JSON teh hadd se zyada"
+                    )
+                }
+                JSONArray(todoText)
             } else {
                 JSONArray()
             }

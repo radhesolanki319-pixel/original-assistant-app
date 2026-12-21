@@ -1,5 +1,7 @@
 package com.radhe.assistant.core
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,7 +76,14 @@ object NewsStore {
         } else if (!f.exists()) {
             emptyList()
         } else {
-            val arr = JSONArray(BoundedRead.fileText(f, 500_000))
+            // §488: teh jaanch parse se pehle (§479).
+            val newsText = BoundedRead.fileText(f, 500_000)
+            if (jsonTooDeep(newsText)) {
+                throw IllegalStateException(
+                    "news JSON teh hadd se zyada"
+                )
+            }
+            val arr = JSONArray(newsText)
             // §401: file-kram ke pehle 50 hi padhne se
             // 51vi ke baad wali nayi khabar bhi pehle
             // badlav par chup-chaap mit jati thi. File

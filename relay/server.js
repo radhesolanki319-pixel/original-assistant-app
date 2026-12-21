@@ -3175,8 +3175,18 @@ async function handleDoor(req, res, url) {
   // headroom (CGNAT sajha IP, upar wala jaal).
   const waitingIpCap = doorEstablished
     ? MAX_WAITING_PER_IP + 2 : MAX_WAITING_PER_IP;
+  // §488: reserve band (48+) me per-IP hissa 2 —
+  // sthapit farm 8 IP x 8 waiting se poora 64 bhar
+  // kar asal Muse maang hamesha 429 khilata tha
+  // (refresh ~2/min/IP, shedding threshold se
+  // neeche). Band me mine>=2 wala naya nahi ghusega,
+  // pool ek WAIT_MS me 64 se neeche utrega; asal
+  // (0-1 waiting) reserve me hamesha ghusega.
+  const reserveBandMine = MAX_WAITING_TOTAL - 16;
   if (pre.total >= waitingTotalCap(room) ||
       pre.mine >= waitingIpCap ||
+      (pre.total >= reserveBandMine &&
+        pre.mine >= 2) ||
       (!roomPolled(room) && !doorEstablished &&
         pre.unpolled >= MAX_WAITING_UNPOLLED)) {
     cleanupRoom(room);
@@ -3347,6 +3357,8 @@ async function handleDoor(req, res, url) {
   if (room.waiting.size >= MAX_WAITING ||
       post.total >= waitingTotalCap(room) ||
       post.mine >= waitingIpCap ||
+      (post.total >= reserveBandMine &&
+        post.mine >= 2) ||
       (!roomPolled(room) && !doorEstablished &&
         post.unpolled >= MAX_WAITING_UNPOLLED)) {
     // Kaam kataar me gaya hi nahi — abhi banaya
@@ -6456,6 +6468,15 @@ server.on("upgrade", (req, socket, head) => {
           }
           socket._waitingBytes += chunk.length;
           socket._waitingParts.push(chunk);
+          // §488: byte cap tha, tukde-ginati cap
+          // nahi — 1-byte tukdo me 64KB = 65536
+          // Buffer object (~7MB heap/socket, 56
+          // socket ~386MB). Idle parser wala hi
+          // compaction; pair par concat waisa hi.
+          if (socket._waitingParts.length >= 1024) {
+            socket._waitingParts =
+              [Buffer.concat(socket._waitingParts)];
+          }
         };
         socket.on("data", socket._waitingData);
         // Half-open mari entry 25s timer tak cap

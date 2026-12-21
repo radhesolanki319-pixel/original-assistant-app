@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
@@ -97,9 +99,18 @@ object LearningStore {
             // purani seekhon ko seema se bahar dhakel
             // dete the aur woh chup-chaap gayab ho jati
             // thi (kanban/goals wala hi jaal).
-            val root = json.parseToJsonElement(
+            // §488: teh jaanch parse se pehle — 4MB me
+            // ~20 lakh teh StackOverflow de sakti thi,
+            // catch(Throwable) par bharosa nahi (§479).
+            val storeText =
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray
+            if (jsonTooDeep(storeText)) {
+                throw IllegalStateException(
+                    "store JSON teh hadd se zyada"
+                )
+            }
+            val root =
+                json.parseToJsonElement(storeText).jsonArray
             // §445: field seema-paar ho toh kata vishay/
             // seekh pehchan badal kar load nahi hogi —
             // file kharab hai (cron/goals wala tareeka):

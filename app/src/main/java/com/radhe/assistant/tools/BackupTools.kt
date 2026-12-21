@@ -1,5 +1,7 @@
 package com.radhe.assistant.tools
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.CrashRecorder
@@ -1278,9 +1280,16 @@ private fun stagedStrictArray(file: File): JsonArray? = try {
     if (!file.isFile || file.length() > 4_000_000L) {
         null
     } else {
-        Json.parseToJsonElement(
+        // §488: jaanch khud jaal na bane — teh
+        // jaanch parse se pehle (§479).
+        val stagedText =
             BoundedRead.fileText(file, 4_000_000)
-        ) as? JsonArray
+        if (jsonTooDeep(stagedText)) {
+            null
+        } else {
+            Json.parseToJsonElement(stagedText)
+                as? JsonArray
+        }
     }
 } catch (ignored: Throwable) {
     null
@@ -1291,9 +1300,14 @@ private fun stagedOrgArray(file: File): org.json.JSONArray? =
         if (!file.isFile || file.length() > 4_000_000L) {
             null
         } else {
-            org.json.JSONArray(
+            // §488: teh jaanch parse se pehle (§479).
+            val stagedText =
                 BoundedRead.fileText(file, 4_000_000)
-            )
+            if (jsonTooDeep(stagedText)) {
+                null
+            } else {
+                org.json.JSONArray(stagedText)
+            }
         }
     } catch (ignored: Throwable) {
         null

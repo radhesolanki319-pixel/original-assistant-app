@@ -1,5 +1,7 @@
 package com.radhe.assistant.goals
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import com.radhe.assistant.core.AtomicWrite
 import com.radhe.assistant.core.BoundedRead
 import com.radhe.assistant.core.PromptFence
@@ -114,9 +116,18 @@ object GoalStore {
             // Seema-band scan + field: restore/haath se bani badi
             // file hazaaron goal ya MB-lamba title memory/prompt
             // me nahi ghusayegi. Seema wahi jo add() lagata hai.
-            val root = json.parseToJsonElement(
+            // §488: teh jaanch parse se pehle — 4MB me
+            // ~20 lakh teh StackOverflow de sakti thi,
+            // catch(Throwable) par bharosa nahi (§479).
+            val storeText =
                 BoundedRead.fileText(f, 4_000_000)
-            ).jsonArray
+            if (jsonTooDeep(storeText)) {
+                throw IllegalStateException(
+                    "store JSON teh hadd se zyada"
+                )
+            }
+            val root =
+                json.parseToJsonElement(storeText).jsonArray
             // §445: field seema-paar ho toh kata title/
             // detail/note pehchan badal kar load nahi
             // hoga — file kharab hai (cron wala

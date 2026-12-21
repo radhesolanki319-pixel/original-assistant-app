@@ -26410,3 +26410,62 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §488 Do-agent audit jaal 4 (2026-12-21 subah, 07:03 run)
+
+Android 2 + relay 2 jaal band, design/boli/persona achhuta:
+- **Store/restore JSON teh jaanch:** goals/kanban/
+  learning/cron/news/todo store aur BackupTools
+  staged jaanch + JennaTools bridge/cloud natije
+  par size seema thi, teh seema nahi — 4MB file me
+  ~20 lakh teh StackOverflow de sakti thi aur
+  jaanch hi jaal ban jati thi (crafted restore).
+  Ab har site parse se pehle jsonTooDeep (512,
+  §479 wala); kharab-file raasta (null/quarantine
+  + bell) waisa hi.
+- **Browser title/url kataav ghuste hi:** page ka
+  lakhon-akshar title yaad me rakha rehta tha aur
+  main thread par patti me nakal+measure hota
+  tha; kataav sirf describe() me tha. Ab
+  noteTitle/onPageFinished 200+1024 khidki,
+  patti me title 200 / url 300 kata; currentUrl
+  (host jaanch) achhuta, dikhne wala roop waisa
+  hi (ellipsize pehle bhi kaat-ti thi).
+- **Relay waiting reserve-band hissa:** sthapit
+  farm 8 IP x 8 waiting se poora 64 bhar kar asal
+  Muse maang hamesha 429 khilata tha (refresh
+  ~2/min/IP, shedding threshold se neeche). Band
+  (48+) me per-IP mine>=2 par naya waiting mana
+  (pre+post dono jaanch); pool ek WAIT_MS me
+  neeche utrega, asal (0-1 waiting) reserve me
+  hamesha ghusega.
+- **Termux waiting tukde compaction:** byte cap
+  64KB tha, tukde-ginati cap nahi — 1-byte tukdo
+  me 65536 Buffer object (~7MB heap/socket, 56
+  socket ~386MB). Idle parser wala 1024-par
+  compaction; pair par concat waisa hi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1516
+class, sirf purani warning. Relay node --check
+saaf; smoke healthz 200. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§488 agle ek-saath build me jayenge.
+Bache jaal: buildChatExport spool/stream (bada
+kadam, alag run), SessionStore UI substr cap
+(cap-mulya + two-tier refetch), own-row light
+query, sthapit byte pehchan-bucket (CGNAT,
+threading bada), Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label (phone
+proof), update checker versionCode (workflow web
+UI), Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof se
+pehle nahi.

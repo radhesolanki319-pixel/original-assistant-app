@@ -195,9 +195,23 @@ class BrowserActivity : Activity() {
                             } catch (ignored: Throwable) {
                                 ""
                             }
+                            // §488: patti ke liye title/url
+                            // kata hua — bada title main
+                            // thread par nakal+measure
+                            // karata tha, dikhta ellipsize
+                            // se kata hi tha. currentUrl
+                            // (host jaanch) achhuta hai.
                             addressView.text = listOf(
-                                host.ifBlank { url },
-                                title ?: ""
+                                host.ifBlank {
+                                    com.radhe.assistant.core
+                                        .BoundedRead.takeSafe(
+                                            url, 300
+                                        )
+                                },
+                                com.radhe.assistant.core
+                                    .BoundedRead.takeSafe(
+                                        title ?: "", 200
+                                    )
                             ).filter { it.isNotBlank() }
                                 .joinToString(" — ")
                             // Naam load pura hone se pehle bhi aa
@@ -415,7 +429,11 @@ class BrowserActivity : Activity() {
                             ) {
                                 BrowserBridge.clearApprovedHost()
                             }
-                            addressView.text = url ?: ""
+                            addressView.text =
+                                com.radhe.assistant.core
+                                    .BoundedRead.takeSafe(
+                                        url ?: "", 300
+                                    )
                             BrowserBridge.onPageStarted(url ?: "")
                         } catch (ignored: Throwable) {
                         }
