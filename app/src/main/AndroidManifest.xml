@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Screen vision: user system consent dabbe me haan de tabhi -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- §494 Jenna apna peeche wala player fallback:
+         Lark session cold me peeche se na jage toh
+         mili file Jenna khud background me bajaye -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- set_alarm/set_timer tool: ghadi app ko alarm dene ke liye -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- §470 user order: Kiwi Jenna se phone ki sab
@@ -267,6 +272,13 @@
             android:name=".service.ScreenVisionService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- §494 Jenna player fallback: screen kuch
+             nahi khulta, sirf notification + session -->
+        <service
+            android:name=".service.JennaPlayerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Shizuku binder yahi se milta hai; Shizuku na ho
              toh yeh chup-chaap pada rehta hai, app nahi rukta. -->

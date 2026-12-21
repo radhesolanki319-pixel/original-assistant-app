@@ -3,6 +3,8 @@ package com.radhe.assistant.tools
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.browse.MediaBrowser
@@ -20,6 +22,7 @@ import android.provider.MediaStore
 import android.view.KeyEvent
 import com.radhe.assistant.accessibility.ScreenControlService
 import com.radhe.assistant.core.PromptFence
+import com.radhe.assistant.service.JennaPlayer
 import com.radhe.assistant.service.MusicListenerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -118,6 +121,17 @@ import kotlin.coroutines.resume
  * Bajne ka proof wahi sakht niyam: STATE_PLAYING
  * + asal naam, aur naam manga hue se match bhi
  * kare, tabhi safalta.
+ *
+ * §494 phone proof (2026-12-21 v191): Sunflower ki
+ * asal file mil gayi (MediaStore 987, Lark folder
+ * 1189, anumati mili), par Lark session cold haalat
+ * me peeche se jaga hi nahi. Ab jagane me bind +
+ * media-button broadcast bhi hai, aur fir bhi session
+ * na mile ya Lark file na chalaye toh Jenna ka apna
+ * peeche wala player fallback bajata hai (media
+ * session sahit, screen bilkul nahi khulta). Lark
+ * mile toh Lark hi pehle; fallback par jawab me saaf
+ * bola jata hai gaana Jenna baja rahi hai, Lark nahi.
  */
 class MusicControlTool(
     private val context: Context,
@@ -698,6 +712,7 @@ class MusicControlTool(
 
     private fun appLabel(packageName: String): String {
         if (packageName == LARK_PACKAGE) return "Lark Player"
+        if (packageName == context.packageName) return "Jenna"
         return try {
             val info = context.packageManager
                 .getApplicationInfo(packageName, 0)
@@ -867,6 +882,16 @@ class MusicControlTool(
                 "Thodi der baad phir poochho, ya " +
                 "Settings me Jenna ki notification " +
                 "anumati band karke phir chalu karo."
+        }
+        // §494 Jenna fallback baj raha ho aur Lark na
+        // baj raha ho toh wahi sach saaf bolo.
+        if (JennaPlayer.isPlaying &&
+            sessions().none {
+                it.packageName == LARK_PACKAGE &&
+                    isPlaying(it)
+            }
+        ) {
+            return describeJenna()
         }
         // Session hi nahi toh bajne ka daawa kabhi nahi,
         // chahe phone par koi aur awaaz chal rahi ho.
@@ -1159,6 +1184,30 @@ class MusicControlTool(
         // yaad karo — Lark saamne lana pade toh gaana
         // bajte hi wapas yahin bhej denge.
         capturePreviousApp()
+        // §494 Jenna fallback baj/load ho toh pause/
+        // next/previous/play wahi se chalega, jab tak
+        // Lark khud na baj raha ho (Lark pehle wala
+        // niyam waisa hi hai).
+        if (JennaPlayer.isLoaded) {
+            val larkNow = larkSession()
+            val larkAudible = larkNow?.let {
+                isAudibleState(it)
+            } ?: false
+            val ownRoute = when {
+                JennaPlayer.isPlaying && !larkAudible ->
+                    true
+                !JennaPlayer.isPlaying &&
+                    action in setOf(
+                        "play", "toggle", "next", "previous"
+                    ) &&
+                    (larkNow == null ||
+                        !sessionLoaded(larkNow)) -> true
+                else -> false
+            }
+            if (ownRoute) {
+                return withRestore(ownControl(action))
+            }
+        }
         val controller = pickFor(action, sessions())
         val wasPlaying = controller?.let {
             isAudibleState(it)
@@ -1580,7 +1629,108 @@ class MusicControlTool(
                 larkSession()?.let { return it }
             }
         }
+        // §494 aur peeche wale raaste: Lark ki media
+        // service ko bind karna (exported ho toh process
+        // uth jata hai, screen nahi khulta) aur uske
+        // media-button receiver ko seedha broadcast.
+        // Activity/chooser wala kadam yahan bhi nahi.
+        if (fireAllowed(3_600L)) {
+            bindLarkMediaServices()
+            broadcastMediaButtonToLark()
+            repeat(8) {
+                delay(minOf(400L, maxOf(0L, remainingMs())))
+                larkSession()?.let { return it }
+            }
+        }
+        if (fireAllowed(4_000L)) {
+            connectBrowser()?.let { return it }
+        }
         return larkSession()
+    }
+
+    /** Lark media service bind karo, judai pakad kar
+     *  rakho taaki session zinda rahe. */
+    private fun bindLarkMediaServices() {
+        for (component in larkMediaServices()) {
+            try {
+                val intent = Intent().setComponent(component)
+                val connection = object : ServiceConnection {
+                    override fun onServiceConnected(
+                        name: ComponentName?,
+                        service: IBinder?
+                    ) {
+                    }
+
+                    override fun onServiceDisconnected(
+                        name: ComponentName?
+                    ) {
+                    }
+                }
+                val bound = context.bindService(
+                    intent, connection,
+                    Context.BIND_AUTO_CREATE
+                )
+                if (bound) {
+                    firedSideEffect = true
+                    synchronized(BROWSER_LOCK) {
+                        heldConnections += connection
+                    }
+                }
+            } catch (ignored: Throwable) {
+                // Exported na ho toh bind mana hoga —
+                // agla raasta/fallback chalega.
+            }
+        }
+    }
+
+    /** Lark ke media-button receiver ko seedha play
+     *  broadcast — kai player isi se uthte hain. */
+    private fun broadcastMediaButtonToLark() {
+        val receivers = try {
+            context.packageManager.queryBroadcastReceivers(
+                Intent(Intent.ACTION_MEDIA_BUTTON)
+                    .setPackage(LARK_PACKAGE),
+                0
+            ).orEmpty()
+        } catch (ignored: Throwable) {
+            emptyList()
+        }
+        val targets: List<ComponentName?> =
+            if (receivers.isEmpty()) {
+                listOf(null)
+            } else {
+                receivers.mapNotNull { info ->
+                    info.activityInfo?.let {
+                        ComponentName(it.packageName, it.name)
+                    }
+                }
+            }
+        for (target in targets) {
+            for (keyAction in listOf(
+                KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP
+            )) {
+                try {
+                    val intent =
+                        Intent(Intent.ACTION_MEDIA_BUTTON)
+                            .putExtra(
+                                Intent.EXTRA_KEY_EVENT,
+                                KeyEvent(
+                                    keyAction,
+                                    KeyEvent.KEYCODE_MEDIA_PLAY
+                                )
+                            )
+                    if (target != null) {
+                        intent.setComponent(target)
+                    } else {
+                        intent.setPackage(LARK_PACKAGE)
+                    }
+                    context.sendBroadcast(intent)
+                    firedSideEffect = true
+                } catch (ignored: Throwable) {
+                    continue
+                }
+            }
+        }
     }
 
     /** Session ki playlist kataar, naam sahit. Lark
@@ -1681,6 +1831,172 @@ class MusicControlTool(
         return 0
     }
 
+    /** §494 Jenna fallback ki asal haalat, saaf shabdon
+     *  me — gaana Jenna baja rahi hai, Lark nahi. */
+    private fun describeJenna(): String {
+        val song = JennaPlayer.current
+            ?: return "Jenna ke player me koi gaana load nahi hai."
+        val naam = "\"" +
+            PromptFence.strip(song.title).take(120) + "\"" +
+            if (song.artist.isNotBlank()) {
+                " — " + PromptFence.strip(song.artist).take(80)
+            } else {
+                ""
+            }
+        return if (JennaPlayer.isPlaying) {
+            "Abhi baj raha hai: $naam " +
+                "(Jenna peeche baja rahi hai, Lark nahi)"
+        } else {
+            "Ruka hua hai: $naam " +
+                "(Jenna ke player me, Lark nahi)"
+        }
+    }
+
+    /** §494 Jenna player bajne ka sakht proof: wahi
+     *  naam, isPlaying, position aage badhta dikhe. */
+    private suspend fun awaitJennaPlaying(
+        wanted: String,
+        timeoutMs: Long = 6000
+    ): Boolean {
+        val deadline = SystemClock.elapsedRealtime() +
+            minOf(timeoutMs, maxOf(0L, remainingMs() - 300L))
+        var proofPos = -1L
+        var proofSince = 0L
+        while (true) {
+            val song = JennaPlayer.current
+            val nameOk = song != null && (
+                matchScore(wanted, song.title, song.artist) > 0
+                )
+            if (JennaPlayer.isPlaying && nameOk) {
+                val pos = JennaPlayer.positionMs()
+                val now = SystemClock.elapsedRealtime()
+                if (proofSince == 0L) {
+                    proofSince = now
+                    proofPos = pos
+                } else if (pos >= 0L && proofPos >= 0L &&
+                    pos >= proofPos + 250L &&
+                    now - proofSince >= 500L
+                ) {
+                    return true
+                } else if ((pos < 0L || proofPos < 0L) &&
+                    now - proofSince >= 900L
+                ) {
+                    return true
+                }
+            } else {
+                proofSince = 0L
+                proofPos = -1L
+            }
+            if (!stillValid()) {
+                revokedHit = true
+                return false
+            }
+            val left = deadline -
+                SystemClock.elapsedRealtime()
+            if (left <= 0L) return false
+            delay(minOf(250L, left))
+        }
+    }
+
+    /**
+     * §494 Jenna ka apna peeche wala player fallback.
+     * Sirf tab jab Lark session na mile ya Lark file na
+     * chalaye. Kataar phone ke saare gaane (naam se
+     * dedup), chuna gaana pehle bajega, next/previous
+     * wahi kataar se chalega. Screen kuch nahi khulta.
+     * Safalta tabhi jab wahi naam asal me bajta dikhe.
+     */
+    private suspend fun jennaFallback(
+        song: FileSong,
+        files: List<FileSong>,
+        wanted: String,
+        larkBaat: String
+    ): String {
+        if (!fireAllowed(5_000L)) return deadlineMessage()
+        val seen = HashSet<String>()
+        val queue = ArrayList<JennaPlayer.Song>()
+        var startIndex = -1
+        // Chuna gaana kataar me pakka pehle mile.
+        val ordered = listOf(song) + files.filter {
+            it.uri != song.uri
+        }
+        for (file in ordered) {
+            val key = normalizeName(file.title)
+            if (key.isBlank() || !seen.add(key)) continue
+            if (file.uri == song.uri) {
+                startIndex = queue.size
+            }
+            queue += JennaPlayer.Song(
+                file.uri, file.title, file.artist
+            )
+            if (queue.size >= 2000) break
+        }
+        if (startIndex < 0) startIndex = 0
+        val started = try {
+            JennaPlayer.playQueue(context, queue, startIndex)
+        } catch (ignored: Throwable) {
+            false
+        }
+        firedSideEffect = true
+        if (started && awaitJennaPlaying(wanted)) {
+            return describeJenna() + " $larkBaat, isliye " +
+                "Jenna ne khud peeche baja diya — screen " +
+                "par kuch nahi khula."
+        }
+        val wajah = JennaPlayer.lastError?.let {
+            " Player ki galti: $it."
+        } ?: ""
+        return "\"" + PromptFence.strip(wanted).take(80) +
+            "\" wala gaana peeche se nahi laga payi 🫠 " +
+            "$larkBaat. Jenna ke apne player se bhi baja " +
+            "pakka nahi hua.$wajah Abhi: " + describeJenna()
+    }
+
+    /** §494 Jenna player par play/pause/next/previous,
+     *  asal haalat jaanch kar jawab. */
+    private suspend fun ownControl(action: String): String {
+        if (!fireAllowed(4_000L)) return deadlineMessage()
+        val before = JennaPlayer.current?.title
+        when (action) {
+            "play" -> JennaPlayer.play(context)
+            "pause" -> JennaPlayer.pause()
+            "toggle" -> if (JennaPlayer.isPlaying) {
+                JennaPlayer.pause()
+            } else {
+                JennaPlayer.play(context)
+            }
+            "next" -> JennaPlayer.next(context)
+            "previous" -> JennaPlayer.previous(context)
+            else -> return describeJenna()
+        }
+        firedSideEffect = true
+        delay(minOf(700L, maxOf(0L, remainingMs())))
+        if (action == "pause" ||
+            (action == "toggle" && !JennaPlayer.isPlaying)
+        ) {
+            return if (!JennaPlayer.isPlaying) {
+                describeJenna()
+            } else {
+                "Gaana rok nahi payi — abhi bhi baj " +
+                    "raha ho sakta hai. " + describeJenna()
+            }
+        }
+        val title = JennaPlayer.current?.title ?: ""
+        if (awaitJennaPlaying(title, 4000)) {
+            val badla = if ((action == "next" ||
+                    action == "previous") &&
+                before != null && before == title
+            ) {
+                " Gaana badla pakka nahi dikha."
+            } else {
+                ""
+            }
+            return describeJenna() + badla
+        }
+        return "Gaana Jenna ke player se shuru pakka " +
+            "nahi hua 🫠 " + describeJenna()
+    }
+
     /** Playlist kataar batao — padhna hi hai, kuch
      *  bajega/badlega nahi. Kataar khaali mile toh
      *  wahi sach, taaki pata chale Lark kataar
@@ -1699,6 +2015,11 @@ class MusicControlTool(
         // gaane kitne dikhte hain aur anumati hai
         // ya nahi — naam wala raasta kahan atka hai
         // ek jaanch me pakka ho jayega.
+        val jennaBaat = if (JennaPlayer.isLoaded) {
+            " Jenna player: " + describeJenna()
+        } else {
+            ""
+        }
         val fileBaat = "Phone ke gaane: MediaStore " +
             "me ${mediaStoreSongs().size}, Lark " +
             "folder me ${folderSongs().size}; gaane " +
@@ -1711,7 +2032,7 @@ class MusicControlTool(
         val controller = pickFor("play", sessions())
             ?: return "Playlist kataar khaali mili — " +
                 "Lark ka session hi nahi mila, gaana " +
-                "load hi nahi hai. $fileBaat"
+                "load hi nahi hai. $fileBaat$jennaBaat"
         val songs = queueSongs(freshOf(controller))
         if (songs.isEmpty()) {
             val actions =
@@ -1726,7 +2047,7 @@ class MusicControlTool(
             }
             return "Playlist kataar khaali mili — " +
                 "Lark ne kataar ke gaane diye hi nahi. " +
-                "$fileBaat $actionBaat " +
+                "$fileBaat $actionBaat$jennaBaat " +
                 describe(freshOf(controller))
         }
         val names = songs.take(30).mapIndexed { i, song ->
@@ -1767,9 +2088,11 @@ class MusicControlTool(
         controller: MediaController,
         song: FileSong,
         wanted: String
-    ): String {
+    ): Pair<Boolean, String> {
         val fresh = freshOf(controller)
-        if (!fireAllowed(5_000L)) return deadlineMessage()
+        if (!fireAllowed(5_000L)) {
+            return false to deadlineMessage()
+        }
         try {
             context.grantUriPermission(
                 LARK_PACKAGE, song.uri,
@@ -1804,8 +2127,8 @@ class MusicControlTool(
                 matchScore(song.title, afterTitle, "") > 0
             )
         return when {
-            playing && nameOk -> describe(after)
-            playing ->
+            playing && nameOk -> true to describe(after)
+            playing -> false to
                 "Manga wala gaana pakka nahi baja 🫠 " +
                     "File mili thi (\"" +
                     PromptFence.strip(song.title).take(80) +
@@ -1822,13 +2145,14 @@ class MusicControlTool(
                             PromptFence.strip(it).take(40)
                         } + "."
                 }
-                "\"" + PromptFence.strip(wanted).take(80) +
+                false to ("\"" +
+                    PromptFence.strip(wanted).take(80) +
                     "\" wala gaana peeche se nahi laga " +
                     "payi 🫠 File mil gayi thi (\"" +
                     PromptFence.strip(song.title).take(80) +
                     "\", ${song.source} se), par Lark ne " +
                     "use peeche se chalaya nahi. " +
-                    "$actionBaat Abhi: " + describe(after)
+                    "$actionBaat Abhi: " + describe(after))
             }
         }
     }
@@ -1875,14 +2199,19 @@ class MusicControlTool(
         if (controller == null) {
             val files = mediaStoreSongs() + folderSongs()
             val fileBest = bestFileSong(wanted, files)
+            // §494 file mil gayi par Lark session peeche
+            // se jaga hi nahi — Jenna khud peeche
+            // bajayegi, saaf bol kar ki Lark nahi hai.
+            if (fileBest != null) {
+                return withRestore(
+                    jennaFallback(
+                        fileBest, files, wanted,
+                        "Lark ka session peeche se jaga " +
+                            "hi nahi"
+                    )
+                )
+            }
             val fileBaat = when {
-                fileBest != null ->
-                    "Gaane ki file mil gayi thi (\"" +
-                        PromptFence.strip(fileBest.title)
-                            .take(80) +
-                        "\"), par Lark ka session peeche " +
-                        "se jaga hi nahi, isliye chalana " +
-                        "kisko bolu wahi nahi mila."
                 !audioReadGranted() ->
                     "Gaane padhne ki anumati bhi nahi " +
                         "hai, isliye phone ke gaano me " +
@@ -1945,25 +2274,41 @@ class MusicControlTool(
                 matchScore(wanted, afterTitle, "") > 0
             val queueOk =
                 trackSnap(after).queueId == song.queueId
+            if (playing && (nameOk || queueOk)) {
+                // Lark baja raha hai toh Jenna chup.
+                if (JennaPlayer.isPlaying) JennaPlayer.pause()
+                return withRestore(describe(after))
+            }
+            // §494 kataar wala Lark se nahi baja — file
+            // mile toh Jenna fallback, warna wahi
+            // imaandar diagnostic.
+            val files = mediaStoreSongs() + folderSongs()
+            val fileBest = bestFileSong(wanted, files)
+            if (fileBest != null && !playing) {
+                return withRestore(
+                    jennaFallback(
+                        fileBest, files, wanted,
+                        "Lark kataar wala gaana peeche " +
+                            "se baja nahi paya"
+                    )
+                )
+            }
             return withRestore(
-                when {
-                    playing && (nameOk || queueOk) ->
+                if (playing) {
+                    "Manga wala gaana pakka nahi " +
+                        "baja 🫠 Kataar me \"" +
+                        PromptFence.strip(song.title)
+                            .take(80) +
+                        "\" mila tha, par abhi yeh " +
+                        "baj raha hai: " +
                         describe(after)
-                    playing ->
-                        "Manga wala gaana pakka nahi " +
-                            "baja 🫠 Kataar me \"" +
-                            PromptFence.strip(song.title)
-                                .take(80) +
-                            "\" mila tha, par abhi yeh " +
-                            "baj raha hai: " +
-                            describe(after)
-                    else ->
-                        "Naam wala gaana kataar me " +
-                            "mila (\"" +
-                            PromptFence.strip(song.title)
-                                .take(80) +
-                            "\"), par baja pakka nahi " +
-                            "hua 🫠 " + describe(after)
+                } else {
+                    "Naam wala gaana kataar me " +
+                        "mila (\"" +
+                        PromptFence.strip(song.title)
+                            .take(80) +
+                        "\"), par baja pakka nahi " +
+                        "hua 🫠 " + describe(after)
                 }
             )
         }
@@ -1979,8 +2324,33 @@ class MusicControlTool(
         val files = mediaSongs + folderList
         val fileBest = bestFileSong(wanted, files)
         if (fileBest != null) {
-            return withRestore(
+            val (larkOk, larkMsg) =
                 playFileSong(fresh, fileBest, wanted)
+            if (larkOk) {
+                if (JennaPlayer.isPlaying) JennaPlayer.pause()
+                return withRestore(larkMsg)
+            }
+            if (deadlineHit || revokedHit) {
+                return withRestore(larkMsg)
+            }
+            // §494 Lark session mila par file chalayi
+            // nahi (ya galat gaana baja) — galat gaana
+            // baj raha ho toh pehle use roko, fir Jenna
+            // fallback sahi gaana peeche bajayegi.
+            val afterFresh = freshOf(fresh)
+            if (isAudibleState(afterFresh)) {
+                try {
+                    afterFresh.transportControls.pause()
+                    firedSideEffect = true
+                } catch (ignored: Throwable) {
+                }
+                delay(minOf(600L, maxOf(0L, remainingMs())))
+            }
+            return withRestore(
+                jennaFallback(
+                    fileBest, files, wanted,
+                    "Lark ne file peeche se chalayi nahi"
+                )
             )
         }
         val sample = songs.take(6).joinToString("; ") {
@@ -3011,5 +3381,10 @@ class MusicControlTool(
         var heldBrowser: MediaBrowser? = null
 
         val BROWSER_LOCK = Any()
+
+        // §494 Lark service bind judaiyaan pakad kar
+        // rakho, warna service fir so sakti hai.
+        val heldConnections =
+            mutableListOf<ServiceConnection>()
     }
 }

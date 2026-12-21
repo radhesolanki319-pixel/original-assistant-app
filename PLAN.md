@@ -26642,3 +26642,38 @@ install + File/gaane anumati ke baad: pehle
 queue diagnostic, fir play_named "sunflower" —
 Lark/chooser saamne khule bina Sunflower baje
 tabhi pura mana jayega.
+
+## §494 Jenna apna peeche wala player fallback (2026-12-21)
+v191 phone proof: user ne gaane/file anumati de di,
+queue diagnostic me MediaStore 987 + Lark folder 1189
+gaane dikhe, play_named "sunflower" par asal file mil
+gayi — "Post Malone, Swae Lee - Sunflower (Spider-Man:
+Into the Spider-Verse)" — par Lark ka media session
+cold haalat me peeche se jaga hi nahi (browser judai +
+media-button service intent ke baad bhi session nahi),
+isliye playFromUri bolne ko koi tha hi nahi. Screen
+saamne nahi khuli, woh sahi raha. Jenna zinda 0.191.0.
+Naya: (1) jagane me aur peeche wale raaste — Lark media
+service bind (BIND_AUTO_CREATE, judai pakdi hui) +
+media-button receiver ko seedha broadcast, fir browser
+dobara. Activity/chooser wala kadam hai hi nahi.
+(2) Jenna ka apna peeche wala player fallback
+(JennaPlayerService, foreground mediaPlayback +
+apna media session + notification): Lark session mile
+toh Lark hi pehle (kataar/playFromUri), na mile ya Lark
+file na chalaye tabhi mili file Jenna khud background
+me bajati hai, kataar phone ke gaano se (naam dedup),
+next/previous/pause/now_playing wahi se, audio focus
+par dusra app aaye toh Jenna chup. Jawab me saaf bola
+jata hai gaana Jenna peeche baja rahi hai, Lark nahi —
+chhupaya nahi jata. Proof sakht: wahi naam isPlaying +
+position aage badhta dikhe, screen kuch na khule.
+Manifest: FOREGROUND_SERVICE_MEDIA_PLAYBACK + WAKE_LOCK
+anumati, JennaPlayerService mediaPlayback type.
+Version 192/0.192.0, mohar wahi, design/boli achhuta.
+Jaanch: 109 Kotlin file standalone kotlinc exit 0
+(1537 class, sirf purani warning). Phone proof install
+ke baad: play_named "sunflower" — screen khule bina
+Sunflower baje (Lark se ya saaf bol kar Jenna se),
+fir pause/next/now_playing peeche se. 'Ho gaya' proof
+se pehle nahi.
