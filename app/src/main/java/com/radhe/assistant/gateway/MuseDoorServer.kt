@@ -22,6 +22,7 @@ import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.service.MusicListenerService
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.tools.MusicControlTool
+import com.radhe.assistant.voice.CallRing
 import com.radhe.assistant.voice.WakeWordEngine
 import com.radhe.assistant.tools.OpenAppTool
 import kotlinx.coroutines.async
@@ -74,6 +75,10 @@ import java.nio.charset.StandardCharsets
  *   install system installer kholta hai (user tap),
  *   update naya release APK peeche download karta hai
  * - POST /muse/message       {text} Kiwi ko bolo, jawab lo
+ * - POST /muse/call          {action:ring, reason?}
+ *   Kiwi khud call kare: ghanti + incoming screen,
+ *   uthane par awaaz me baat (§501). Wajah tala/
+ *   notification par nahi dikhti.
  * - POST /muse/screen        {action} screen padho/chalao
  *   (read|tap_text|tap_xy|type|scroll|global; Accessibility
  *   seva user ne chalu ki ho tabhi, rahasya dabbe band)
@@ -1040,7 +1045,7 @@ object MuseDoorServer {
             setOf(
                 "/muse/music", "/muse/open-app",
                 "/muse/message", "/muse/screen",
-                "/muse/file"
+                "/muse/file", "/muse/call"
             )
         val idemKey = idempotencyKey.trim()
         if (idemKey.length > 200) {
@@ -1294,6 +1299,10 @@ object MuseDoorServer {
                         deadlineMs, isCancelled
                     ).toString()
                 )
+            method == "POST" && path == "/muse/call" ->
+                DispatchResult(
+                    200, call(context, body).toString()
+                )
             method == "POST" && path == "/muse/screen" ->
                 screen(
                     body, epoch, deadlineMs, isCancelled
@@ -1309,6 +1318,7 @@ object MuseDoorServer {
                         "GET /muse/notifications, " +
                         "GET /muse/files, GET/POST /muse/file, " +
                         "POST /muse/message, " +
+                        "POST /muse/call, " +
                         "POST /muse/screen."
                 )
             )
@@ -1437,6 +1447,53 @@ object MuseDoorServer {
             .put("dimag_setup", dimagSetup)
             .put("dimag_model", dimagModel)
         return base.put("body", body)
+    }
+
+    /**
+     * §501 Kiwi khud call kare. Sirf ring: uthana/
+     * kaatna user ke haath me hai, darwaze se call
+     * uthayi nahi ja sakti. Wajah notification par
+     * nahi jati; uthane ke baad Kiwi bolti hai.
+     */
+    private fun call(
+        context: Context,
+        body: String
+    ): JSONObject {
+        val parsed = try {
+            if (jsonTooDeep(body)) throw IllegalArgumentException()
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            JSONObject()
+        }
+        val action = parsed.optString("action")
+            .trim().lowercase()
+        if (action != "ring") {
+            return JSONObject().put("ok", false)
+                .put(
+                    "error",
+                    "Call ka sirf ring wala kaam hai."
+                )
+        }
+        val reason = parsed.optString("reason")
+            .trim().take(300)
+        return when (CallRing.ring(context, reason)) {
+            "ringing" -> JSONObject().put("ok", true)
+                .put("call", "ringing")
+                .put(
+                    "note",
+                    "Ghanti baj rahi hai; uthana user ke " +
+                        "haath me hai, 45 second me band."
+                )
+            "busy" -> JSONObject().put("ok", false)
+                .put("call", "busy")
+                .put(
+                    "error",
+                    "Pehle se call chal rahi hai."
+                )
+            else -> JSONObject().put("ok", false)
+                .put("call", "failed")
+                .put("error", "Ghanti nahi lagi.")
+        }
     }
 
     private fun music(

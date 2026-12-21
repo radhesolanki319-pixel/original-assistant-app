@@ -3419,6 +3419,7 @@
         <div class="callwave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <button class="callchatbtn" type="button" aria-label="Chat during call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5z"/></svg><span>Chat</span></button>
         <div class="callbtns">
+          <div class="callctl callacceptctl" style="display:none"><button class="callaccept" type="button" aria-label="Accept call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button><span>Accept</span></div>
           <div class="callctl"><button class="callmute" type="button" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><span>Mute</span></div>
           <div class="callctl"><button class="callspeaker" type="button" aria-label="Speaker" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.6 5.4a9 9 0 0 1 0 13.2"/></svg></button><span>Speaker</span></div>
           <div class="callctl"><button class="callcamera" type="button" aria-label="Camera" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m23 7-7 5 7 5z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button><span>Camera</span></div>
@@ -10802,6 +10803,8 @@
       var callTime = callScreen.querySelector('.calltime');
       var callStatus = callScreen.querySelector('.callstatus');
       var muteBtn = callScreen.querySelector('.callmute');
+      var acceptCtl = callScreen.querySelector('.callacceptctl');
+      var acceptBtn = callScreen.querySelector('.callaccept');
       var speakerBtn = callScreen.querySelector('.callspeaker');
       var cameraBtn = callScreen.querySelector('.callcamera');
       var micOnIcon = muteBtn.innerHTML;
@@ -10911,6 +10914,7 @@
         callTimers.push(setTimeout(cycle, 3400));
       }
       function finishCall(note) {
+        if (acceptCtl) acceptCtl.style.display = 'none';
         if (!callActive && !callScreen.classList.contains('open')) {
           if (note) {
             var only = document.createElement('div');
@@ -10969,7 +10973,9 @@
         if (typeof data.muted === 'boolean' && data.muted !== muted) {
           muted = data.muted; syncMute();
         }
-        if (data.state === 'ringing') setPhase('Ringing...', false);
+        if (acceptCtl) acceptCtl.style.display =
+          data.state === 'ringing' ? '' : 'none';
+        if (data.state === 'ringing') setPhase('Kiwi is calling...', false);
         else if (data.state === 'listening') setPhase('Listening', false);
         else if (data.state === 'thinking') setPhase('Thinking', false);
         else if (data.state === 'speaking') setPhase('Kiwi is speaking', true);
@@ -10984,6 +10990,7 @@
           hideCallBar();
           callScreen.classList.remove('open', 'speaking', 'cameraon');
           callScreen.setAttribute('aria-hidden', 'true');
+          if (acceptCtl) acceptCtl.style.display = 'none';
           setLiveState('listening');
         });
       }
@@ -11011,6 +11018,12 @@
       });
       callScreen.querySelector('.callend').addEventListener('click', function (e) {
         e.stopPropagation(); endCall();
+      });
+      if (acceptBtn) acceptBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (asalCall && JennaBridge.acceptCall) {
+          try { JennaBridge.acceptCall(); } catch (err) {}
+        }
       });
       callScreen.addEventListener('click', function (e) {
         e.stopPropagation();

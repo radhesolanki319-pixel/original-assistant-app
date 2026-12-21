@@ -65,6 +65,7 @@ object CallEngine {
     private var tickPoll: Runnable? = null
 
     val active: Boolean get() = session?.active == true
+    val incoming: Boolean get() = session?.incoming == true
     val state: CallState get() = session?.state ?: CallState.IDLE
     val muted: Boolean get() = session?.muted == true
 
@@ -119,9 +120,30 @@ object CallEngine {
         }
     }
 
+    /**
+     * Page khulne par haalat wahi le jao: ghanti peeche
+     * (CallRing) shuru hui thi, ab callscreen sunega.
+     * Ghanti ki awaaz/khabar band karna naye listener
+     * ki zimmedari hai (haalat ringing se hate tab).
+     */
+    fun attachListener(newListener: Listener) {
+        try {
+            if (active) listener = newListener
+        } catch (ignored: Throwable) {
+        }
+    }
+
     fun accept() {
         try {
             val s = session ?: return
+            val ctx = appContext
+            if (ctx == null || !onDeviceAvailable(ctx)) {
+                end(
+                    "Is phone par bina-internet sunne wali " +
+                        "seva nahi hai, call abhi nahi lagegi."
+                )
+                return
+            }
             if (appContext?.checkSelfPermission(
                     Manifest.permission.RECORD_AUDIO
                 ) != PackageManager.PERMISSION_GRANTED
@@ -150,6 +172,19 @@ object CallEngine {
             val s = session ?: return
             applyActions(s.setMuted(value))
             notifyState()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Uthane ke turant baad Kiwi ki pehli line (call
+     * ki wajah). Sunne ki haalat me hi chalegi.
+     */
+    fun speakLine(line: String) {
+        try {
+            if (line.isBlank()) return
+            if (session?.state != CallState.LISTENING) return
+            speakAside(line.trim().take(300))
         } catch (ignored: Throwable) {
         }
     }

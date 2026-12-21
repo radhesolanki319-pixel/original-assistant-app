@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- §501 Kiwi khud call kare: ghanti screen par
+         aaye. Android 14+ par user Settings se alag
+         anumati dega; na mile toh shade me Uthao/Kaato. -->
+    <uses-permission
+        android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- Phone restart / naya APK ke baad peeche ki service wapas -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Wake word (default band; sirf user chalu kare toh mic) -->
@@ -260,6 +265,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- §501 shade se Kaato: ghanti band, screen
+             nahi khulegi. Bahar ke liye band hai. -->
+        <receiver
+            android:name=".voice.CallRing$CallActionReceiver"
+            android:exported="false" />
 
         <service
             android:name=".service.AssistantService"

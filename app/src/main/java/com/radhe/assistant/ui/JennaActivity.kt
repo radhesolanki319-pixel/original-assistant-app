@@ -27,6 +27,7 @@ import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.service.ShizukuControl
 import com.radhe.assistant.stickers.StickerContentProvider
 import com.radhe.assistant.voice.CallEngine
+import com.radhe.assistant.voice.CallRing
 import com.radhe.assistant.voice.CallState
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
@@ -302,6 +303,12 @@ class JennaActivity : Activity() {
     // tala lag jaye toh maang chhod di jati hai.
     @Volatile private var callStartedAtMs = 0L
     @Volatile private var pendingCallStart = false
+    // §501 aane wali call: ghanti peeche baj rahi hai,
+    // page/tala taiyaar hote hi callscreen par jayegi.
+    // Uthao shade se aaya ho toh accept bhi pending.
+    @Volatile private var pendingIncomingCall = false
+    @Volatile private var pendingIncomingAccept = false
+    @Volatile private var pendingCallAccept = false
     // Khuli chat me peeche se aaye naye bulbule: is
     // pehchan ke baad wale message hi paint honge.
     @Volatile private var lastPaintedMessageId = 0L
@@ -547,6 +554,7 @@ class JennaActivity : Activity() {
                 }
                 deliverStreamRestore()
                 deliverRendererGoneNote()
+                deliverIncomingCall()
             }
 
             // Asal page hi na khule (asset toota) toh kaali
@@ -683,6 +691,7 @@ class JennaActivity : Activity() {
         // Tala laga ho toh wake/draft/mic pending rahenge,
         // PIN khulte hi jayenge — tala ke peeche nahi.
         if (!AppLock.isLocked(this)) {
+            deliverIncomingCall()
             deliverWakeCommand()
             deliverComposerDraftThenDraft()
             maybeStartListening()
@@ -742,6 +751,26 @@ class JennaActivity : Activity() {
             val openUrl =
                 intent.getStringExtra(ChatActivity.EXTRA_OPEN_URL)
             val trusted = ChatActivity.isInternal(this, intent)
+            // §501 Kiwi ki call: sirf apne token wala
+            // raasta (full-screen khabar). Ajnabi app
+            // nakli incoming extra se call screen nahi
+            // khol sakti. Tala laga ho toh pending
+            // rahegi — ghanti bajti rahegi, wajah/boli
+            // baat tala ke peeche nahi jayegi.
+            if (trusted && intent.getBooleanExtra(
+                    CallRing.EXTRA_INCOMING, false
+                )
+            ) {
+                pendingIncomingCall = true
+                if (intent.getBooleanExtra(
+                        CallRing.EXTRA_ACCEPT, false
+                    )
+                ) {
+                    pendingIncomingAccept = true
+                }
+            }
+            intent.removeExtra(CallRing.EXTRA_INCOMING)
+            intent.removeExtra(CallRing.EXTRA_ACCEPT)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_COMMAND)
             intent.removeExtra(ChatActivity.EXTRA_WAKE_LISTEN)
             intent.removeExtra(ChatActivity.EXTRA_PREFILL)
@@ -2442,6 +2471,7 @@ class JennaActivity : Activity() {
                         deliverStreamRestore()
                         deliverRendererGoneNote()
                     }
+                    deliverIncomingCall()
                     maybeStartListening()
                     syncChatFromDb()
                     // PIN khulne par poll kataar phir
@@ -2606,7 +2636,17 @@ class JennaActivity : Activity() {
             // mic/awaaz band, haalat page ko nahi
             // jayegi (pushCallState tala par rukta hai).
             pendingCallStart = false
-            try { CallEngine.end(null) } catch (ignored: Throwable) {}
+            pendingCallAccept = false
+            // Ghanti bajti aane wali call tala par band
+            // nahi hogi (§501): PIN khulte hi uthayi ja
+            // sakegi, wajah tala ke peeche nahi jati.
+            // Chalti (uthi hui) call band hi hogi.
+            if (CallEngine.state != CallState.RINGING) {
+                pendingIncomingCall = false
+                pendingIncomingAccept = false
+                try { CallEngine.end(null) }
+                catch (ignored: Throwable) {}
+            }
             // Atka wake/mic kaam chhod do — PIN khulne par
             // purana kaam apne aap nahi chalega.
             synchronized(this) {
@@ -3665,7 +3705,54 @@ class JennaActivity : Activity() {
         @JavascriptInterface
         fun endCall() {
             pendingCallStart = false
+            pendingCallAccept = false
+            pendingIncomingCall = false
+            pendingIncomingAccept = false
+            try { CallRing.takeReason() } catch (ignored: Throwable) {}
             try { CallEngine.end(null) } catch (ignored: Throwable) {}
+            try { CallRing.dismiss(this@JennaActivity) }
+            catch (ignored: Throwable) {}
+        }
+
+        /**
+         * Aane wali call uthao (§501). Mic anumati na
+         * ho toh dabba khulega, milte hi uth jayegi;
+         * tala par kuch nahi.
+         */
+        @JavascriptInterface
+        fun acceptCall(): Boolean {
+            if (locked()) return false
+            if (CallEngine.state != CallState.RINGING) {
+                return false
+            }
+            return try {
+                if (checkSelfPermission(
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) != android.content.pm.PackageManager
+                        .PERMISSION_GRANTED
+                ) {
+                    pendingCallAccept = true
+                    runOnUiThread {
+                        try {
+                            if (!locked() && pendingCallAccept) {
+                                requestPermissions(
+                                    arrayOf(
+                                        android.Manifest.permission
+                                            .RECORD_AUDIO
+                                    ),
+                                    REQUEST_CALL_MIC
+                                )
+                            }
+                        } catch (ignored: Throwable) {
+                            pendingCallAccept = false
+                        }
+                    }
+                    return false
+                }
+                acceptCallNow()
+            } catch (ignored: Throwable) {
+                false
+            }
         }
 
         /** Mute asal mic band karta hai; asal haalat lautti hai. */
@@ -5646,9 +5733,17 @@ class JennaActivity : Activity() {
         override fun onState(state: CallState, muted: Boolean) {
             try {
                 if (AppLock.isLocked(this@JennaActivity)) {
-                    try { CallEngine.end(null) }
-                    catch (ignored: Throwable) {}
+                    // Ghanti bajti call tala par band nahi
+                    // (§501); uthi call band hogi.
+                    if (state != CallState.RINGING) {
+                        try { CallEngine.end(null) }
+                        catch (ignored: Throwable) {}
+                    }
                     return
+                }
+                if (state != CallState.RINGING) {
+                    try { CallRing.dismiss(this@JennaActivity) }
+                    catch (ignored: Throwable) {}
                 }
                 pushCallState(callStateName(state), muted, null)
             } catch (ignored: Throwable) {
@@ -5679,13 +5774,16 @@ class JennaActivity : Activity() {
         }
 
         override fun onRing(start: Boolean) {
-            // Ghanti wala kadam 4 abhi nahi (§498);
-            // haalat phir bhi asal hi jayegi.
+            // Ghanti ki awaaz/khabar CallRing ki hai
+            // (§501); page ko asal haalat jayegi.
             try {
-                if (AppLock.isLocked(this@JennaActivity)) return
-                if (start) {
-                    pushCallState("ringing", CallEngine.muted, null)
+                if (!start) {
+                    try { CallRing.dismiss(this@JennaActivity) }
+                    catch (ignored: Throwable) {}
+                    return
                 }
+                if (AppLock.isLocked(this@JennaActivity)) return
+                pushCallState("ringing", CallEngine.muted, null)
             } catch (ignored: Throwable) {
             }
         }
@@ -5695,6 +5793,11 @@ class JennaActivity : Activity() {
                 val elapsed = callElapsedSec()
                 callStartedAtMs = 0L
                 pendingCallStart = false
+                pendingCallAccept = false
+                pendingIncomingCall = false
+                pendingIncomingAccept = false
+                try { CallRing.dismiss(this@JennaActivity) }
+                catch (ignored: Throwable) {}
                 if (AppLock.isLocked(this@JennaActivity)) return
                 pushCallState(
                     "ended", false, line,
@@ -5751,6 +5854,90 @@ class JennaActivity : Activity() {
         }
     }
 
+    /**
+     * Aane wali call page par (§501): ghanti peeche
+     * baj rahi hai, tala khula + page taiyaar ho tab
+     * callscreen ringing haalat me khulegi. Shade se
+     * Uthao aaya ho toh seedha uth jayegi.
+     */
+    private fun deliverIncomingCall() {
+        try {
+            if (!pendingIncomingCall) return
+            if (AppLock.isLocked(this) || !pageReady) return
+            if (CallEngine.state != CallState.RINGING) {
+                pendingIncomingCall = false
+                pendingIncomingAccept = false
+                return
+            }
+            pendingIncomingCall = false
+            val accept = pendingIncomingAccept
+            pendingIncomingAccept = false
+            CallEngine.attachListener(callListener)
+            if (callStartedAtMs == 0L) {
+                callStartedAtMs =
+                    android.os.SystemClock.elapsedRealtime()
+            }
+            pushCallState("ringing", CallEngine.muted, null)
+            if (accept) {
+                // Shade wala Uthao: mic anumati wala
+                // raasta bridge jaisa hi.
+                if (checkSelfPermission(
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) == android.content.pm.PackageManager
+                        .PERMISSION_GRANTED
+                ) {
+                    acceptCallNow()
+                } else {
+                    pendingCallAccept = true
+                    try {
+                        requestPermissions(
+                            arrayOf(
+                                android.Manifest.permission
+                                    .RECORD_AUDIO
+                            ),
+                            REQUEST_CALL_MIC
+                        )
+                    } catch (ignored: Throwable) {
+                        pendingCallAccept = false
+                    }
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Uthao pakka: ghanti band, mic khula, wajah boli. */
+    private fun acceptCallNow(): Boolean {
+        return try {
+            if (AppLock.isLocked(this)) return false
+            if (CallEngine.state != CallState.RINGING) {
+                return false
+            }
+            CallEngine.attachListener(callListener)
+            if (callStartedAtMs == 0L) {
+                callStartedAtMs =
+                    android.os.SystemClock.elapsedRealtime()
+            }
+            CallEngine.accept()
+            try { CallRing.dismiss(this) }
+            catch (ignored: Throwable) {}
+            // Wajah uthane ke baad hi, awaaz me (§501).
+            val reason = try {
+                CallRing.takeReason()
+            } catch (ignored: Throwable) {
+                ""
+            }
+            if (reason.isNotBlank() &&
+                CallEngine.state == CallState.LISTENING
+            ) {
+                CallEngine.speakLine(reason)
+            }
+            true
+        } catch (ignored: Throwable) {
+            false
+        }
+    }
+
     /** Anumati pakki ho tab asal call shuru. */
     private fun startCallNow(): Boolean {
         return try {
@@ -5793,13 +5980,19 @@ class JennaActivity : Activity() {
         if (requestCode != REQUEST_CALL_MIC) return
         try {
             val wanted = pendingCallStart
+            val wantedAccept = pendingCallAccept
             pendingCallStart = false
-            if (!wanted) return
+            pendingCallAccept = false
+            if (!wanted && !wantedAccept) return
             if (AppLock.isLocked(this)) return
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (granted) {
+            if (granted && wantedAccept &&
+                CallEngine.state == CallState.RINGING
+            ) {
+                acceptCallNow()
+            } else if (granted) {
                 startCallNow()
             } else {
                 pushCallState(

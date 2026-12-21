@@ -26888,3 +26888,33 @@ APK v196 ek bada build kadam 4 ke baad, drip-feed
 nahi. Phone proof uske baad hi: call dabaa kar
 bolo -> jawab awaaz me, mute asal, tap se tokna,
 end asal. 'Ho gaya' proof se pehle nahi.
+
+## §501 Kiwi khud call kare — relay ring, chautha kadam (2026-12-22 raat)
+Call feature ke chaaro kadam pure: §498 CallSession,
+§499 CallEngine, §500 callscreen asal, ab §501 ghanti.
+Darwaza POST /muse/call {action:ring, reason?} (chaabi
+wahi, side-effect dedup me shamil) -> CallRing:
+CallEngine.startIncoming + ghanti ki awaaz (loop) +
+full-screen notification (USE_FULL_SCREEN_INTENT;
+Android 14+ par user Settings se anumati dega, na
+mile toh shade me Uthao/Kaato). Notification par
+sirf "Kiwi call kar rahi hai" — wajah tala/shade par
+kabhi nahi, uthane ke baad Kiwi awaaz me bolti hai.
+Incoming intent sirf apne internal-token wale raaste
+se (ajnabi app nakli ghanti nahi baja sakti). Tala
+laga ho toh ghanti bajti rahegi, PIN khulte hi
+callscreen ringing haalat me; uthi call tala par
+band waisa hi. Page par Accept button sirf ringing
+me dikhta hai (design achhuta, wahi callctl style),
+End = kaatna. Mic anumati na ho toh dabba, milte hi
+uth jayegi. Ghanti 45s, jawab na mile toh band,
+khabar/awaaz saaf. Darwaze se call uthayi nahi ja
+sakti — uthana/kaatna sirf user ke haath me.
+Version 196/0.196.0, wahi mohar, chat/data bachega.
+Jaanch: 112 Kotlin file standalone kotlinc exit 0
+(1563 class, sirf purani warning), JS node --check
+pass, manifest XML pass. Phone proof install ke
+baad: call dabaa kar bolo -> jawab awaaz me; relay
+ring -> ghanti + screen, Uthao -> baat, Kaato ->
+band; tala par ghanti, wajah chhupi. 'Ho gaya'
+proof se pehle nahi.
