@@ -26773,3 +26773,63 @@ kotlinc exit 0 (1546 class). Phone proof install ke
 baad play_named "spider man" se hoga — Sunflower
 peeche baje, screen kuch na khule. 'Ho gaya' proof
 se pehle nahi.
+
+## §498 Call wala feature — plan + pehla kadam (2026-12-21 raat)
+User order: (1) app ke andar call jaisa page — mic
+khula, user bole, Kiwi sune, awaaz me jawab, beech
+me tokne par ruke; (2) Kiwi khud aage se call wali
+screen khole (relay hukum -> incoming-call screen +
+ghanti, uthane par call page). Number wali call nahi,
+app wali call hai — yeh seema user ko bata di gayi.
+Maujooda haalat: callscreen/talkscreen/callbar ka
+design HTML me pehle se hai (4 theme, live avatar,
+mute/speaker/camera/end, chat-during-call) par asal
+app me call button nakli timer nahi chalata — imaandar
+line + ek-baari mic khulta hai. Mic abhi
+RecognizerIntent ek-baari hai; WakeWordEngine me
+on-device SpeechRecognizer loop pehle se hai (default
+band, anumati ke saath). VoiceEngine TTS bolta hai,
+stop() hai. Dimag AgentEngine.reply hai (teen-dimag
+kataar peeche). Relay darwaza MuseDoorServer hai
+(/muse/message, /muse/music, /muse/screen...).
+Plan, ek bada build, drip-feed nahi:
+1. CallSession (shudh logic, ho gaya): ringing/
+   listening/thinking/speaking, barge-in, mute,
+   ghanti 45s band, chuppi par ek yaad. Bina phone
+   jaanch pass.
+2. CallEngine (Android): on-device SpeechRecognizer
+   loop (WakeWordEngine wala namuna, generation/
+   tainted niyam samet), bola hua AgentEngine.reply
+   ko, jawab VoiceEngine.speak, bolte waqt halki
+   awaaz-jaanch se barge-in (VoiceEngine.stop).
+   Gemini Live seedha awaaz-awaaz dusra charan hai —
+   pehle yahi pipeline, kyunki teen-dimag/yaad/tools
+   isi raaste milte hain aur key setup na ho toh bhi
+   imaandar Kiwi-boli hint bol sakta hai. Live aaye
+   toh bhi CallSession waisa hi rahega.
+3. Page jodna: maujooda callscreen hi asal hoga —
+   design achhuta, sirf haalat (Listening/Thinking/
+   Kiwi is speaking) asal ghatna se, timer asal,
+   mute asal mic band, end asal band. Bridge:
+   startCall/endCall/setCallMuted + __kiwiCallState.
+4. Khud call karna: relay POST /muse/call
+   {action:ring, reason} -> full-screen notification
+   (USE_FULL_SCREEN_INTENT) + ghanti + incoming
+   screen (uthao/kaato), uthane par call page.
+   App khula ho toh seedha incoming screen. Tala
+   (app-lock) laga ho toh ghanti/screen par niji
+   baat nahi, sirf "Kiwi call kar rahi hai".
+5. Anumati (user ke tap): mic (RECORD_AUDIO pehle
+   se manifest me), notification (POST_NOTIFICATIONS
+   pehle se), full-screen intent (Android 14+ par
+   Settings se alag anumati), battery unrestricted
+   (ghanti der se na baje). Dimag setup (Gemini key/
+   login) na ho toh call jud kar bhi asal jawab nahi
+   — pehle woh setup, key user Settings me khud.
+Jaanch: CallSession shudh jaanch pass (2026-12-21
+raat). Poora build standalone kotlinc + GitHub
+Actions, version 196, wahi mohar, chat/data bache.
+Phone proof: call dabaa kar bolo -> jawab awaaz me;
+beech me toko -> Kiwi ruke; relay se ring -> ghanti
++ screen, uthao -> baat. 'Ho gaya' proof se pehle
+nahi. Abhi APK nahi bana, code kadam 1 taiyaar hai.
