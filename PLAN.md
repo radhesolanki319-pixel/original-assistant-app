@@ -26539,3 +26539,19 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §490 v189 ek-saath build (2026-12-21 subah)
+User ne kaha Jenna ka kaam 4 din se nahi ho raha —
+audit-jaal jama band, delivery pehle. §381–§489
+sab sudhaar ek build me, versionCode 189,
+versionName 0.189.0, mohar v180–v188 wali hi debug,
+chat/design/boli achhuta. Jaanch push se pehle:
+108 Kotlin file standalone kotlinc exit 0
+(1516 class), relay node --check + smoke healthz
+200, Origin wala pair-claim 403. Push ke saath
+relay deploy ho sakta hai — deploy ke baad
+healthz + Jenna status jaanchna hai. Phone proof
+install ke baad: §426 background gaana, §470 file
+darwaza + All-files anumati, teen dimag, Drive,
+sticker/screen. 'Sab chalta hai' proof se pehle
+nahi.
