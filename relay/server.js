@@ -424,6 +424,10 @@ function rateAllow(times, ip, perIp, globalCap,
     times._counts = new Map();
     times._nonExempt = 0;
     times._cheap = 0;
+    // §487: asal sthapit ki kul ginati + per-IP
+    // hissa (neeche dabav-shedding ke liye).
+    times._est = 0;
+    times._estCounts = new Map();
   }
   while (times._head < times.length &&
       times[times._head].t < now - 60_000) {
@@ -436,6 +440,12 @@ function rateAllow(times, ip, perIp, globalCap,
     }
     if (old.cheap && times._cheap > 0) {
       times._cheap--;
+    }
+    if (old.est) {
+      if (times._est > 0) times._est--;
+      const en = (times._estCounts.get(old.ip) || 1) - 1;
+      if (en <= 0) times._estCounts.delete(old.ip);
+      else times._estCounts.set(old.ip, en);
     }
   }
   if (times._head >= 1024 &&
@@ -487,6 +497,30 @@ function rateAllow(times, ip, perIp, globalCap,
   const ipCap = exemptGlobal
     ? perIp + Math.max(30, Math.floor(perIp / 4))
     : perIp;
+  // §487: asal sthapit kul seema se bilkul bahar
+  // tha — N IP x sthapit kamra = aggregate
+  // N x per-IP seema, chhoti maang ka CPU/JSON
+  // kharcha bina kul bandish (byte bucket bade
+  // jawab hi bandhta hai). Hard cap nahi,
+  // dabav par shedding: kul sthapit globalCap
+  // paar ho tabhi woh IP ruke jiska apna
+  // sthapit hissa max(30, perIp/4) paar hai.
+  // Asal Jenna kuch/min bhejti hai — dabav me
+  // bhi hamesha andar; CGNAT sajha IP par bhi
+  // threshold/min asal zaroorat se kahin zyada.
+  // Overflow (suchi-bhara) sthapit bhi ginati
+  // me: _estOv do-khidki kul + per-IP overflow.
+  const isEst = !!exemptGlobal && !cheapExempt;
+  if (isEst) {
+    const estOvLive = times._estOv
+      ? overflowLive(times._estOv, now) : 0;
+    const myEst = (times._estCounts.get(ip) || 0) +
+      ovLive;
+    if ((times._est || 0) + estOvLive >= globalCap &&
+        myEst >= Math.max(30, Math.floor(perIp / 4))) {
+      return false;
+    }
+  }
   if ((times._counts.get(ip) || 0) + ovLive >= ipCap ||
       (!exemptGlobal &&
         times._nonExempt >= globalCap) ||
@@ -563,13 +597,32 @@ function rateAllow(times, ip, perIp, globalCap,
       return false;
     }
     ov.n++;
+    // §487: overflow sthapit kul ginati me bhi
+    // (do-khidki, per-IP overflow wala hi
+    // ghumav) — warna suchi bharte hi upar
+    // wali dabav-jaanch andhi ho jati thi.
+    if (!times._estOv) {
+      times._estOv = { n: 0, at: now, prev: 0 };
+    } else if (now - times._estOv.at >= 60_000) {
+      const age = now - times._estOv.at;
+      times._estOv = { n: 0,
+        at: times._estOv.at +
+          60_000 * Math.floor(age / 60_000),
+        prev: age >= 120_000 ? 0 : times._estOv.n };
+    }
+    times._estOv.n++;
     return true;
   }
   times.push({ t: now, ip, exempt: !!exemptGlobal,
-    cheap: !!cheapExempt });
+    cheap: !!cheapExempt, est: isEst });
   times._counts.set(ip, (times._counts.get(ip) || 0) + 1);
   if (!exemptGlobal) times._nonExempt++;
   if (cheapExempt) times._cheap = (times._cheap || 0) + 1;
+  if (isEst) {
+    times._est = (times._est || 0) + 1;
+    times._estCounts.set(ip,
+      (times._estCounts.get(ip) || 0) + 1);
+  }
   return true;
 }
 
@@ -1581,6 +1634,60 @@ function enforceCommandCap() {
   const evictedRooms = new Set();
   for (const d of done) {
     if (commandDoneBytes <= 24_000_000) break;
+    if (deleteCommand(d.room, d.id)) {
+      evictedRooms.add(d.room);
+    }
+  }
+  for (const room of evictedRooms) {
+    cleanupRoom(room);
+  }
+}
+// §487: chhoti done entry par koi eviction hi
+// nahi tha — enforceCommandCap sirf byte par
+// (32MB) chalta hai aur khaali/chhota done
+// candidate hi nahi tha. 512 kamre x 64 chhote
+// done = 32768 bhar jata bina byte-cap chhue,
+// reserve ke 8192 aur bhar dein toh asal
+// sthapit Jenna ka naya idempotent command
+// 429 khata (done par 15 min, unknown-bhara
+// ho toh 24 ghante). Ab entry-dabav par done
+// (khaali body samet) fair-kram se udta hai:
+// bina-sthapit kamra pehle, creator-IP hissa
+// bada pehle, sabse purani expiry. Pending/
+// unknown kabhi nahi — unknown udana lookup
+// 404 = "kabhi shuru nahi" = dohra kaam
+// (pruneCommands wala hi niyam). Done replay
+// khone ka jokhim byte-cap eviction me pehle
+// se svikaar hai; kram asal kamre ko sabse
+// aakhir me rakhta hai. Drain hysteresis
+// ke saath taaki har creation par 40k scan
+// na chale; sab pending/unknown hon toh
+// purana 429 waisa hi (imaandar seema).
+function enforceCommandEntryCap(target) {
+  if (commandEntries <= target) return;
+  const now = Date.now();
+  const done = [];
+  for (const room of rooms.values()) {
+    if (!room.commands) continue;
+    for (const [id, c] of room.commands) {
+      if (c.state === "done") {
+        done.push({ room, id, exp: c.expiresAt,
+          ip: room.creatorIp || "?",
+          est: pollHistoryEstablished(room, now) });
+      }
+    }
+  }
+  const byIp = new Map();
+  for (const d of done) {
+    byIp.set(d.ip, (byIp.get(d.ip) || 0) + 1);
+  }
+  done.sort((a, b) =>
+    (a.est ? 1 : 0) - (b.est ? 1 : 0) ||
+    (byIp.get(b.ip) || 0) - (byIp.get(a.ip) || 0) ||
+    a.exp - b.exp);
+  const evictedRooms = new Set();
+  for (const d of done) {
+    if (commandEntries <= target) break;
     if (deleteCommand(d.room, d.id)) {
       evictedRooms.add(d.room);
     }
@@ -3179,6 +3286,18 @@ async function handleDoor(req, res, url) {
         ok: false, error: "Command store bhara hai, thodi der ruko.",
       });
     }
+    // §487: 429 se pehle chhote done fair-kram
+    // se khaali karo (target cap se 4096 neeche
+    // — hysteresis). Sthapit caller reserve
+    // band tak drain karta hai, aam caller
+    // aam cap ke neeche tak.
+    if (commandEntries >= (doorEstablished
+        ? COMMAND_MAX_ENTRIES_ESTABLISHED
+        : COMMAND_MAX_ENTRIES)) {
+      enforceCommandEntryCap(doorEstablished
+        ? COMMAND_MAX_ENTRIES_ESTABLISHED - 4096
+        : COMMAND_MAX_ENTRIES - 4096);
+    }
     // Kul entry seema: sthapit kamre ko reserve
     // hissa (32768 ke upar 40960 tak) — bheed
     // kul bhar de toh asal Jenna ka naya
@@ -3428,6 +3547,13 @@ const roomSweeper = setInterval(() => {
     // karke kai-IP bheed asal done yahi se uda
     // sakti thi. Ab ek hi raasta.
     enforceCommandCap();
+    // §487: entry-dabav sweeper me bhi — chhote
+    // done se bhara store creation ke bina bhi
+    // saaf hota rahe.
+    if (commandEntries >= COMMAND_MAX_ENTRIES) {
+      enforceCommandEntryCap(
+        COMMAND_MAX_ENTRIES - 4096);
+    }
   } catch (e) { /* sweeper kabhi relay na giraye */ }
   try { bridgeSweep(); } catch (e) { /* wahi */ }
 }, 60_000);

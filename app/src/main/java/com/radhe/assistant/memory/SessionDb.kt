@@ -116,7 +116,10 @@ interface SessionDao {
         // Batch tukdo me: ek badi list ka ek hi
         // statement bhi memory/statement seema phula
         // sakta tha; transaction ek hi rahega.
-        for (chunk in messages.chunked(100)) {
+        // §487: 100 -> 20 (har content 200k akshar
+        // tak — 100 wala tukda 20M akshar ki copy
+        // list banata tha; 20 par 4M, bartav wahi).
+        for (chunk in messages.chunked(20)) {
             insertMessages(
                 chunk.map { it.copy(id = 0, sessionId = newId) }
             )
@@ -141,7 +144,7 @@ interface SessionDao {
      * (har content 200k akshar tak — 400M akshar ka
      * jaal) aur insert alag-alag the, process maut par
      * aadhi copy bachti thi. Ab seema wali pehchan se
-     * 20-20 ke tukde padh-likh hote hain, sab ek
+     * 4-4 ke tukde padh-likh hote hain, sab ek
      * transaction me. Khaali chat par null, kuch nahi
      * banta.
      */
@@ -167,9 +170,12 @@ interface SessionDao {
         val newId = insertSession(copy)
         var copied = 0
         while (copied < maxMessages) {
+            // §487: 20 -> 4 (20 x 200k = 4M akshar
+            // ek tukde me; 4 par 0.8M, bartav wahi,
+            // transaction ek hi rehta hai).
             val chunk = messagesAfter(
                 sourceId, afterId,
-                minOf(20, maxMessages - copied)
+                minOf(4, maxMessages - copied)
             )
             if (chunk.isEmpty()) break
             insertMessages(

@@ -26351,3 +26351,62 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §487 Do-agent audit jaal 3 (2026-12-21 subah, 06:33 run)
+
+Relay 2 + Android 1 jaal band, design/boli/persona achhuta:
+- **Relay command entry eviction:** chhoti done entry
+  par koi eviction hi nahi tha — byte-cap (32MB)
+  khaali/chhota done chhoota hi nahi tha. 512 kamre
+  x 64 chhote done = 32768 bhar kar reserve bhi
+  bhar dein toh asal sthapit Jenna ka naya
+  idempotent command 429 khata. Ab entry-dabav par
+  done (khaali body samet) fair-kram se udta hai:
+  bina-sthapit kamra pehle, creator-IP hissa bada
+  pehle, sabse purani expiry; pending/unknown
+  kabhi nahi (unknown udana = dohra kaam). Bulawa
+  creation par 429 se pehle (cap-4096 hysteresis,
+  sthapit reserve band tak) + sweeper me.
+- **Relay sthapit aggregate shedding:** asal sthapit
+  kul rate-seema se bilkul bahar tha — N IP x
+  sthapit kamra aggregate bina bandish. Hard cap
+  nahi (flood asal ko band na kare): kul sthapit
+  6000/min/endpoint paar ho tabhi woh IP rukta hai
+  jiska apna sthapit hissa max(30, perIp/4) paar
+  hai. Asal Jenna kuch/min — dabav me bhi andar;
+  CGNAT sajha IP par bhi threshold asal zaroorat
+  se kahin zyada. Overflow (suchi-bhara) sthapit
+  do-khidki ginati me bhi hai.
+- **Android copy/import chunk:** duplicateSession
+  tukda 20 -> 4 (20 x 200k = 4M akshar ek tukde
+  me), insertSessionWithMessages chunked 100 -> 20
+  (20M akshar copy-list). Bartav/transaction wahi.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1516 class,
+sirf purani warning. Relay node --check saaf;
+harness test pass (sthapit flood me dheema asal IP
+andar, bhaari IP dabav par kata; entry drain
+38484 -> 28672, sthapit/pending/unknown achhute);
+smoke healthz 200, bina-chaabi bridge 401.
+git diff --check saaf. Local commit sirf is kaam
+ki fileon ka, push/APK nahi — §381–§487 agle
+ek-saath build me jayenge.
+Bache jaal: buildChatExport spool/stream (bada
+kadam, alag run), SessionStore UI substr cap
+(cap-mulya + two-tier refetch), own-row light
+query, sthapit byte pehchan-bucket (CGNAT,
+threading bada), Jobs HATAO confirm (UI,
+user-guide), ScreenControl do-exact-label (phone
+proof), update checker versionCode (workflow web
+UI), Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof se
+pehle nahi.
