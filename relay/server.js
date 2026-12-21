@@ -52,8 +52,9 @@ const MAX_REPLY_BODY = 3_000_000;
 // nahi. Parse se pehle string-aware teh scan
 // (asal reply flat {id,status,body} hai, body
 // string ke andar ke bracket ginati se bahar).
-function jsonTooDeep(raw, maxDepth) {
+function jsonTooDeep(raw, maxDepth, maxTokens) {
   let depth = 0, inStr = false, esc = false;
+  let tokens = 0;
   for (let i = 0; i < raw.length; i++) {
     const c = raw.charCodeAt(i);
     if (inStr) {
@@ -62,9 +63,21 @@ function jsonTooDeep(raw, maxDepth) {
       else if (c === 34) inStr = false;
     } else if (c === 34) inStr = true;
     else if (c === 123 || c === 91) {
+      // §489: chaudaai bhi band — 3MB many-keys
+      // reply ka JSON.parse ~130ms event-loop
+      // khata tha, teh jaanch use chhooti hi
+      // nahi thi. Asal reply flat hai; body
+      // string ke andar ke akshar ginati se
+      // bahar hain.
+      if (maxTokens && ++tokens > maxTokens) {
+        return true;
+      }
       if (++depth > maxDepth) return true;
     } else if (c === 125 || c === 93) {
       if (depth > 0) depth--;
+    } else if (maxTokens &&
+        (c === 44 || c === 58)) {
+      if (++tokens > maxTokens) return true;
     }
   }
   return false;
@@ -2909,7 +2922,7 @@ async function handleReply(req, res) {
         // §444 sub-cap bypass kho deta tha.
         // Waiting/commands upar jaanch ho chuki.
         pollHistoryEstablished(room, Date.now()));
-    if (jsonTooDeep(rawReply, 64)) {
+    if (jsonTooDeep(rawReply, 64, 1024)) {
       throw new Error("reply teh gehri");
     }
     data = JSON.parse(rawReply);
@@ -5045,13 +5058,25 @@ const server = http.createServer(async (req, res) => {
         idle: room ? room.idle.length : 0,
         waiting: room ? room.waiting.length : 0 });
     }
-    if (req.method === "POST" && url.pathname === "/pair/register") {
-      return await handlePairRegister(req, res);
-    }
-    if (req.method === "POST" && url.pathname === "/pair/cancel") {
-      return await handlePairCancel(req, res);
-    }
-    if (req.method === "POST" && url.pathname === "/pair/claim") {
+    if (req.method === "POST" &&
+        (url.pathname === "/pair/register" ||
+         url.pathname === "/pair/cancel" ||
+         url.pathname === "/pair/claim")) {
+      // §489: browser me khuli koi site simple
+      // POST se victim IP ka pair bucket jala
+      // sakti thi (sahi code bhi 429). Asal
+      // native client Origin bhejte hi nahi —
+      // Origin aaye toh mana, bucket achhuta.
+      if (req.headers.origin) {
+        return sendJson(res, 403,
+          { ok: false, error: "Mana hai." });
+      }
+      if (url.pathname === "/pair/register") {
+        return await handlePairRegister(req, res);
+      }
+      if (url.pathname === "/pair/cancel") {
+        return await handlePairCancel(req, res);
+      }
       return await handlePairClaim(req, res);
     }
     if (req.method === "POST" && url.pathname === "/bridge/send") {
@@ -6032,7 +6057,13 @@ server.on("upgrade", (req, socket, head) => {
             sock._idleFrameWindow = nowMs;
             sock._idleFrameCount = 0;
           }
-          if (++sock._idleFrameCount > 2000) {
+          // §489: idle data-frame kul frame budget
+          // se bahar tha — 64 socket x 2000/s =
+          // 128k frame-iteration/s. Asal idle phone
+          // ping/pong bhejta hai (alag budget) aur
+          // pair par banner/kexinit kuch hi frame;
+          // 64/s kaafi margin hai.
+          if (++sock._idleFrameCount > 64) {
             sock.destroy(); return;
           }
           sock._idleBytes = (sock._idleBytes || 0) +

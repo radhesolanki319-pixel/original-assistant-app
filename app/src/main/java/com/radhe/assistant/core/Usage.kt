@@ -1,5 +1,7 @@
 package com.radhe.assistant.core
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.tools.Tool
 import java.io.File
@@ -488,6 +490,13 @@ object UsageStore {
                 }
             if (truncated) {
                 null to ReadState.UNREADABLE
+            } else if (jsonTooDeep(text)) {
+                // §489: gehri teh wala crafted file
+                // parse par StackOverflow deta tha aur
+                // UNREADABLE bankar kabhi quarantine
+                // nahi hota tha — har hisaab par wahi
+                // girna. Teh-fail asal kharab hai.
+                null to ReadState.CORRUPT
             } else {
                 JSONObject(text) to ReadState.OK
             }

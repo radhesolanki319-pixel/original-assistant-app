@@ -26469,3 +26469,73 @@ proof, Jenna brain key/Google login, LAN door
 faisla, §426 background-music + §470 file
 darwaza phone proof. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §489 Do-agent audit jaal 7 (2026-12-21 subah, 07:33 run)
+
+Android 4 + relay 3 jaal band, design/boli/persona achhuta:
+- **buildChatExport ped-copy gayab:** JSONObject/
+  JSONArray ka poora ped + root.toString(2) dusri
+  poori copy — raw + ped + JSON + timeline ek
+  saath RAM peak. Ab JSON seedha StringBuilder me
+  (escape JSONObject.quote se waisa hi), ginati
+  field sessions ke baad (import JSONObject se
+  padhta hai, "exportTruncated": true roop waisa
+  hi). Spool/stream wala bada kadam bacha hai.
+- **deleteRecursively symlink jaal:** Drive-restore
+  rollback dabba (4 site) Kotlin deleteRecursively
+  leta tha — dabbe me symlink ghuse toh safai
+  bahar ka data uda deti. BackupTools wala
+  deleteTreeNoFollow (heap-stack + 256 batch) yaha
+  bhi; ab app me deleteRecursively kahin nahi.
+- **JSON teh bache site:** Usage (teh-fail ab
+  CORRUPT/quarantine, pehle UNREADABLE bankar har
+  hisaab par StackOverflow poison-loop), relay
+  poll + relay-seen, door screen/file/message/
+  GitHub-assets + door-seen, Drive list/error/
+  modified/create, VideoTools jawab + pending
+  file — sab parse se pehle jsonTooDeep (512).
+- **Google login callback:** ChatGPT wala hi jaal
+  — GET + /oauth-callback path pakka, dohra
+  code/state mana, state MessageDigest.isEqual se.
+- **Relay reply chaudaai:** teh jaanch ke saath
+  structural token ginati, reply par 1024 cap —
+  3MB many-keys parse ~130ms event-loop khata
+  tha; asal flat reply/body-string achhuta.
+- **Relay idle frame:** 2000/s/socket se 64/s —
+  64 idle socket ka 128k frame/s flood band;
+  asal idle ping/pong + banner/kexinit achhuta.
+- **Relay pair Origin mana:** browser simple-POST
+  victim IP ka pair bucket jala sakta tha; asal
+  native client Origin bhejte nahi, register/
+  cancel/claim par Origin aaye toh 403, bucket
+  achhuta.
+
+Jaanch: saari 108 Kotlin file standalone kotlinc
+1.9.20 (JDK 21, android-34, .compile-jars +
+ListenableFuture stub, -Xmx3g) exit 0, 1516
+class, sirf purani warning. Relay node --check saaf; smoke healthz
+200, Origin wala pair-claim 403, bina Origin
+handler tak gaya. git diff --check saaf.
+Local commit sirf is kaam ki fileon ka, push/APK
+nahi — §381–§489 agle ek-saath build me jayenge.
+Bache jaal: buildChatExport spool/stream,
+attach-photo fallback TOCTOU (bounds/decode do
+open, Jenna+Chat twin), history/yaad scrub
+dohra-bojh (har turn), SessionStore UI substr
+cap (cap-mulya + two-tier refetch), own-row
+light query, sthapit byte pehchan-bucket (CGNAT),
+CGNAT per-IP poller/reader cap reserve-band,
+pair-claim slow-lane + pairClaimIps per-room
+hisaab, Jobs HATAO confirm (UI, user-guide),
+ScreenControl do-exact-label (phone proof),
+update checker versionCode (workflow web UI),
+Drive resumable upload (phone test pehle),
+user-faisla wale (LAN HTTP chaabi, diagnostic
+cron-read, FLAG_SECURE, signing keystore tracked,
+ambiguous-POST, share-draft, same-URL DOM pin),
+widget phone jaanch.
+**WAITING_USER:** teen dimag, Drive, sticker
+proof, Jenna brain key/Google login, LAN door
+faisla, §426 background-music + §470 file
+darwaza phone proof. 'Sab chalta hai' proof se
+pehle nahi.

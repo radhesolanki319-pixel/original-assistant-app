@@ -227,9 +227,10 @@ object MuseDoorServer {
         try {
             val file = File(context.filesDir, "door-seen.json")
             if (!file.isFile || file.length() > 262_144L) return
-            val root = JSONObject(
+            val seenText =
                 file.readText(StandardCharsets.UTF_8)
-            )
+            if (jsonTooDeep(seenText)) return
+            val root = JSONObject(seenText)
             val keys = root.keys()
             while (keys.hasNext()) {
                 val id = keys.next()
@@ -1536,6 +1537,9 @@ object MuseDoorServer {
             epoch == doorEpoch && !isCancelled()
         }
         val json = try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
             JSONObject(body)
         } catch (ignored: Throwable) {
             return screenMana("Screen ki maang samajh nahi aayi.")
@@ -2207,6 +2211,9 @@ object MuseDoorServer {
             return fileError("Darwaza band ho gaya.")
         }
         val json = try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
             JSONObject(body)
         } catch (ignored: Throwable) {
             return fileError("File ka kaam samajh nahi aaya.")
@@ -2896,6 +2903,11 @@ object MuseDoorServer {
                         StandardCharsets.UTF_8
                     )
                 }
+                if (jsonTooDeep(body)) {
+                    throw java.io.IOException(
+                        "api-teh"
+                    )
+                }
                 val assets = JSONObject(body)
                     .optJSONArray("assets")
                 var apkUrl = ""
@@ -3117,6 +3129,9 @@ object MuseDoorServer {
         isCancelled: () -> Boolean = { false }
     ): JSONObject {
         val text = try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
             JSONObject(body).optString("text").trim()
         } catch (ignored: Throwable) {
             ""

@@ -1,5 +1,7 @@
 package com.radhe.assistant.gateway
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.content.Context
 import com.radhe.assistant.AssistantApp
 import com.radhe.assistant.core.BoundedRead
@@ -292,9 +294,10 @@ object MuseRelayClient {
             if (!file.isFile || file.length() > 262_144L) {
                 return
             }
-            val root = JSONObject(
+            val seenText =
                 file.readText(StandardCharsets.UTF_8)
-            )
+            if (jsonTooDeep(seenText)) return
+            val root = JSONObject(seenText)
             val keys = root.keys()
             while (keys.hasNext()) {
                 val id = keys.next()
@@ -764,6 +767,11 @@ object MuseRelayClient {
                 // ke header wale ack pakke hue.
                 confirmCancelAck(cancelAckIds)
                 return null
+            }
+            if (jsonTooDeep(text)) {
+                throw IllegalStateException(
+                    "relay-jawab-teh"
+                )
             }
             val parsed = JSONObject(text)
             // §450: 200 jawab pura padha/parse hua,

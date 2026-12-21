@@ -749,8 +749,8 @@ object GoogleLogin {
                     // header padhai ki galti use nahi
                     // maregi.
                 }
-                val target = requestLine.split(' ')
-                    .getOrNull(1).orEmpty()
+                val parts = requestLine.split(' ')
+                val target = parts.getOrNull(1).orEmpty()
                 // Kachra target par Uri.parse/
                 // getQueryParameter phenk sakta hai —
                 // woh bhi kachra judav hi hai, asal
@@ -758,20 +758,43 @@ object GoogleLogin {
                 // Pehle yahi galti poora login maar
                 // deti thi.
                 val code: String
-                val state: String
+                val stateOk: Boolean
                 try {
                     val uri =
                         Uri.parse("http://localhost$target")
-                    code = uri.getQueryParameter("code")
-                        .orEmpty()
-                    state = uri.getQueryParameter("state")
-                        .orEmpty()
+                    // §489: ChatGPT wala hi jaal — path
+                    // pakka, dohra code/state mana,
+                    // state milan samay-surakshit.
+                    if (parts.getOrNull(0) != "GET" ||
+                        uri.path != "/oauth-callback"
+                    ) {
+                        continue
+                    }
+                    val codes =
+                        uri.getQueryParameters("code")
+                    val states =
+                        uri.getQueryParameters("state")
+                    if (codes.size > 1 ||
+                        states.size != 1
+                    ) {
+                        continue
+                    }
+                    code = codes.firstOrNull().orEmpty()
+                    stateOk = java.security.MessageDigest
+                        .isEqual(
+                            states.first()
+                                .toByteArray(
+                                    Charsets.UTF_8
+                                ),
+                            expectedState.toByteArray(
+                                Charsets.UTF_8
+                            )
+                        )
                 } catch (ignored: Throwable) {
                     continue
                 }
-                val ok = code.isNotBlank() &&
-                    state == expectedState
-                if (state != expectedState) {
+                val ok = code.isNotBlank() && stateOk
+                if (!stateOk) {
                     // Kachra/nakli judav — asal callback
                     // ka intezaar jaari rakho, nakli code
                     // login bhi nahi marega.

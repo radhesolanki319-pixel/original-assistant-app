@@ -3144,9 +3144,22 @@ object SmartMemoryBackup {
     private fun buildChatExport(
         raw: RawChat
     ): ChatExport {
-        val sessionsJson = JSONArray()
-        val timeline = StringBuilder()
+        // §489: pehle JSONObject/JSONArray ka poora
+        // ped banta tha, phir root.toString(2) usi
+        // ke saath dusri poori copy — 64M akshar
+        // chat par raw + ped + JSON string +
+        // timeline ek saath RAM peak banate the.
+        // Ab JSON seedha StringBuilder me likhta
+        // hai (escape JSONObject.quote se waisa
+        // hi), ped wali copy gayab. Ginati wale
+        // field sessions ke baad aate hain — JSON
+        // me kram ka matlab nahi, import JSONObject
+        // se padhta hai; "exportTruncated": true
+        // wala roop waisa hi rakha hai.
+        val json = StringBuilder(1 shl 20)
+        val timeline = StringBuilder(1 shl 20)
         var messageCount = 0
+        var sessionCount = 0
         var truncated = raw.truncated
         var totalChars = 0
         var totalJsonBytes = 0L
@@ -3154,6 +3167,15 @@ object SmartMemoryBackup {
         val stamp = SimpleDateFormat(
             "yyyy-MM-dd HH:mm", Locale.US
         )
+        json.append("{\n  \"format\": ")
+            .append(
+                JSONObject.quote(
+                    "original-assistant-chat-v1"
+                )
+            )
+            .append(",\n  \"exportedAt\": ")
+            .append(System.currentTimeMillis())
+            .append(",\n  \"sessions\": [")
         for (session in raw.sessions) {
             if (stopExport) break
             val title = scrubWithLabels(session.title)
@@ -3166,15 +3188,21 @@ object SmartMemoryBackup {
                 break
             }
             totalJsonBytes += sessionBytes
-            val sessionJson = JSONObject()
-            sessionJson.put("id", session.id)
-            sessionJson.put("title", title)
-            sessionJson.put("createdAt", session.createdAt)
-            sessionJson.put("updatedAt", session.updatedAt)
+            if (sessionCount > 0) json.append(',')
+            sessionCount++
+            json.append("\n    {\n      \"id\": ")
+                .append(session.id)
+                .append(",\n      \"title\": ")
+                .append(JSONObject.quote(title))
+                .append(",\n      \"createdAt\": ")
+                .append(session.createdAt)
+                .append(",\n      \"updatedAt\": ")
+                .append(session.updatedAt)
+                .append(",\n      \"messages\": [")
             timeline.append("=== Session #")
                 .append(session.id).append(" ")
                 .append(title).append(" ===\n")
-            val messagesJson = JSONArray()
+            var sessionMessages = 0
             for (message in session.messages) {
                 val role = scrubWithLabels(message.role)
                 var content =
@@ -3211,11 +3239,21 @@ object SmartMemoryBackup {
                 }
                 totalChars += content.length
                 totalJsonBytes += messageBytes
-                val msg = JSONObject()
-                msg.put("role", role)
-                msg.put("content", content)
-                msg.put("createdAt", message.createdAt)
-                messagesJson.put(msg)
+                if (sessionMessages > 0) json.append(',')
+                sessionMessages++
+                json.append(
+                    "\n        {\n          \"role\": "
+                )
+                    .append(JSONObject.quote(role))
+                    .append(
+                        ",\n          \"content\": "
+                    )
+                    .append(JSONObject.quote(content))
+                    .append(
+                        ",\n          \"createdAt\": "
+                    )
+                    .append(message.createdAt)
+                    .append("\n        }")
                 messageCount++
                 timeline.append("[")
                     .append(
@@ -3230,18 +3268,26 @@ object SmartMemoryBackup {
             // Kachchi katarein is session ki ab
             // nahi chahiye — RAM peak kam rakho.
             session.messages.clear()
-            sessionJson.put("messages", messagesJson)
-            sessionsJson.put(sessionJson)
+            json.append(
+                if (sessionMessages > 0) {
+                    "\n      ]\n    }"
+                } else {
+                    "]\n    }"
+                }
+            )
         }
-        val root = JSONObject()
-        root.put("format", "original-assistant-chat-v1")
-        root.put("exportedAt", System.currentTimeMillis())
-        root.put("sessionCount", sessionsJson.length())
-        root.put("messageCount", messageCount)
-        root.put("exportTruncated", truncated)
-        root.put("sessions", sessionsJson)
+        json.append(
+            if (sessionCount > 0) "\n  ]," else "],"
+        )
+            .append("\n  \"sessionCount\": ")
+            .append(sessionCount)
+            .append(",\n  \"messageCount\": ")
+            .append(messageCount)
+            .append(",\n  \"exportTruncated\": ")
+            .append(truncated)
+            .append("\n}")
         return ChatExport(
-            root.toString(2), timeline.toString(),
+            json.toString(), timeline.toString(),
             messageCount, truncated, raw.failed
         )
     }
@@ -4572,7 +4618,7 @@ object SmartMemoryBackup {
             !smartJournalAppend(rollbackDir, "v1")
         ) {
             try {
-                rollbackDir.deleteRecursively()
+                deleteTreeNoFollow(rollbackDir)
             } catch (ignored: Throwable) {
             }
             throw IllegalStateException(
@@ -4932,7 +4978,7 @@ object SmartMemoryBackup {
             smartRestoreActive.set(false)
             if (journalResolved) {
                 try {
-                    rollbackDir.deleteRecursively()
+                    deleteTreeNoFollow(rollbackDir)
                 } catch (ignored: Throwable) {
                 }
             }
@@ -5457,7 +5503,7 @@ object SmartMemoryBackup {
                             }
                         }
                     if (complete) {
-                        dir.deleteRecursively()
+                        deleteTreeNoFollow(dir)
                         continue
                     }
                     journal.bufferedReader(Charsets.UTF_8)
@@ -5567,7 +5613,7 @@ object SmartMemoryBackup {
                     cronIds.addAll(cronJobIds(context))
                     reconcileCronAlarms(context, cronIds)
                 }
-                dir.deleteRecursively()
+                deleteTreeNoFollow(dir)
             }
             true
         } catch (ignored: Throwable) {
@@ -6832,6 +6878,69 @@ object SmartMemoryBackup {
     }
 
     /** Isi mirror ki purani asthayi copy saaf karo. */
+    /** §489: ped mitao par symlink ke paar kabhi
+     *  nahi (BackupTools wala hi jaal). Kotlin ka
+     *  deleteRecursively symlink folder ke andar
+     *  ghus kar bahar ka data mita deta tha —
+     *  rollback dabbe me symlink ghus jaye toh
+     *  safai asal folder uda deti. Heap stack +
+     *  256 batch, memory seema-band. */
+    private fun deleteTreeNoFollow(file: File) {
+        val stack =
+            ArrayDeque<Triple<File, Boolean, String>>()
+        stack.addLast(Triple(file, false, ""))
+        while (stack.isNotEmpty()) {
+            val (f, expanded, prevMark) =
+                stack.removeLast()
+            try {
+                if (java.nio.file.Files
+                        .isSymbolicLink(f.toPath()) ||
+                    !f.isDirectory
+                ) {
+                    f.delete()
+                    continue
+                }
+                if (expanded) {
+                    f.delete()
+                    continue
+                }
+                val batch = ArrayList<File>(256)
+                var more = false
+                java.nio.file.Files
+                    .newDirectoryStream(f.toPath())
+                    .use { entries ->
+                        for (entry in entries) {
+                            if (batch.size >= 256) {
+                                more = true
+                                break
+                            }
+                            batch.add(entry.toFile())
+                        }
+                    }
+                val mark = if (batch.isEmpty()) {
+                    ""
+                } else {
+                    batch.first().name + "\u0000" +
+                        batch.last().name + "\u0000" +
+                        batch.size
+                }
+                if (more && mark == prevMark) {
+                    stack.addLast(Triple(f, true, ""))
+                    continue
+                }
+                if (more) {
+                    stack.addLast(Triple(f, false, mark))
+                } else {
+                    stack.addLast(Triple(f, true, ""))
+                }
+                for (child in batch) {
+                    stack.addLast(Triple(child, false, ""))
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
     private fun deleteStaleMirrorTemps(
         context: Context,
         name: String,

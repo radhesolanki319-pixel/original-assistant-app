@@ -1,5 +1,7 @@
 package com.radhe.assistant.memory
 
+import com.radhe.assistant.providers.jsonTooDeep
+
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
@@ -2697,9 +2699,14 @@ object DriveSyncManager {
                     "list"
                 )
             }
-            val root = JSONObject(
+            val listBody =
                 readStream(connection.inputStream)
-            )
+            if (jsonTooDeep(listBody)) {
+                throw IllegalStateException(
+                    "Drive suchi jawab samajh nahi aaya"
+                )
+            }
+            val root = JSONObject(listBody)
             val files = root.optJSONArray("files")
             if (files != null) {
                 for (i in 0 until files.length()) {
@@ -2745,6 +2752,9 @@ object DriveSyncManager {
         action: String
     ): Nothing {
         val reason = try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
             JSONObject(body)
                 .optJSONObject("error")
                 ?.optJSONArray("errors")
@@ -2787,6 +2797,9 @@ object DriveSyncManager {
     /** Drive jawab se modifiedTime (server ghadi), na mile toh 0. */
     private fun parseModifiedMs(body: String): Long =
         try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
             java.time.Instant.parse(
                 JSONObject(body)
                     .optString("modifiedTime", "")
@@ -2839,6 +2852,11 @@ object DriveSyncManager {
             )
         }
         val body = readStream(connection.inputStream)
+        if (jsonTooDeep(body)) {
+            throw IllegalStateException(
+                "Drive jawab samajh nahi aaya"
+            )
+        }
         val id = JSONObject(body).optString("id", "")
         if (id.isBlank()) {
             throw IllegalStateException(

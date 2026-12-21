@@ -1,10 +1,13 @@
 // invokeOnCompletion(onCancelling=true): cancel par
+
 // blocking HTTP call turant katne ke liye lazmi hai,
 // warna handler job khatam hone par hi chalta tha
 // aur call readTimeout tak phansi rehti thi.
 @file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
 
 package com.radhe.assistant.tools
+
+import com.radhe.assistant.providers.jsonTooDeep
 
 import android.content.Context
 import android.content.Intent
@@ -698,6 +701,9 @@ class VideoGenerateTool(
                     )
                 } else {
                     try {
+                        if (jsonTooDeep(text)) {
+                            throw IllegalArgumentException()
+                        }
                         CallOutcome(
                             JSONObject(text),
                             truncated = bodyTruncated
@@ -1021,7 +1027,9 @@ class VideoGenerateTool(
             ) {
                 return jobs
             }
-            val root = JSONObject(file.readText())
+            val pendingText = file.readText()
+            if (jsonTooDeep(pendingText)) return jobs
+            val root = JSONObject(pendingText)
             val stored = root.optJSONObject("jobs")
             if (stored != null) {
                 val names = stored.names()
