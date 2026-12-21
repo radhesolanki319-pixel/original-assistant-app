@@ -20,6 +20,15 @@
          dega; bina anumati folder imaandar mana. -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- §493 naam se gaana: Lark playlist kataar deta
+         nahi, isliye phone ke gaano (MediaStore) me
+         naam dhoondhna hai. Anumati user dega; bina
+         anumati imaandar diagnostic milega. -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <!-- APK install: system installer khulega,
          aakhri tap user ka hi hoga. -->
     <uses-permission

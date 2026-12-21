@@ -10,6 +10,10 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.app.SearchManager
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
 import android.os.Bundle
 import android.provider.MediaStore
@@ -24,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.text.Normalizer
 import kotlin.coroutines.resume
 
@@ -92,10 +97,24 @@ import kotlin.coroutines.resume
  * nahi): play_named action session ki playlist
  * kataar (queue) padhta hai, naam match karke
  * skipToQueueItem se seedha wahi gaana lagata hai,
- * peeche se, Lark saamne khule bina. Kataar khaali
- * ho ya naam na mile toh playFromSearch(naam) ek
- * koshish hoti hai, fir imaandar diagnostic —
- * kataar me kitne gaane the, kuch naam kya the.
+ * peeche se, Lark saamne khule bina.
+ *
+ * §493 phone proof (2026-12-21 v190): Lark kataar
+ * deta hi nahi (cold aur load dono haalat me 0
+ * gaane), aur playFromSearch se screen par chooser
+ * khul gaya + galat gaana load hua. User ka pakka
+ * niyam: sab kuch peeche se, screen/app/chooser
+ * khule toh woh kadam nakami hai. Isliye naam wala
+ * raasta ab phone ke gaano me asal file dhoondhta
+ * hai (MediaStore + Lark folder, READ_MEDIA_AUDIO
+ * anumati user dega), mili file Lark session ko
+ * playFromUri se peeche chalane ko deta hai.
+ * Chooser/activity wala kadam hai hi nahi; cold
+ * haalat me bhi Lark activity nahi khulti, sirf
+ * browser/media-service se jagana hota hai. Na
+ * mile/na baje toh imaandar diagnostic — kataar,
+ * MediaStore/folder me kitne gaane dikhe, anumati
+ * hai ya nahi, Lark ke khaas button kya hain.
  * Bajne ka proof wahi sakht niyam: STATE_PLAYING
  * + asal naam, aur naam manga hue se match bhi
  * kare, tabhi safalta.
@@ -1358,6 +1377,212 @@ class MusicControlTool(
         val artist: String
     )
 
+    /** §493: phone par mili gaane ki asal file. */
+    private data class FileSong(
+        val uri: Uri,
+        val title: String,
+        val artist: String,
+        val source: String
+    )
+
+    /** Gaane padhne ki anumati hai kya (MediaStore
+     *  ya All-files). Bina anumati MediaStore dusre
+     *  app ke gaane dikhata hi nahi — wahi asal
+     *  wajah ho sakti hai file na milne ki. */
+    private fun audioReadGranted(): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 30 &&
+            Environment.isExternalStorageManager()
+        ) {
+            true
+        } else {
+            val permission = if (
+                Build.VERSION.SDK_INT >= 33
+            ) {
+                android.Manifest.permission
+                    .READ_MEDIA_AUDIO
+            } else {
+                android.Manifest.permission
+                    .READ_EXTERNAL_STORAGE
+            }
+            context.checkSelfPermission(permission) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    /** MediaStore ke saare gaane (naam/gayak/file).
+     *  Lark ke download gaane Music folder me hon
+     *  toh anumati ke saath yahan dikhenge. */
+    private fun mediaStoreSongs(): List<FileSong> {
+        val found = ArrayList<FileSong>()
+        try {
+            val collection =
+                MediaStore.Audio.Media
+                    .EXTERNAL_CONTENT_URI
+            val projection = arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.DISPLAY_NAME
+            )
+            context.contentResolver.query(
+                collection, projection, null, null, null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(
+                    MediaStore.Audio.Media._ID
+                )
+                val titleCol = cursor.getColumnIndex(
+                    MediaStore.Audio.Media.TITLE
+                )
+                val artistCol = cursor.getColumnIndex(
+                    MediaStore.Audio.Media.ARTIST
+                )
+                val nameCol = cursor.getColumnIndex(
+                    MediaStore.Audio.Media.DISPLAY_NAME
+                )
+                while (cursor.moveToNext() &&
+                    found.size < 5000 &&
+                    remainingMs() > 5_000L
+                ) {
+                    val id = if (idCol >= 0) {
+                        cursor.getLong(idCol)
+                    } else {
+                        -1L
+                    }
+                    if (id < 0L) continue
+                    val display = if (nameCol >= 0) {
+                        cursor.getString(nameCol)
+                            .orEmpty()
+                    } else {
+                        ""
+                    }
+                    val title = if (titleCol >= 0) {
+                        cursor.getString(titleCol)
+                            .orEmpty().trim()
+                    } else {
+                        ""
+                    }.ifBlank {
+                        display.substringBeforeLast(".")
+                    }
+                    if (title.isBlank()) continue
+                    val artist = if (artistCol >= 0) {
+                        cursor.getString(artistCol)
+                            .orEmpty().trim()
+                    } else {
+                        ""
+                    }
+                    found += FileSong(
+                        uri = Uri.withAppendedPath(
+                            collection, id.toString()
+                        ),
+                        title = title,
+                        artist = artist,
+                        source = "MediaStore"
+                    )
+                }
+            }
+        } catch (ignored: Throwable) {
+            // Anumati na ho toh khaali suchi — upar
+            // wala diagnostic asal wajah bolega.
+        }
+        return found
+    }
+
+    /** Lark ke jaane-maane folder seedha padho.
+     *  All-files anumati ho toh Android ke andar
+     *  wala hissa bhi; bina anumati jo dikhe wahi.
+     *  Gehrai seemit hai, poora phone nahi ghumega. */
+    private fun folderSongs(): List<FileSong> {
+        val found = ArrayList<FileSong>()
+        val roots = listOf(
+            "Music/Lark Player music",
+            "Documents/Lark Player",
+            "Music",
+            "Download"
+        )
+        val audioExt = setOf(
+            "mp3", "m4a", "aac", "ogg", "opus",
+            "flac", "wav", "mp4", "webm"
+        )
+        fun scan(dir: File, depth: Int) {
+            if (depth < 0 || found.size >= 5000) return
+            val children = try {
+                dir.listFiles()
+            } catch (ignored: Throwable) {
+                null
+            } ?: return
+            for (child in children) {
+                if (found.size >= 5000 ||
+                    remainingMs() <= 5_000L
+                ) return
+                try {
+                    if (child.isDirectory) {
+                        // Music/Download ke andar sirf
+                        // ek teh aur — poora ped nahi.
+                        if (depth > 0) scan(child, depth - 1)
+                    } else if (
+                        child.extension.lowercase() in
+                        audioExt && child.length() > 0L
+                    ) {
+                        found += FileSong(
+                            uri = Uri.fromFile(child),
+                            title = child.nameWithoutExtension,
+                            artist = "",
+                            source = "folder"
+                        )
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        val base = try {
+            Environment.getExternalStorageDirectory()
+        } catch (ignored: Throwable) {
+            null
+        } ?: return found
+        for (root in roots) {
+            scan(File(base, root), 2)
+        }
+        // Ek hi file do raaste se aayi ho toh ek baar.
+        return found.distinctBy { it.uri.toString() }
+    }
+
+    /** Session ke custom action ke naam — diagnostic
+     *  ke liye, taaki pata chale Lark peeche se kya
+     *  karne deta hai. */
+    private fun customActionNames(
+        controller: MediaController?
+    ): List<String> = try {
+        controller?.playbackState?.customActions
+            .orEmpty().map { it.action }.take(12)
+    } catch (ignored: Throwable) {
+        emptyList()
+    }
+
+    /**
+     * §493: Lark ko peeche se jagao, activity khole
+     * bina — pehle browser judai, fir media service
+     * ko media-button intent. User ne saaf mana kiya
+     * hai Lark saamne kholna, isliye openLarkActivity
+     * wala kadam yahan hai hi nahi. Session na mile
+     * toh imaandar mana, chooser/activity kabhi nahi.
+     */
+    private suspend fun wakeLarkBackground():
+        MediaController? {
+        larkSession()?.let { return it }
+        if (!fireAllowed(4_000L)) return null
+        connectBrowser()?.let { return it }
+        if (fireAllowed(2_400L)) {
+            sendMediaButtonToLarkService()
+            repeat(6) {
+                delay(minOf(400L, maxOf(0L, remainingMs())))
+                larkSession()?.let { return it }
+            }
+        }
+        return larkSession()
+    }
+
     /** Session ki playlist kataar, naam sahit. Lark
      *  kataar deta hi nahi toh khaali suchi — wahi
      *  diagnostic hai, andaza nahi lagega. */
@@ -1470,14 +1695,38 @@ class MusicControlTool(
                 "sakti — notification seva abhi judi " +
                 "nahi hai. Thodi der baad phir poochho."
         }
+        // §493 diagnostic: kataar ke saath phone ke
+        // gaane kitne dikhte hain aur anumati hai
+        // ya nahi — naam wala raasta kahan atka hai
+        // ek jaanch me pakka ho jayega.
+        val fileBaat = "Phone ke gaane: MediaStore " +
+            "me ${mediaStoreSongs().size}, Lark " +
+            "folder me ${folderSongs().size}; gaane " +
+            "padhne ki anumati " +
+            (if (audioReadGranted()) {
+                "hai."
+            } else {
+                "nahi hai."
+            })
         val controller = pickFor("play", sessions())
             ?: return "Playlist kataar khaali mili — " +
                 "Lark ka session hi nahi mila, gaana " +
-                "load hi nahi hai."
+                "load hi nahi hai. $fileBaat"
         val songs = queueSongs(freshOf(controller))
         if (songs.isEmpty()) {
+            val actions =
+                customActionNames(freshOf(controller))
+            val actionBaat = if (actions.isEmpty()) {
+                "Lark ke khaas button: koi nahi."
+            } else {
+                "Lark ke khaas button: " +
+                    actions.joinToString(", ") {
+                        PromptFence.strip(it).take(40)
+                    } + "."
+            }
             return "Playlist kataar khaali mili — " +
                 "Lark ne kataar ke gaane diye hi nahi. " +
+                "$fileBaat $actionBaat " +
                 describe(freshOf(controller))
         }
         val names = songs.take(30).mapIndexed { i, song ->
@@ -1486,6 +1735,102 @@ class MusicControlTool(
         }.joinToString("; ")
         return "Playlist kataar me ${songs.size} gaane " +
             "hain: $names"
+    }
+
+    /** File suchi me sabse pakka naam match. */
+    private fun bestFileSong(
+        wanted: String,
+        files: List<FileSong>
+    ): FileSong? = files.withIndex()
+        .map { (index, song) ->
+            Triple(
+                matchScore(wanted, song.title, song.artist),
+                index, song
+            )
+        }
+        .filter { it.first > 0 }
+        .sortedWith(
+            compareByDescending<Triple<Int, Int, FileSong>> {
+                it.first
+            }.thenBy { it.second }
+        )
+        .firstOrNull()?.third
+
+    /**
+     * §493: mili hui file Lark session ko peeche se
+     * chalane ko do (playFromUri). Chooser/activity
+     * wala kadam hai hi nahi — Lark ne file chalayi
+     * nahi toh imaandar diagnostic, safalta tabhi
+     * jab wahi naam asal me bajta dikhe.
+     */
+    private suspend fun playFileSong(
+        controller: MediaController,
+        song: FileSong,
+        wanted: String
+    ): String {
+        val fresh = freshOf(controller)
+        if (!fireAllowed(5_000L)) return deadlineMessage()
+        try {
+            context.grantUriPermission(
+                LARK_PACKAGE, song.uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (ignored: Throwable) {
+        }
+        val extras = Bundle().apply {
+            putString(
+                MediaMetadata.METADATA_KEY_TITLE,
+                song.title
+            )
+            if (song.artist.isNotBlank()) {
+                putString(
+                    MediaMetadata.METADATA_KEY_ARTIST,
+                    song.artist
+                )
+            }
+        }
+        try {
+            fresh.transportControls
+                .playFromUri(song.uri, extras)
+            firedSideEffect = true
+            fresh.transportControls.play()
+        } catch (ignored: Throwable) {
+        }
+        val playing = awaitPlaying(fresh, 6000)
+        val after = freshOf(fresh)
+        val afterTitle = realTitle(after)
+        val nameOk = afterTitle != null && (
+            matchScore(wanted, afterTitle, "") > 0 ||
+                matchScore(song.title, afterTitle, "") > 0
+            )
+        return when {
+            playing && nameOk -> describe(after)
+            playing ->
+                "Manga wala gaana pakka nahi baja 🫠 " +
+                    "File mili thi (\"" +
+                    PromptFence.strip(song.title).take(80) +
+                    "\"), par abhi yeh baj raha hai: " +
+                    describe(after)
+            else -> {
+                val actions = customActionNames(after)
+                val actionBaat = if (actions.isEmpty()) {
+                    "Lark ne peeche se chalane ka koi " +
+                        "khaas button bhi nahi diya."
+                } else {
+                    "Lark ke khaas button yeh hain: " +
+                        actions.joinToString(", ") {
+                            PromptFence.strip(it).take(40)
+                        } + "."
+                }
+                "\"" + PromptFence.strip(wanted).take(80) +
+                    "\" wala gaana peeche se nahi laga " +
+                    "payi 🫠 File mil gayi thi (\"" +
+                    PromptFence.strip(song.title).take(80) +
+                    "\", ${song.source} se), par Lark ne " +
+                    "use peeche se chalaya nahi. " +
+                    "$actionBaat Abhi: " + describe(after)
+            }
+        }
     }
 
     /**
@@ -1522,20 +1867,38 @@ class MusicControlTool(
         if (controller == null ||
             !sessionLoaded(controller)
         ) {
-            // Cold haalat: Lark ko jagao (ek pal
-            // saamne aa sakta hai, withRestore wapas
-            // bhej dega), fir kataar padho.
-            controller = wakeLark() ?: controller
+            // §493 cold haalat: Lark ko peeche se
+            // jagao, activity khole bina. User ne
+            // saaf mana kiya hai Lark saamne kholna.
+            controller = wakeLarkBackground() ?: controller
         }
         if (controller == null) {
+            val files = mediaStoreSongs() + folderSongs()
+            val fileBest = bestFileSong(wanted, files)
+            val fileBaat = when {
+                fileBest != null ->
+                    "Gaane ki file mil gayi thi (\"" +
+                        PromptFence.strip(fileBest.title)
+                            .take(80) +
+                        "\"), par Lark ka session peeche " +
+                        "se jaga hi nahi, isliye chalana " +
+                        "kisko bolu wahi nahi mila."
+                !audioReadGranted() ->
+                    "Gaane padhne ki anumati bhi nahi " +
+                        "hai, isliye phone ke gaano me " +
+                        "naam dhoondh hi nahi payi. " +
+                        "Settings me Jenna ko gaane/" +
+                        "file anumati de do, fir naam " +
+                        "bolo."
+                else ->
+                    "Phone ke ${files.size} gaano me " +
+                        "bhi yeh naam nahi mila."
+            }
             return withRestore(
-                "Lark ka session hi nahi mila, isliye " +
-                    "\"" + PromptFence.strip(wanted)
-                        .take(80) +
-                    "\" wala gaana nahi laga payi 🫠 " +
-                    "Ek baar Lark khol kar gaana chala " +
-                    "do, fir naam bolo, seedha wahi " +
-                    "laga dungi."
+                "\"" + PromptFence.strip(wanted)
+                    .take(80) +
+                    "\" wala gaana peeche se nahi " +
+                    "laga payi 🫠 $fileBaat"
             )
         }
         val fresh = freshOf(controller)
@@ -1604,28 +1967,21 @@ class MusicControlTool(
                 }
             )
         }
-        // Kataar me naam nahi mila (ya kataar hi
-        // khaali hai) — khoj wala raasta ek baar.
-        // Lark me search-play pakka nahi hai, isliye
-        // natija asal naam se hi jaancha jayega.
-        if (fireAllowed(4_000L)) {
-            try {
-                fresh.transportControls
-                    .playFromSearch(wanted, null)
-                firedSideEffect = true
-            } catch (ignored: Throwable) {
-            }
-            val playing = awaitPlaying(fresh, 4500)
-            val after = freshOf(fresh)
-            val afterTitle = realTitle(after)
-            if (playing && afterTitle != null &&
-                matchScore(wanted, afterTitle, "") > 0
-            ) {
-                return withRestore(describe(after))
-            }
-            if (deadlineHit || revokedHit) {
-                return deadlineMessage()
-            }
+        // §493 kataar me naam nahi mila (Lark kataar
+        // deta hi nahi, phone proof ho chuka hai) —
+        // ab phone ke gaano me asal file dhoondho aur
+        // Lark session ko peeche se wahi chalane ko
+        // do. playFromSearch wala kadam hata diya:
+        // usse screen par chooser khul gaya tha aur
+        // galat gaana load hua tha.
+        val mediaSongs = mediaStoreSongs()
+        val folderList = folderSongs()
+        val files = mediaSongs + folderList
+        val fileBest = bestFileSong(wanted, files)
+        if (fileBest != null) {
+            return withRestore(
+                playFileSong(fresh, fileBest, wanted)
+            )
         }
         val sample = songs.take(6).joinToString("; ") {
             PromptFence.strip(it.title).take(60)
@@ -1638,12 +1994,25 @@ class MusicControlTool(
                 "me yeh naam nahi mila. Kuch naam " +
                 "yeh the: $sample"
         }
+        val fileBaat = if (!audioReadGranted()) {
+            "Gaane padhne ki anumati nahi hai, " +
+                "isliye phone ke gaano me naam " +
+                "dhoondh hi nahi payi (MediaStore me " +
+                "${mediaSongs.size}, Lark folder me " +
+                "${folderList.size} gaane dikhe). " +
+                "Settings me Jenna ko gaane/file " +
+                "anumati de do, fir naam bolo."
+        } else {
+            "Phone ke gaano me bhi naam nahi mila " +
+                "(MediaStore me ${mediaSongs.size}, " +
+                "Lark folder me ${folderList.size} " +
+                "gaane dikhe)."
+        }
         return withRestore(
             "\"" + PromptFence.strip(wanted).take(80) +
-                "\" wala gaana direct nahi laga payi " +
-                "🫠 $kataarBaat. Naam se khoj bhi try " +
-                "ki, wahi gaana baja pakka nahi hua. " +
-                "Abhi: " + describe(freshOf(fresh))
+                "\" wala gaana peeche se nahi laga " +
+                "payi 🫠 $kataarBaat. $fileBaat Abhi: " +
+                describe(freshOf(fresh))
         )
     }
 

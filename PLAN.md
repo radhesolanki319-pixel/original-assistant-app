@@ -26609,3 +26609,36 @@ install ke baad: body jaanch, queue, play_named
 "spider man", vision frame consent ke baad, wake
 bol kar jawab awaaz me. 'Sab chalta hai' proof se
 pehle nahi.
+
+## §493 Naam-gaana peeche wala raasta (2026-12-21)
+v190 phone proof: Lark playlist kataar deta hi
+nahi (cold aur load dono haalat me 0 gaane),
+playFromSearch se screen par chooser khul gaya aur
+galat gaana load hua. User ne saaf chuna: "Nahi,
+peeche wala raasta banao" aur pakka niyam diya —
+sab kuch background me, screen/app/chooser khule
+toh woh kadam nakami hai; Jenna Kiwi ki apni body
+hai, aadha-adhura nahi. Gaana jo chahiye: "Post
+Malone, Swae Lee - Sunflower".
+Naya raasta: play_named pehle kataar (mile toh
+skipToQueueItem), warna phone ke gaano me asal
+file dhoondhta hai — MediaStore.Audio (naya
+READ_MEDIA_AUDIO anumati, purane Android ke liye
+READ_EXTERNAL_STORAGE maxSdk 32) + Lark ke folder
+(Music/Lark Player music, Documents/Lark Player,
+Music, Download, seemit gehrai). Mili file Lark
+session ko playFromUri se peeche chalane ko milti
+hai, uri anumati Lark ko grant karke. Chooser/
+activity wala kadam hata diya; cold haalat me bhi
+Lark activity nahi khulti, sirf browser/media-
+service se jagana hota hai, session na mile toh
+imaandar mana. queue action diagnostic badha:
+MediaStore/folder me kitne gaane dikhe, anumati
+hai ya nahi, Lark ke khaas button kya hain.
+Safalta tabhi jab wahi naam STATE_PLAYING me
+asal naam ke saath baje. Version 191/0.191.0,
+mohar wahi, design/boli achhuta. Phone proof
+install + File/gaane anumati ke baad: pehle
+queue diagnostic, fir play_named "sunflower" —
+Lark/chooser saamne khule bina Sunflower baje
+tabhi pura mana jayega.
