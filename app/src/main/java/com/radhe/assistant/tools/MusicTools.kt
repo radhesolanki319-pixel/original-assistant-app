@@ -2309,12 +2309,97 @@ class MusicControlTool(
             )
     }
 
-    /** Ek hi naam ki do entries takkar na banein. */
+    /**
+     * §497 ek hi gaane ki do copy ka core naam:
+     * bracket wala hissa ("(Spider-Man: Into the
+     * Spider-Verse)", "[Official Audio]"), aakhir ke
+     * tag shabd (official video/audio/lyrics) aur
+     * feat. wala hissa hata kar normalize. Phone par
+     * Sunflower ki do copy isi suffix ke farak se
+     * takkar ban gayi thi — asal me ek hi gaana tha.
+     */
+    private fun coreTitleKey(title: String): String {
+        var text = title
+        repeat(3) {
+            text = text.replace(
+                Regex(
+                    "\\([^()]*\\)|\\[[^\\[\\]]*\\]|" +
+                        "\\{[^}]*\\}"
+                ),
+                " "
+            )
+        }
+        val tokens = normalizeName(text).split(" ")
+            .filter { it.isNotBlank() }
+            .toMutableList()
+        val featAt = tokens.indexOfFirst {
+            it == "feat" || it == "ft" ||
+                it == "featuring"
+        }
+        if (featAt > 0) {
+            while (tokens.size > featAt) {
+                tokens.removeAt(tokens.lastIndex)
+            }
+        }
+        val tagWords = setOf(
+            "official", "video", "audio", "lyrics",
+            "lyric", "hd", "4k", "full", "visualizer",
+            "mv", "song", "music"
+        )
+        while (tokens.size > 1 &&
+            tokens.last() in tagWords
+        ) {
+            tokens.removeAt(tokens.lastIndex)
+        }
+        return tokens.joinToString(" ")
+            .ifBlank { normalizeName(title) }
+    }
+
+    /** Singer ek hi hai ya ek taraf khaali hai. */
+    private fun sameArtist(
+        first: String,
+        second: String
+    ): Boolean {
+        val firstNorm = normalizeName(first)
+        val secondNorm = normalizeName(second)
+        if (firstNorm.isBlank() ||
+            secondNorm.isBlank() ||
+            firstNorm == secondNorm
+        ) {
+            return true
+        }
+        val firstTokens = firstNorm.split(" ").toSet()
+        val secondTokens = secondNorm.split(" ").toSet()
+        return firstTokens.containsAll(secondTokens) ||
+            secondTokens.containsAll(firstTokens)
+    }
+
+    /**
+     * Ek hi gaane ki do copy takkar na banein (§497):
+     * core naam barabar aur singer ek/khaali ho toh
+     * dusri copy hat jati hai, sabse pakki (upar
+     * wali) copy bajti hai. Asal alag gaane — core
+     * naam alag, ya ek naam par do alag singer —
+     * dono rehte hain, takkar par naam bata kar
+     * poochha jayega.
+     */
     private fun <T> distinctRanked(
         ranked: List<Ranked<T>>
     ): List<Ranked<T>> {
-        val seen = HashSet<String>()
-        return ranked.filter { seen.add(it.titleNorm) }
+        val keptArtists =
+            HashMap<String, MutableList<String>>()
+        return ranked.filter { entry ->
+            val core = coreTitleKey(entry.title)
+                .ifBlank { entry.titleNorm }
+            val artists = keptArtists.getOrPut(core) {
+                mutableListOf()
+            }
+            val duplicate = artists.any {
+                sameArtist(it, entry.artist)
+            }
+            if (!duplicate) artists += entry.artist
+            !duplicate
+        }
     }
 
     /** Paas wale naam gin kar batao, user chun sake. */
@@ -2416,7 +2501,11 @@ class MusicControlTool(
         larkBaat: String
     ): String {
         if (!fireAllowed(5_000L)) return deadlineMessage()
-        val seen = HashSet<String>()
+        // §497 kataar me bhi ek gaane ki ek hi copy —
+        // core naam + singer se dedup, warna next par
+        // wahi gaana dobara bajega.
+        val keptArtists =
+            HashMap<String, MutableList<String>>()
         val queue = ArrayList<JennaPlayer.Song>()
         var startIndex = -1
         // Chuna gaana kataar me pakka pehle mile.
@@ -2424,8 +2513,18 @@ class MusicControlTool(
             it.uri != song.uri
         }
         for (file in ordered) {
-            val key = normalizeName(file.title)
-            if (key.isBlank() || !seen.add(key)) continue
+            val key = coreTitleKey(file.title)
+            if (key.isBlank()) continue
+            val artists = keptArtists.getOrPut(key) {
+                mutableListOf()
+            }
+            if (artists.any {
+                    sameArtist(it, file.artist)
+                }
+            ) {
+                continue
+            }
+            artists += file.artist
             if (file.uri == song.uri) {
                 startIndex = queue.size
             }

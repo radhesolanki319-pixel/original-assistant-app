@@ -26745,3 +26745,31 @@ takkar suchi. Phone proof install ke baad: scan_library
 ginati, play_named "sumbar" aur winter wala, naam/
 avatar dikhe, hey kiwi, as_kiwi bulbula. 'Ho gaya'
 proof se pehle nahi.
+
+## §497 Ek gaane ki do copy takkar nahi (2026-12-21)
+v194 phone proof: scan_library pass (1964 gaane),
+play_named "sumbar" par sombr - back to friends Kiwi
+peeche baja, screen kuch nahi khula. Kami: play_named
+"spider man" / "sunflower post malone" par takkar ruk
+gaya kyunki Sunflower ki do copy thi, naam ke aakhir
+ke bracket/tag hisse me farak tha.
+Fix: dedup ab core naam par hai — bracket wala hissa
+("(Spider-Man: Into the Spider-Verse)", "[Official
+Audio]"), aakhir ke tag shabd (official video/audio/
+lyrics) aur feat. wala hissa hata kar normalize;
+core naam barabar aur singer ek/khaali ho toh dusri
+copy hat jati hai, sabse pakki copy bajti hai. Asal
+alag gaane (core naam alag, ya ek naam par do alag
+singer) dono rehte hain — takkar par paas wale naam
+bata kar poochhna waisa hi hai. Kiwi player ki kataar
+me bhi ek gaane ki ek hi copy, warna next par wahi
+gaana dobara bajega. Library scan wali ginati waisi
+hi hai, dedup rank/kataar par hai taaki slowed/plain
+me se manga wala version upar rahe.
+Version 195/0.195.0, naam Kiwi, package
+com.radhe.assistant, mohar wahi, design/boli achhuta,
+sab peeche. Jaanch: 109 Kotlin file standalone
+kotlinc exit 0 (1546 class). Phone proof install ke
+baad play_named "spider man" se hoga — Sunflower
+peeche baje, screen kuch na khule. 'Ho gaya' proof
+se pehle nahi.
