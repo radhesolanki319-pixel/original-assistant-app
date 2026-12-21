@@ -26851,3 +26851,40 @@ Jaanch: 111 Kotlin file standalone kotlinc exit 0
 jodna (kadam 3) + relay ring (kadam 4) baaki hai;
 APK v196 ek bada build sab ke saath, drip-feed nahi.
 Phone proof uske baad hi, 'ho gaya' abhi nahi.
+
+## §500 Call page jodna — teesra kadam (2026-12-22 raat)
+Maujooda callscreen/callbar design achhuta (koi
+visual badlav nahi), sirf asal haalat judi: nakli
+timer-cycle hata, asal app me haalat CallEngine se
+aati hai. Bridge (JennaBridge): startCall() asal
+call shuru (mic anumati na ho toh dabba, anumati
+milte hi call, na mile toh imaandar Kiwi-boli line),
+endCall() asal band (tala ke peeche bhi band karna
+khula, suraksha wala kaam), setCallMuted(bool) asal
+mic band/chalu aur asal haalat wapas, bargeInCall()
+bolte/sochte waqt screen/chehre tap se tokna.
+Page ko window.__kiwiCallState(JSON-string) milta
+hai: {state: ringing/listening/thinking/speaking/
+ended/idle, muted, elapsedSec, line?, heard?,
+reply?} — status line, speaking wave/avatar, mute
+icon aur timer (call screen + callbar dono) isi
+asal haalat se; timer native elapsedSec se bandha
+hai, anumati dabbe ka samay bhi gina jata hai.
+Khatm par wahi purani 'Call ended · m:ss' line,
+galti/mana par Kiwi-boli line usi jagah. Tala
+(app-lock): tala par call shuru nahi, haalat/boli
+baat page ko nahi jati, chalti call tala lagte hi
+band aur call UI scrub se chup-chaap band. Har
+bridge/listener catch(Throwable), raw error kabhi
+nahi. Preview (bridge na ho) me purana namuna
+cycle waisa hi, asal app me nahi chalta.
+Speaker/camera button abhi design wale toggle hi
+hain, asal kaam unse nahi joda.
+Jaanch: 111 Kotlin file standalone kotlinc exit 0
+(1560 class, .compile-jars classpath), JS syntax
+node --check pass. Version nahi badha (195 hi),
+push/APK nahi. Relay ring (kadam 4) baaki hai;
+APK v196 ek bada build kadam 4 ke baad, drip-feed
+nahi. Phone proof uske baad hi: call dabaa kar
+bolo -> jawab awaaz me, mute asal, tap se tokna,
+end asal. 'Ho gaya' proof se pehle nahi.

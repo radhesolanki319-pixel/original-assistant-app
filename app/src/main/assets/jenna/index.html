@@ -10808,6 +10808,11 @@
       var micOffIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V5a3 3 0 0 0-5.94-.6"/><path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.8 3.2M12 18v3"/></svg>';
       var callSecs = 0, callTimers = [], callTick = null, muted = false, phase = 'Connecting...';
       var callActive = false;
+      /* Asal call (§500): haalat CallEngine se __kiwiCallState
+         me aati hai; timer native elapsedSec se bandha hai.
+         Bridge na ho (preview) tabhi purana namuna cycle. */
+      var asalCall = !!(window.JennaBridge && JennaBridge.startCall);
+      var callStartEpoch = 0;
       function fmtCall(sec) {
         var m = Math.floor(sec / 60), r = sec % 60;
         return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
@@ -10835,7 +10840,15 @@
         });
         callStatus.textContent = muted ? 'You are muted' : phase;
       }
-      function toggleMute() { muted = !muted; syncMute(); }
+      function toggleMute() {
+        if (asalCall && callActive) {
+          try { muted = !!JennaBridge.setCallMuted(!muted); }
+          catch (err) { return; }
+        } else {
+          muted = !muted;
+        }
+        syncMute();
+      }
       function showChatDuringCall() {
         if (!callActive) return;
         callScreen.classList.remove('open');
@@ -10854,9 +10867,17 @@
         callScreen.classList.add('open');
         callScreen.setAttribute('aria-hidden', 'false');
       }
-      function startCall() {
+      function tickCallTime() {
+        if (callStartEpoch) {
+          callSecs = Math.max(0,
+            Math.floor((Date.now() - callStartEpoch) / 1000));
+        }
+        callTime.textContent = fmtCall(callSecs);
+        if (callBarTime) callBarTime.textContent = fmtCall(callSecs);
+      }
+      function openCallUi() {
         stopCallTimers();
-        callSecs = 0; muted = false;
+        callSecs = 0; muted = false; callStartEpoch = Date.now();
         syncMute();
         speakerBtn.classList.remove('on'); speakerBtn.setAttribute('aria-pressed', 'false');
         cameraBtn.classList.remove('on'); cameraBtn.setAttribute('aria-pressed', 'false');
@@ -10867,10 +10888,18 @@
         hideCallBar();
         setPhase('Connecting...', false);
         callScreen.classList.add('open'); callScreen.setAttribute('aria-hidden', 'false');
-        callTick = setInterval(function () {
-          callSecs++; callTime.textContent = fmtCall(callSecs);
-          if (callBarTime) callBarTime.textContent = fmtCall(callSecs);
-        }, 1000);
+        callTick = setInterval(tickCallTime, 1000);
+      }
+      function startCall() {
+        openCallUi();
+        if (asalCall) {
+          /* Screen pehle, bridge baad me: anumati dabba ya
+             imaandar mana __kiwiCallState se aayega. */
+          try { JennaBridge.startCall(); } catch (err) {
+            finishCall('Call nahi lagi, ek baar phir try karo na.');
+          }
+          return;
+        }
         callTimers.push(setTimeout(function () { setPhase('Listening', false); }, 1400));
         var steps = [['Thinking', false, 1700], ['Kiwi is speaking', true, 4600], ['Listening', false, 3400]];
         var stepIdx = 0;
@@ -10881,9 +10910,20 @@
         }
         callTimers.push(setTimeout(cycle, 3400));
       }
-      function endCall() {
+      function finishCall(note) {
+        if (!callActive && !callScreen.classList.contains('open')) {
+          if (note) {
+            var only = document.createElement('div');
+            only.className = 'callendedline';
+            only.textContent = note;
+            chatBox.appendChild(only);
+            scrollChat();
+          }
+          return;
+        }
+        tickCallTime();
         var dur = callSecs;
-        callActive = false;
+        callActive = false; callStartEpoch = 0;
         hideCallBar();
         stopCallTimers();
         callScreen.classList.remove('open', 'speaking', 'cameraon'); setLiveState('listening');
@@ -10892,34 +10932,67 @@
         phone.classList.add('chatting');
         var line = document.createElement('div');
         line.className = 'callendedline';
-        line.textContent = 'Call ended \u00b7 ' + Math.floor(dur / 60) + ':' +
-          ((dur % 60) < 10 ? '0' : '') + (dur % 60);
+        line.textContent = note || ('Call ended \u00b7 ' +
+          Math.floor(dur / 60) + ':' +
+          ((dur % 60) < 10 ? '0' : '') + (dur % 60));
         chatBox.appendChild(line);
         scrollChat();
       }
-      var asalCall = !!(window.JennaBridge && JennaBridge.send);
+      function endCall() {
+        if (asalCall) {
+          try { JennaBridge.endCall(); } catch (err) {}
+        }
+        finishCall(null);
+      }
+      /* Native haalat (§500): {state, muted, elapsedSec,
+         line?, heard?, reply?} JSON-string me. Design wahi,
+         sirf haalat/timer asal. Tala par native kuch
+         bhejta hi nahi; scrub neeche call UI band karta hai. */
+      window.__kiwiCallState = function (json) {
+        var data = null;
+        try { data = JSON.parse(json); } catch (err) { return; }
+        if (!data || !data.state) return;
+        if (data.state === 'ended' || data.state === 'idle') {
+          if (typeof data.elapsedSec === 'number' && callActive) {
+            callSecs = Math.max(0, Math.floor(data.elapsedSec));
+            callStartEpoch = Date.now() - callSecs * 1000;
+          }
+          finishCall(data.line || null);
+          return;
+        }
+        if (!callActive) openCallUi();
+        if (typeof data.elapsedSec === 'number') {
+          callStartEpoch = Date.now() -
+            Math.max(0, Math.floor(data.elapsedSec)) * 1000;
+          tickCallTime();
+        }
+        if (typeof data.muted === 'boolean' && data.muted !== muted) {
+          muted = data.muted; syncMute();
+        }
+        if (data.state === 'ringing') setPhase('Ringing...', false);
+        else if (data.state === 'listening') setPhase('Listening', false);
+        else if (data.state === 'thinking') setPhase('Thinking', false);
+        else if (data.state === 'speaking') setPhase('Kiwi is speaking', true);
+        if (muted) callStatus.textContent = 'You are muted';
+      };
+      /* Tala lagte hi call UI chup-chaap band — koi line,
+         koi haalat parda ke peeche nahi bachegi. */
+      if (typeof onLockScrub === 'function') {
+        onLockScrub(function () {
+          callActive = false; callStartEpoch = 0; muted = false;
+          stopCallTimers();
+          hideCallBar();
+          callScreen.classList.remove('open', 'speaking', 'cameraon');
+          callScreen.setAttribute('aria-hidden', 'true');
+          setLiveState('listening');
+        });
+      }
       if (location.hash === '#livecall' && !asalCall) {
         startCall();
         callTimers.push(setTimeout(function () { setPhase('Kiwi is speaking', true); }, 1550));
       }
       callBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (asalCall) {
-          /* Asal call (sunna-jawab-bolna loop) abhi bana hi
-             nahi hai — timer wali nakli call screen user ko
-             "Kiwi sun rahi hai" ka jhootha bharosa deti thi.
-             Imaandar line + asal mic khul jata hai, boli hui
-             baat aam chat raaste dimag ko jati hai. */
-          var line = document.createElement('div');
-          line.className = 'callendedline';
-          line.textContent = 'Call abhi judaa nahi hai \u00B7 mic dabaa kar bolo';
-          chatBox.appendChild(line);
-          scrollChat();
-          if (JennaBridge.startListening) {
-            try { JennaBridge.startListening(); } catch (err) {}
-          }
-          return;
-        }
         if (callActive) showCallScreen(); else startCall();
       });
       muteBtn.addEventListener('click', function (e) {
@@ -10939,7 +11012,17 @@
       callScreen.querySelector('.callend').addEventListener('click', function (e) {
         e.stopPropagation(); endCall();
       });
-      callScreen.addEventListener('click', function (e) { e.stopPropagation(); });
+      callScreen.addEventListener('click', function (e) {
+        e.stopPropagation();
+        /* Bolte/sochte waqt chehre/screen par tap = tokna:
+           Kiwi chup, mic phir khula (asal bridge se). */
+        if (asalCall && callActive &&
+            callScreen.classList.contains('open') &&
+            (phase === 'Kiwi is speaking' || phase === 'Thinking') &&
+            JennaBridge.bargeInCall) {
+          try { JennaBridge.bargeInCall(); } catch (err) {}
+        }
+      });
       if (chatBtn) chatBtn.addEventListener('click', function (e) {
         e.stopPropagation(); showChatDuringCall();
       });

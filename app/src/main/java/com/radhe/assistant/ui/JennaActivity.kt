@@ -26,6 +26,8 @@ import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.service.ShizukuControl
 import com.radhe.assistant.stickers.StickerContentProvider
+import com.radhe.assistant.voice.CallEngine
+import com.radhe.assistant.voice.CallState
 import com.radhe.assistant.voice.VoiceEngine
 import com.radhe.assistant.voice.WakeWordEngine
 import android.content.Intent
@@ -292,6 +294,14 @@ class JennaActivity : Activity() {
     // Mic dialog asal me khula hai — dohra tap dusra
     // recognizer nahi kholega.
     @Volatile private var micInFlight = false
+    // Call (§500): asal call kab shuru hui
+    // (elapsedRealtime) — page ka timer isi se
+    // bandha hai, nakli ginti nahi. Mic anumati
+    // dabba khula ho toh call maang yahi atki
+    // rehti hai; anumati mile tabhi call lagegi,
+    // tala lag jaye toh maang chhod di jati hai.
+    @Volatile private var callStartedAtMs = 0L
+    @Volatile private var pendingCallStart = false
     // Khuli chat me peeche se aaye naye bulbule: is
     // pehchan ke baad wale message hi paint honge.
     @Volatile private var lastPaintedMessageId = 0L
@@ -2592,6 +2602,11 @@ class JennaActivity : Activity() {
             dismissMuseDialogs()
             dismissDriveDialog()
             try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+            // Chalti call tala ke peeche nahi chalegi:
+            // mic/awaaz band, haalat page ko nahi
+            // jayegi (pushCallState tala par rukta hai).
+            pendingCallStart = false
+            try { CallEngine.end(null) } catch (ignored: Throwable) {}
             // Atka wake/mic kaam chhod do — PIN khulne par
             // purana kaam apne aap nahi chalega.
             synchronized(this) {
@@ -2723,6 +2738,8 @@ class JennaActivity : Activity() {
         }
         // App band toh awaaz bhi band — peeche bolti nahi rahegi.
         try { VoiceEngine.stop() } catch (ignored: Throwable) {}
+        pendingCallStart = false
+        try { CallEngine.end(null) } catch (ignored: Throwable) {}
         dismissMuseDialogs()
         dismissDriveDialog()
         try { approvalUi.detach() } catch (ignored: Throwable) {}
@@ -3558,6 +3575,124 @@ class JennaActivity : Activity() {
                     catch (ignored: Throwable) {}
                 }
                 true
+            } catch (ignored: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Call page (§500): call button asal CallEngine
+         * chalata hai — mic loop, dimag jawab awaaz me.
+         * Haalat __kiwiCallState se page ko jati hai.
+         * Tala laga ho toh call shuru hi nahi hogi.
+         * Mic anumati na ho toh dabba khulega aur
+         * anumati milte hi call lagegi; na mile toh
+         * imaandar line page par jayegi.
+         */
+        @JavascriptInterface
+        fun startCall(): Boolean {
+            if (locked()) return false
+            if (CallEngine.active) {
+                // Page taaza khula ho toh asal haalat
+                // phir bhej do, Connecting par atka na rahe.
+                pushCallState(
+                    callStateName(CallEngine.state),
+                    CallEngine.muted, null
+                )
+                return true
+            }
+            if (micInFlight) {
+                pushCallState(
+                    "ended", false,
+                    "Ek pal ruko na, mic khula hai."
+                )
+                return false
+            }
+            return try {
+                // Ghadi call dabane se hi: anumati dabbe
+                // ka samay bhi asal call samay hai, page
+                // ka timer peeche nahi kudenga.
+                if (callStartedAtMs == 0L) {
+                    callStartedAtMs =
+                        android.os.SystemClock.elapsedRealtime()
+                }
+                if (checkSelfPermission(
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) != android.content.pm.PackageManager
+                        .PERMISSION_GRANTED
+                ) {
+                    pendingCallStart = true
+                    runOnUiThread {
+                        try {
+                            if (!locked() && pendingCallStart) {
+                                requestPermissions(
+                                    arrayOf(
+                                        android.Manifest.permission
+                                            .RECORD_AUDIO
+                                    ),
+                                    REQUEST_CALL_MIC
+                                )
+                            }
+                        } catch (ignored: Throwable) {
+                            pendingCallStart = false
+                            pushCallState(
+                                "ended", false,
+                                "Mic ki anumati do na, " +
+                                    "phir baat karte hain."
+                            )
+                            callStartedAtMs = 0L
+                        }
+                    }
+                    return false
+                }
+                startCallNow()
+            } catch (ignored: Throwable) {
+                pushCallState(
+                    "ended", false,
+                    "Call nahi lagi, ek baar phir try karo na."
+                )
+                callStartedAtMs = 0L
+                false
+            }
+        }
+
+        /**
+         * Call kaato — tala ke peeche bhi khula hai,
+         * mic/awaaz rokna suraksha wala kaam hai
+         * (stopScreenWatch jaisa). Haalat page ko
+         * tala par nahi jayegi.
+         */
+        @JavascriptInterface
+        fun endCall() {
+            pendingCallStart = false
+            try { CallEngine.end(null) } catch (ignored: Throwable) {}
+        }
+
+        /** Mute asal mic band karta hai; asal haalat lautti hai. */
+        @JavascriptInterface
+        fun setCallMuted(muted: Boolean): Boolean {
+            if (locked()) return CallEngine.muted
+            return try {
+                CallEngine.setMuted(muted)
+                CallEngine.muted
+            } catch (ignored: Throwable) {
+                CallEngine.muted
+            }
+        }
+
+        /** Bolte/sochte waqt page tap: Kiwi chup, mic khula. */
+        @JavascriptInterface
+        fun bargeInCall(): Boolean {
+            if (locked()) return false
+            return try {
+                if (CallEngine.state == CallState.SPEAKING ||
+                    CallEngine.state == CallState.THINKING
+                ) {
+                    CallEngine.bargeIn()
+                    true
+                } else {
+                    false
+                }
             } catch (ignored: Throwable) {
                 false
             }
@@ -5502,6 +5637,182 @@ class JennaActivity : Activity() {
     }
 
     /**
+     * CallEngine ki ghatna page tak (§500). Tala laga
+     * ho toh kuch nahi jayega — call haalat/boli hui
+     * baat parda ke peeche nahi dikhegi, aur chalti
+     * call tala lagte hi band ho jayegi.
+     */
+    private val callListener = object : CallEngine.Listener {
+        override fun onState(state: CallState, muted: Boolean) {
+            try {
+                if (AppLock.isLocked(this@JennaActivity)) {
+                    try { CallEngine.end(null) }
+                    catch (ignored: Throwable) {}
+                    return
+                }
+                pushCallState(callStateName(state), muted, null)
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        override fun onHeard(text: String, final: Boolean) {
+            try {
+                if (!final) return
+                if (AppLock.isLocked(this@JennaActivity)) return
+                pushCallState(
+                    callStateName(CallEngine.state),
+                    CallEngine.muted, null, heard = text
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        override fun onReply(text: String) {
+            try {
+                if (AppLock.isLocked(this@JennaActivity)) return
+                pushCallState(
+                    callStateName(CallEngine.state),
+                    CallEngine.muted, null, reply = text
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        override fun onRing(start: Boolean) {
+            // Ghanti wala kadam 4 abhi nahi (§498);
+            // haalat phir bhi asal hi jayegi.
+            try {
+                if (AppLock.isLocked(this@JennaActivity)) return
+                if (start) {
+                    pushCallState("ringing", CallEngine.muted, null)
+                }
+            } catch (ignored: Throwable) {
+            }
+        }
+
+        override fun onEnded(line: String?) {
+            try {
+                val elapsed = callElapsedSec()
+                callStartedAtMs = 0L
+                pendingCallStart = false
+                if (AppLock.isLocked(this@JennaActivity)) return
+                pushCallState(
+                    "ended", false, line,
+                    elapsedSec = elapsed
+                )
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    private fun callStateName(state: CallState): String =
+        when (state) {
+            CallState.RINGING -> "ringing"
+            CallState.LISTENING -> "listening"
+            CallState.THINKING -> "thinking"
+            CallState.SPEAKING -> "speaking"
+            CallState.ENDED -> "ended"
+            CallState.IDLE -> "idle"
+        }
+
+    private fun callElapsedSec(): Long {
+        val started = callStartedAtMs
+        if (started <= 0L) return 0L
+        val diff = android.os.SystemClock.elapsedRealtime() - started
+        return if (diff < 0L) 0L else diff / 1000L
+    }
+
+    /**
+     * Page ko call haalat: __kiwiCallState(JSON-string)
+     * {state, muted, elapsedSec, line?, heard?, reply?}.
+     * Tala laga ho ya screen mar chuki ho toh kuch
+     * nahi jayega.
+     */
+    private fun pushCallState(
+        state: String,
+        muted: Boolean,
+        line: String?,
+        heard: String? = null,
+        reply: String? = null,
+        elapsedSec: Long = callElapsedSec()
+    ) {
+        try {
+            if (isFinishing || isDestroyed) return
+            if (AppLock.isLocked(this)) return
+            val payload = JSONObject()
+                .put("state", state)
+                .put("muted", muted)
+                .put("elapsedSec", elapsedSec)
+            if (!line.isNullOrBlank()) payload.put("line", line)
+            if (!heard.isNullOrBlank()) payload.put("heard", heard)
+            if (!reply.isNullOrBlank()) payload.put("reply", reply)
+            jsCallRaw("__kiwiCallState", payload.toString())
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /** Anumati pakki ho tab asal call shuru. */
+    private fun startCallNow(): Boolean {
+        return try {
+            if (AppLock.isLocked(this)) return false
+            if (CallEngine.active) return true
+            if (callStartedAtMs == 0L) {
+                callStartedAtMs =
+                    android.os.SystemClock.elapsedRealtime()
+            }
+            val ok = CallEngine.startOutgoing(this, callListener)
+            if (!ok && callStartedAtMs != 0L &&
+                !CallEngine.active
+            ) {
+                // onEnded pehle hi haalat bhej chuka
+                // hoga; ghadi wahi saaf kar chuka hai.
+                callStartedAtMs = 0L
+            }
+            ok
+        } catch (ignored: Throwable) {
+            callStartedAtMs = 0L
+            pushCallState(
+                "ended", false,
+                "Call nahi lagi, ek baar phir try karo na."
+            )
+            false
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        try {
+            super.onRequestPermissionsResult(
+                requestCode, permissions, grantResults
+            )
+        } catch (ignored: Throwable) {
+        }
+        if (requestCode != REQUEST_CALL_MIC) return
+        try {
+            val wanted = pendingCallStart
+            pendingCallStart = false
+            if (!wanted) return
+            if (AppLock.isLocked(this)) return
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startCallNow()
+            } else {
+                pushCallState(
+                    "ended", false,
+                    "Mic ki anumati do na, phir baat karte hain."
+                )
+                callStartedAtMs = 0L
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
      * Page ko bina turn-pehchan jaanch ke bulana: attach
      * wala bulbula turn shuru hone se pehle paint hota
      * hai, pehchan jaanch use rok deti. Sirf apne bandhe
@@ -6727,6 +7038,7 @@ class JennaActivity : Activity() {
         // rukte hain; saamne baithe user ke liye 20 minute.
         private const val TURN_TIMEOUT_MS = 20 * 60_000L
         private const val REQUEST_SPEECH = 93
+        private const val REQUEST_CALL_MIC = 94
         private const val REQUEST_SCREEN = 94
         private const val REQUEST_ATTACH_PHOTO = 95
         private const val REQUEST_ATTACH_FILE = 96
