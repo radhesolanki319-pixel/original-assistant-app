@@ -26555,3 +26555,57 @@ install ke baad: §426 background gaana, §470 file
 darwaza + All-files anumati, teen dimag, Drive,
 sticker/screen. 'Sab chalta hai' proof se pehle
 nahi.
+
+## §491 Naam se direct gaana (2026-12-21)
+User ne "Spider-Man wala lagao" bola; door me sirf
+play/pause/next/previous tha, Kiwi next-next karke
+13 gaane aage gayi, gaana mila nahi. User: "Toh woh
+rasta banao tum har baar aada aadhura karti ho."
+Naya raasta: POST /muse/music {action:"play_named",
+query:"spider man"} aur chat music_control me bhi
+wahi action+query. Session ki playlist kataar
+(queue) padh kar naam match (normalize: spider-man
+= spider man = spiderman, wala/gaana/lagao jaise
+faltu shabd hate, sabse pakka match pehle, chhota
+shabd dusre shabd ke beech me match nahi), mile toh
+skipToQueueItem + play peeche se, Lark saamne nahi.
+Safalta tabhi jab wahi naam wala gaana asal me bajta
+dikhe (STATE_PLAYING + asal naam + match). Kataar
+khaali ho ya naam na mile toh playFromSearch(naam)
+ek koshish, fir imaandar diagnostic: kataar me
+kitne gaane the, kuch naam kya the, abhi kya baj
+raha hai. Saath me {action:"queue"} padhne wala
+action — kataar asal me milti hai ya nahi, phone
+par wahi se pakka hoga. Version 190/0.190.0, mohar
+v189 wali hi, design/boli achhuta. Phone proof
+install ke baad: pehle queue, fir play_named
+"spider man" — Lark saamne khule bina wahi gaana
+baje tabhi pura mana jayega.
+
+## §492 Puri body wala bada build (2026-12-21)
+User ne scope badhaya: "Ek hi bada build karo jise
+tumhare pass aankhen muh haath pair awaaz sab kuch
+ho puri body ho". v190 me §491 naam-gaana ke saath
+body ki code se puri hone wali kamiyaan judi:
+(1) GET /muse/body — puri body ek jaanch me: aankh
+(screen seva + vision chal raha + frame umar), kaan
+(wake haal + mic anumati), muh (awaaz jawab setting),
+haath (tap seva), pair (gaana haal), notification
+seva, file anumati, dimag setup hai ya nahi + model
+naam (key value kabhi nahi). (2) POST /muse/screen
+{action:"vision_frame"} — vision user ke consent tap
+se chal raha ho toh taaza frame relay se chaabi ke
+peeche, na chal raha ho toh imaandar mana, consent
+bypass kabhi nahi. (3) Wake/mic se bola kaam ka
+jawab ab awaaz me bhi aayega, chahe aam voiceReply
+setting band ho — sirf usi ek turn ke liye, stored
+setting achhuti. Pehle se tha aur phone par sabit:
+screen padhna/tap, file kaam, background gaana,
+app kholna, notification padhna. Code me taiyaar,
+user ke tap/setup par atka (WAITING_USER): screen
+vision consent, wake chalu + mic anumati, teen-dimag
+key/login, Drive connect, sticker. Phone proof
+install ke baad: body jaanch, queue, play_named
+"spider man", vision frame consent ke baad, wake
+bol kar jawab awaaz me. 'Sab chalta hai' proof se
+pehle nahi.

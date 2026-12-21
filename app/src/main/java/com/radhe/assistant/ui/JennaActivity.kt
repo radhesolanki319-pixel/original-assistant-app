@@ -271,6 +271,14 @@ class JennaActivity : Activity() {
     // Wake word se suna kaam: page taiyaar hote hi chat me
     // jayega. Page pehle se khula ho toh turant.
     @Volatile private var pendingWakeCommand: String? = null
+    // §492 muh: wake se bola kaam ka jawab awaaz me
+    // bhi aayega, chahe aam voiceReply setting band
+    // ho — user ne awaaz se bola hai, jawab awaaz me
+    // sunna hi Jarvis hai. Nishan sirf usi ek turn
+    // ke liye: deliver ke baad 15 second ke andar
+    // shuru hua turn wake wala mana jayega.
+    @Volatile private var wakeSpeakArmedUntilMs = 0L
+    @Volatile private var wakeSpeakGeneration = -1L
     // Share/prefill/ajnabi command: draft bankar Message dabbe
     // me jayega, apne aap kabhi nahi bheja jayega.
     @Volatile private var pendingDraft: String? = null
@@ -2173,6 +2181,10 @@ class JennaActivity : Activity() {
                         page == pageGeneration.get()
                     ) {
                         pendingWakeCommand = null
+                        // §492: is turn ka jawab awaaz me.
+                        wakeSpeakArmedUntilMs =
+                            android.os.SystemClock
+                                .elapsedRealtime() + 15_000L
                         if (AppLock.isLocked(
                                 this@JennaActivity
                             )
@@ -6245,6 +6257,15 @@ class JennaActivity : Activity() {
             } catch (ignored: Throwable) {
             }
             val generation = turnGeneration.incrementAndGet()
+            // §492: wake se aaya turn pehchano — uska
+            // jawab awaaz me jayega. Nishan ek baar ka
+            // hai, agla aam chat turn use nahi lega.
+            if (android.os.SystemClock.elapsedRealtime() <=
+                wakeSpeakArmedUntilMs
+            ) {
+                wakeSpeakGeneration = generation
+                wakeSpeakArmedUntilMs = 0L
+            }
             // Naya turn: purane turn ki renderer-death
             // haalat aur atka aakhri jawab saaf — woh
             // naye turn ke jawab ko nahi rokega aur
@@ -6402,7 +6423,9 @@ class JennaActivity : Activity() {
                             resumed &&
                             !AppLock.isLocked(
                                 this@JennaActivity
-                            ) && app.settings.voiceReply
+                            ) && (app.settings.voiceReply ||
+                                generation ==
+                                wakeSpeakGeneration)
                         ) {
                             VoiceEngine.speak(this@JennaActivity, reply)
                             // Avatar ke honth awaaz jitni der

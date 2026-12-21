@@ -20,7 +20,9 @@ import com.radhe.assistant.core.CrashRecorder
 import com.radhe.assistant.core.PromptFence
 import com.radhe.assistant.core.StoreGuard
 import com.radhe.assistant.service.MusicListenerService
+import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.tools.MusicControlTool
+import com.radhe.assistant.voice.WakeWordEngine
 import com.radhe.assistant.tools.OpenAppTool
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -1252,6 +1254,10 @@ object MuseDoorServer {
                 path == "/status" || path == "/" ||
                 path == "/muse/health") ->
                 DispatchResult(200, status(context).toString())
+            // §492: puri body ek jaanch me — aankh,
+            // kaan, muh, haath, pair, dimag ka haal.
+            method == "GET" && path == "/muse/body" ->
+                DispatchResult(200, body(context).toString())
             method == "POST" && path == "/muse/music" ->
                 music(
                     context, body, deadlineMs, epoch,
@@ -1345,6 +1351,94 @@ object MuseDoorServer {
             .put("port", PORT)
     }
 
+    /**
+     * §492 puri body ka haal ek jaanch me (user order
+     * 2026-12-21: "aankhen muh haath pair awaaz sab
+     * kuch ho puri body ho"). Har hissa imaandar:
+     * jo band hai woh band, jo user ke tap/setup par
+     * atka hai woh saaf. Key/token ki value kabhi
+     * nahi — dimag me sirf setup hai ya nahi.
+     */
+    private fun body(context: Context): JSONObject {
+        val base = status(context)
+        val settings = try {
+            AssistantApp.from(context).settings
+        } catch (ignored: Throwable) {
+            null
+        }
+        val screenSeva = try {
+            ScreenControlService.instance != null
+        } catch (ignored: Throwable) {
+            false
+        }
+        val visionChalRaha = try {
+            ScreenVision.running
+        } catch (ignored: Throwable) {
+            false
+        }
+        val frameUmar = try {
+            ScreenVision.frameAgeMs()
+        } catch (ignored: Throwable) {
+            -1L
+        }
+        val wakeHaal = try {
+            WakeWordEngine.statusLine(context)
+        } catch (ignored: Throwable) {
+            "Wake word: haal nahi mila"
+        }
+        val micAnumati = try {
+            WakeWordEngine.hasMicPermission(context)
+        } catch (ignored: Throwable) {
+            false
+        }
+        val dimagSetup = try {
+            val snap = settings?.providerSnapshot()
+            snap != null && (snap.apiKey.isNotBlank() ||
+                snap.fallbacks.any { it.apiKey.isNotBlank() })
+        } catch (ignored: Throwable) {
+            false
+        }
+        val dimagModel = try {
+            settings?.providerSnapshot()?.model.orEmpty()
+        } catch (ignored: Throwable) {
+            ""
+        }
+        val fileAnumati = try {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                Environment.isExternalStorageManager()
+        } catch (ignored: Throwable) {
+            false
+        }
+        val notificationSeva = try {
+            MusicListenerService.isEnabled(context)
+        } catch (ignored: Throwable) {
+            false
+        }
+        val body = JSONObject()
+            // Aankh: screen padhna (seva) + live frame.
+            .put("aankh_screen_seva", screenSeva)
+            .put("aankh_vision_chal_raha", visionChalRaha)
+            .put("aankh_frame_umar_ms", frameUmar)
+            // Kaan: wake word + mic anumati.
+            .put("kaan_wake", wakeHaal)
+            .put("kaan_mic_anumati", micAnumati)
+            // Muh: jawab awaaz me aata hai ya nahi.
+            .put(
+                "muh_awaaz_jawab",
+                settings?.voiceReply ?: false
+            )
+            // Haath: tap/type wali seva wahi screen seva.
+            .put("haath_tap_seva", screenSeva)
+            // Pair: gaana/app wala hissa status ke music me.
+            .put("pair_gaana", base.optString("music"))
+            .put("notification_seva", notificationSeva)
+            .put("file_anumati", fileAnumati)
+            // Dimag: setup hai ya nahi, model ka naam.
+            .put("dimag_setup", dimagSetup)
+            .put("dimag_model", dimagModel)
+        return base.put("body", body)
+    }
+
     private fun music(
         context: Context,
         body: String,
@@ -1352,12 +1446,17 @@ object MuseDoorServer {
         epoch: Long,
         isCancelled: () -> Boolean = { false }
     ): DispatchResult {
-        val action = try {
+        val parsed = try {
             if (jsonTooDeep(body)) throw IllegalArgumentException()
-            JSONObject(body).optString("action").trim().lowercase()
+            JSONObject(body)
         } catch (ignored: Throwable) {
-            ""
+            JSONObject()
         }
+        val action = parsed.optString("action")
+            .trim().lowercase()
+        // §491: play_named ke liye gaane ka naam.
+        val query = parsed.optString("query")
+            .trim().take(200)
         if (action !in MUSIC_ACTIONS) {
             return DispatchResult(
                 200,
@@ -1397,7 +1496,8 @@ object MuseDoorServer {
                 // pehle hi aa jata hai.
                 withTimeoutOrNull(budget) {
                     tool.run(
-                        JSONObject().put("action", action).toString()
+                        JSONObject().put("action", action)
+                            .put("query", query).toString()
                     )
                 } ?: "Music ka jawab samay par nahi aaya."
             }
@@ -1549,7 +1649,64 @@ object MuseDoorServer {
             return screenMana(
                 "Screen ka yeh kaam samajh nahi aaya. " +
                     "Sahi action: read, tap_text, tap_xy, " +
-                    "type, scroll, global."
+                    "type, scroll, global, vision_frame."
+            )
+        }
+        // §492 aankh: live frame relay se. Vision
+        // user ke consent tap se hi chalta hai —
+        // chal raha ho toh taaza frame chaabi ke
+        // peeche jata hai, na chal raha ho toh
+        // imaandar mana, consent bypass kabhi nahi.
+        // Screen seva (tap wali) iske liye lazmi
+        // nahi, isliye uski jaanch se pehle.
+        if (action == "vision_frame") {
+            if (!stillValid()) {
+                return screenMana(
+                    "Darwaza band ho gaya ya chaabi " +
+                        "badal gayi.",
+                    notStarted = true
+                )
+            }
+            val frame = try {
+                ScreenVision.latestFrame()
+            } catch (ignored: Throwable) {
+                null
+            }
+            if (frame.isNullOrBlank()) {
+                return screenMana(
+                    "Screen vision chal nahi raha — " +
+                        "frame nahi mila. Jenna me " +
+                        "\"screen dekho\" bolo aur " +
+                        "permission wala dabba haan " +
+                        "karo, fir frame milega.",
+                    notStarted = true
+                )
+            }
+            // Relay jawab seema ke andar rahe:
+            // 640 chauda JPEG aam taur par isse
+            // chhota hota hai, bada frame kata
+            // hua nahi jayega, saaf mana hoga.
+            if (frame.length > 700_000) {
+                return screenMana(
+                    "Screen frame bahut bada hai, " +
+                        "relay se nahi gaya. Ek pal " +
+                        "baad phir maango."
+                )
+            }
+            return DispatchResult(
+                200,
+                JSONObject().put("ok", true)
+                    .put("action", action)
+                    .put("frame_base64", frame)
+                    .put(
+                        "frame_umar_ms",
+                        try {
+                            ScreenVision.frameAgeMs()
+                        } catch (ignored: Throwable) {
+                            -1L
+                        }
+                    )
+                    .toString()
             )
         }
         val service = ScreenControlService.instance
@@ -1765,8 +1922,10 @@ object MuseDoorServer {
      */
     private fun musicOk(action: String, result: String): Boolean =
         when (action) {
-            "play", "next", "previous" ->
+            "play", "next", "previous", "play_named" ->
                 result.startsWith("Abhi baj raha hai:")
+            "queue" ->
+                result.startsWith("Playlist kataar")
             "toggle" ->
                 result.startsWith("Abhi baj raha hai:") ||
                     result.startsWith("Ruka hua hai:") ||
@@ -3453,10 +3612,12 @@ object MuseDoorServer {
 
     private val MUSIC_ACTIONS = setOf(
         "now_playing", "play", "pause", "toggle",
-        "next", "previous", "open_lark"
+        "next", "previous", "play_named", "queue",
+        "open_lark"
     )
     private val SCREEN_ACTIONS = setOf(
-        "read", "tap_text", "tap_xy", "type", "scroll", "global"
+        "read", "tap_text", "tap_xy", "type", "scroll",
+        "global", "vision_frame"
     )
     private val SCREEN_GLOBAL_ACTIONS = setOf(
         "back", "home", "recents", "notifications"
