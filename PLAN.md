@@ -27048,3 +27048,32 @@ us build ke baad: app khulte hi parde par Kiwi.
 'Ho gaya' proof se pehle nahi.
 Jaanch: 113 Kotlin file standalone kotlinc exit 0
 (1565 class, sirf purani warning).
+
+## §508 Battery chhoot — Kiwi peeche zinda rahe (2026-12-22)
+Relay chuppi ka pattern: 16:33 par v199 zinda
+(battery 80), 17:03 se lagatar /muse/status
+timeout (20:03 par bhi 95s timeout), relay server
+/healthz 200 — phone side so raha hai. Ek pakki
+kami mili: battery bandish (optimization) se
+chhoot ka raasta app me tha hi nahi, jabki §498
+me woh user-tap kadam likha tha. Bina chhoot
+phone peeche ki service sula deta hai, ghanti bhi
+der se bajegi. Jo juda: (1) manifest me
+REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; (2) Muse
+Connection dabbe me battery ki imaandar haalat
+line, aur "File anumati" dabba ab "Anumati" menu
+hai — File anumati (§470 waisa hi) + Battery
+(ek tap wala system dabba, na khule toh battery
+suchi wala jaal); (3) /muse/status me
+battery_unrestricted asal haalat, taaki chhoot
+milne ke baad peeche se pushti ho, andaaza nahi.
+Design/boli/stored provider/key achhute. Version
+nahi badha, push/APK NAHI — §505+§506+§507 ke
+saath agle ek bade build (v200) me jayega,
+drip-feed mana hai. Phone proof us build ke
+baad: Anumati > Battery ek tap, status me
+battery_unrestricted:true, fir ghanto peeche
+relay zinda rahe. 'Ho gaya' proof se pehle nahi.
+Jaanch: 113 Kotlin file standalone kotlinc
+exit 0 (1565 class, sirf purani warning),
+manifest XML pass.

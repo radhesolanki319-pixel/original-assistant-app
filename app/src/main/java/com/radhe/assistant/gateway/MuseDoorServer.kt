@@ -1365,11 +1365,26 @@ object MuseDoorServer {
         } catch (ignored: Throwable) {
             ""
         }
+        // §508: battery bandish se chhoot hai ya nahi —
+        // chhoot na ho toh phone peeche ki service sula
+        // deta hai aur relay ghanto chup rehta hai.
+        // Asal haalat yahi se pakki hogi, andaaza nahi.
+        val batteryUnrestricted = try {
+            val power = context.getSystemService(
+                Context.POWER_SERVICE
+            ) as? android.os.PowerManager
+            power?.isIgnoringBatteryOptimizations(
+                context.packageName
+            ) ?: false
+        } catch (ignored: Throwable) {
+            false
+        }
         return JSONObject()
             .put("ok", true)
             .put("jenna", "zinda hai")
             .put("version", version)
             .put("battery", battery)
+            .put("battery_unrestricted", batteryUnrestricted)
             .put("music", music)
             .put("port", PORT)
     }

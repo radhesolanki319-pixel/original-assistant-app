@@ -22,6 +22,13 @@
          mili file Jenna khud background me bajaye -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- §508 Kiwi peeche zinda rahe: battery bandish
+         (optimization) se chhoot user Muse Connection
+         dabbe se ek tap me dega; bina chhoot phone
+         peeche ki service sula deta tha aur relay
+         ghanto chup rehta tha. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- set_alarm/set_timer tool: ghadi app ko alarm dene ke liye -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- §470 user order: Kiwi Jenna se phone ki sab

@@ -4558,12 +4558,37 @@ class JennaActivity : Activity() {
                 } else {
                     "\n\nFile anumati: band hai — Kiwi " +
                         "sab folder nahi dekh payegi. " +
-                        "\"File anumati\" dabakar chalu karo."
+                        "\"Anumati\" dabakar File anumati " +
+                        "chalu karo."
+                }
+            } catch (ignored: Throwable) {
+                ""
+            }
+            // §508: battery bandish se chhoot ki imaandar
+            // haalat. Chhoot na ho toh phone peeche ki
+            // service sula deta hai — relay ghanto chup,
+            // ghanti der se. Ek tap me chhoot yahi se.
+            val batteryText = try {
+                val power = getSystemService(
+                    android.content.Context.POWER_SERVICE
+                ) as? android.os.PowerManager
+                if (power?.isIgnoringBatteryOptimizations(
+                        packageName
+                    ) == true
+                ) {
+                    "\n\nBattery: unrestricted hai — Kiwi " +
+                        "peeche zinda rahegi."
+                } else {
+                    "\n\nBattery: bandish lagi hai — phone " +
+                        "Kiwi ko peeche sula sakta hai. " +
+                        "\"Anumati\" dabakar Battery wala " +
+                        "chuno, ek tap me chhoot milegi."
                 }
             } catch (ignored: Throwable) {
                 ""
             }
             val message = stateText + addressText + filesText +
+                batteryText +
                 "\n\nKiwi ko jodna ho toh Chaabi dabao, " +
                 "fir \"Kiwi ko jodo\" — ek chhota code " +
                 "milega, wahi Kiwi ko do. Chaabi kabhi " +
@@ -4624,31 +4649,98 @@ class JennaActivity : Activity() {
                 // nayi banao. Nayi banne par purani
                 // turant bekaar — chat me gayi chaabi ke
                 // liye yahi ilaaj hai.
-                .setNegativeButton("File anumati") { _, _ ->
+                // §508: ek hi "Anumati" dabba — File
+                // anumati (§470, waisa hi) aur Battery
+                // chhoot, dono user ke tap se.
+                .setNegativeButton("Anumati") { _, _ ->
                     try {
                         if (!museActionAllowed()) {
                             return@setNegativeButton
                         }
-                        val intent = if (
-                            android.os.Build.VERSION.SDK_INT >= 30
-                        ) {
-                            android.content.Intent(
-                                android.provider.Settings
-                                    .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                android.net.Uri.parse(
-                                    "package:" + packageName
+                        android.app.AlertDialog.Builder(
+                            this@JennaActivity
+                        )
+                            .setTitle("Anumati")
+                            .setItems(
+                                arrayOf(
+                                    "File anumati",
+                                    "Battery — Kiwi peeche " +
+                                        "zinda rahe"
                                 )
-                            )
-                        } else {
-                            android.content.Intent(
-                                android.provider.Settings
-                                    .ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse(
-                                    "package:" + packageName
-                                )
-                            )
-                        }
-                        startActivity(intent)
+                            ) { _, which ->
+                                try {
+                                    if (!museActionAllowed()) {
+                                        return@setItems
+                                    }
+                                    val intent = if (which == 0) {
+                                        if (
+                                            android.os.Build
+                                                .VERSION.SDK_INT >= 30
+                                        ) {
+                                            android.content.Intent(
+                                                android.provider
+                                                    .Settings
+                                                    .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                android.net.Uri
+                                                    .parse(
+                                                        "package:" +
+                                                            packageName
+                                                    )
+                                            )
+                                        } else {
+                                            android.content.Intent(
+                                                android.provider
+                                                    .Settings
+                                                    .ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                android.net.Uri
+                                                    .parse(
+                                                        "package:" +
+                                                            packageName
+                                                    )
+                                            )
+                                        }
+                                    } else {
+                                        // Ek tap wala system
+                                        // dabba; kuch phone
+                                        // par na khule toh
+                                        // neeche wala jaal
+                                        // battery suchi kholega.
+                                        android.content.Intent(
+                                            android.provider
+                                                .Settings
+                                                .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            android.net.Uri.parse(
+                                                "package:" +
+                                                    packageName
+                                            )
+                                        )
+                                    }
+                                    try {
+                                        startActivity(intent)
+                                    } catch (ignored: Throwable) {
+                                        if (which == 1) {
+                                            try {
+                                                startActivity(
+                                                    android.content
+                                                        .Intent(
+                                                            android
+                                                                .provider
+                                                                .Settings
+                                                                .ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                                                        )
+                                                )
+                                            } catch (
+                                                ignored2: Throwable
+                                            ) {
+                                            }
+                                        }
+                                    }
+                                } catch (ignored: Throwable) {
+                                }
+                            }
+                            .setNegativeButton("Band karo", null)
+                            .show()
+                            .also { trackMuseDialog(it) }
                     } catch (ignored: Throwable) {
                     }
                 }
