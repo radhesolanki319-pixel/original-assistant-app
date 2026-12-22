@@ -2527,7 +2527,7 @@ class JennaActivity : Activity() {
         }
     }
 
-    /** WebView ke upar Jenna-chehre wala shuruaat parda. */
+    /** WebView ke upar Kiwi-chehre wala shuruaat parda. */
     private fun setContentViewWithSplash(view: WebView) {
         try {
             val frame = android.widget.FrameLayout(this)
@@ -2565,7 +2565,7 @@ class JennaActivity : Activity() {
             )
             splash.addView(
                 android.widget.TextView(this).apply {
-                    text = "Jenna"
+                    text = "Kiwi"
                     setTextColor(Color.WHITE)
                     textSize = 22f
                     gravity = android.view.Gravity.CENTER

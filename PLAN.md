@@ -27034,3 +27034,17 @@ relay status: phone par v199 (0.199.0) zinda,
 battery 79, gaana band. WAITING_USER: mic anumati
 dekar call baat, relay ring uthao/kaato, app chat
 me khud baat karke pushti.
+
+## §507 Splash naam Kiwi (2026-12-22)
+Wasmdroid nakli-phone test me khaali v199 khuli par
+shuruaat parde (splash) par ab bhi "Jenna" likha
+aaya, jabki v194 se app ka naam/avatar Kiwi hai.
+JennaActivity.setContentViewWithSplash me parde ka
+naam "Jenna" se "Kiwi" kiya; design/boli/stored
+provider/key achhute. Version nahi badha, push/APK
+NAHI — §505+§506 ke saath agle ek bade build
+(v200) me jayega, drip-feed mana hai. Phone proof
+us build ke baad: app khulte hi parde par Kiwi.
+'Ho gaya' proof se pehle nahi.
+Jaanch: 113 Kotlin file standalone kotlinc exit 0
+(1565 class, sirf purani warning).
