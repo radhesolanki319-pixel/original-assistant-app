@@ -27024,3 +27024,13 @@ dependency jars bina chali, isliye unresolved-
 reference errors aaye, JennaPersona me ek bhi
 nahi — poori jaanch v200 build se pehle sahi
 classpath ke saath dobara hogi.
+Update (2026-12-22 11:38): poori jaanch ho gayi —
+113 Kotlin file, sahi classpath (.compile-jars +
+android-34), standalone kotlinc exit 0, 0 error,
+1565 class, sirf purani VoiceEngine warning.
+§505+§506 v200 bade build ke liye taiyaar hain;
+push/APK abhi nahi, drip-feed mana hai. Usi waqt
+relay status: phone par v199 (0.199.0) zinda,
+battery 79, gaana band. WAITING_USER: mic anumati
+dekar call baat, relay ring uthao/kaato, app chat
+me khud baat karke pushti.
