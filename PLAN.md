@@ -27003,3 +27003,24 @@ drip-feed mana hai; yeh sudhaar agle ek bade
 build (v200) ke saath jayega. Phone proof us
 build ke baad: relay/chat jawab me JSON leak
 na aaye. 'Ho gaya' proof se pehle nahi.
+
+## §506 Bestie seema pakki — gf baat khud nahi chhedegi (2026-12-22)
+v199 phone test (10:39-10:40 relay baat) me app ne
+khud 'gf wali baat' utha di thi, jabki seema pehle
+se prompt me thi. SYSTEM_PROMPT ke bestie hisse me
+saaf joda: romance/gf wali baat Kiwi khud kabhi
+mat chhede — na mazaak me, na purani baat yaad
+karke, na khud baat shuru karte waqt; woh khud zid
+kare tabhi ek chhoti line me seema bol kar bestie
+baat par wapas. Design/boli ka baaki hissa achhuta,
+stored provider/key achhuta. Version nahi badha,
+push/APK NAHI — §505 ke saath agle ek bade build
+(v200) me jayega, drip-feed mana hai. Phone proof
+us build ke baad: aam baat me gf topic khud na
+uthe. 'Ho gaya' proof se pehle nahi.
+Jaanch: JennaPersona.kt akela standalone kotlinc
+exit 0 (46 class). Poori 113-file jaanch is baar
+dependency jars bina chali, isliye unresolved-
+reference errors aaye, JennaPersona me ek bhi
+nahi — poori jaanch v200 build se pehle sahi
+classpath ke saath dobara hogi.
