@@ -26984,3 +26984,22 @@ hoga. Phone proof install ke baad: key-push par
 keySet jawab, fir chat me asal jawab. 'Ho gaya'
 proof se pehle nahi. Jaanch: 113 Kotlin file
 standalone kotlinc exit 0 (1565 class, 0 error).
+
+## §505 Tool-call JSON leak safai (2026-12-22)
+v199 phone proof me asal jawab aaya par shuru me
+tool bulava kachcha JSON bankar leak hua:
+[{"type":"function",...music_control...}] fir
+asal baat. cleanForChat me stripToolCallJson
+joda: type=function/function_call/tool_call, ya
+name+arguments/parameters, ya tool_calls dabba —
+string-aware bracket gin kar kata, band na ho
+(stream aadha) toh waha se aakhir tak kata. Aam
+JSON jawab (name+city jaisa) nahi chhuta.
+Jaanch: standalone kotlinc harness 7/7 pass
+(leak array/object/tool_calls, string ke andar
+bracket, aadha stream, aam JSON bacha, aam baat
+bachi). Version nahi badha, push/APK NAHI —
+drip-feed mana hai; yeh sudhaar agle ek bade
+build (v200) ke saath jayega. Phone proof us
+build ke baad: relay/chat jawab me JSON leak
+na aaye. 'Ho gaya' proof se pehle nahi.

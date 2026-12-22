@@ -512,6 +512,86 @@ object JennaPersona {
         return out
     }
 
+    // §505: tool bulava kabhi kachcha JSON bankar
+    // jawab ke shuru me leak ho jata hai (phone
+    // proof 2026-12-22 v199: [{"type":"function",
+    // ...music_control...}] ke baad asal jawab).
+    // <tool_call> tag wala roop pehle se kata tha,
+    // JSON array/object wala nahi. Pehchan tang hai:
+    // type=function/function_call/tool_call, ya
+    // name ke saath arguments/parameters, ya
+    // tool_calls dabba — aam JSON jawab (user ne
+    // manga ho) isse nahi chhuta. Band kinara
+    // string-aware gin kar kata; band na ho (stream
+    // aadha) toh waha se aakhir tak kata, kyunki
+    // baaki sab usi JSON ke andar hai.
+    private val TOOL_JSON_OPEN = Regex(
+        """\[\s*\{\s*"(?:type|name|function|tool)""" +
+            """|\{\s*"(?:type|name|function|tool|tool_calls)""""
+    )
+    private val TOOL_JSON_MARK = Regex(
+        """"type"\s*:\s*"(?:function|function_call|tool_call)""" +
+            """|"tool_calls"\s*:""" +
+            """|"name"\s*:[^}]{0,300}?"(?:arguments|parameters)"\s*:"""
+    )
+
+    private fun stripToolCallJson(text: String): String {
+        var out = text
+        var guard = 0
+        while (guard++ < 8) {
+            var start = -1
+            var searchFrom = 0
+            while (searchFrom < out.length) {
+                val m = TOOL_JSON_OPEN.find(out, searchFrom)
+                    ?: break
+                val windowEnd = minOf(
+                    out.length, m.range.first + 1000
+                )
+                if (TOOL_JSON_MARK.containsMatchIn(
+                        out.substring(m.range.first, windowEnd)
+                    )
+                ) {
+                    start = m.range.first
+                    break
+                }
+                searchFrom = m.range.first + 1
+            }
+            if (start < 0) break
+            // Band kinara: bracket ginna, string ke
+            // andar ke bracket/escape ginna nahi.
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var end = -1
+            var i = start
+            while (i < out.length) {
+                val c = out[i]
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (c == '\\') escaped = true
+                    else if (c == '"') inString = false
+                } else when (c) {
+                    '"' -> inString = true
+                    '[', '{' -> depth++
+                    ']', '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            end = i + 1
+                            break
+                        }
+                    }
+                }
+                i++
+            }
+            out = if (end < 0) {
+                out.substring(0, start)
+            } else {
+                out.removeRange(start, end)
+            }
+        }
+        return out
+    }
+
     fun cleanForChat(text: String): String {
         // Provider kabhi galti ko safal jawab bana kar
         // bhej deta hai (phone screenshot 2026-12-16:
@@ -1629,6 +1709,9 @@ object JennaPersona {
                     """(?i)\[/?inst\]|<</?sys>>|</?s>"""
                 ), ""
             )
+        // §505: JSON roop wala tool bulava bhi wahi
+        // leak hai — pehle woh kato.
+        raw = stripToolCallJson(raw)
         // Tool bulave wala kachcha leak chat me kabhi
         // nahi: kuch model <tool_call>{...}</tool_call>
         // ya <function_calls><invoke ...> jawab ke saath
