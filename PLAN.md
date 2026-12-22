@@ -27077,3 +27077,17 @@ relay zinda rahe. 'Ho gaya' proof se pehle nahi.
 Jaanch: 113 Kotlin file standalone kotlinc
 exit 0 (1565 class, sirf purani warning),
 manifest XML pass.
+
+## §509 v200 ek bada build (2026-12-22 raat)
+§505 JSON leak safai + §506 bestie seema + §507
+splash naam Kiwi + §508 battery chhoot — chaaro
+jama sudhaar ek hi build me, drip-feed nahi.
+Version 200/0.200.0, wahi mohar, chat/data
+bachega, stored provider/key achhuta. Raat
+21:36 IST relay status phir timeout (server
+/healthz 200) — phone peeche so raha hai, §508
+battery chhoot isi ka ilaaj hai. Phone proof
+install ke baad: parde par Kiwi, Anumati >
+Battery ek tap, status me battery_unrestricted
+true, jawab me JSON leak nahi, gf baat khud
+nahi. 'Ho gaya' proof se pehle nahi.
