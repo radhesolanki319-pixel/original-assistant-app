@@ -22,6 +22,7 @@ import com.radhe.assistant.feed.FeedEngine
 import com.radhe.assistant.core.LibraryFiles
 import com.radhe.assistant.service.AssistantService
 import com.radhe.assistant.service.ProactiveMessages
+import com.radhe.assistant.service.ReelDownloader
 import com.radhe.assistant.service.ScreenVision
 import com.radhe.assistant.service.ScreenVisionService
 import com.radhe.assistant.service.ShizukuControl
@@ -285,6 +286,10 @@ class JennaActivity : Activity() {
     // Share/prefill/ajnabi command: draft bankar Message dabbe
     // me jayega, apne aap kabhi nahi bheja jayega.
     @Volatile private var pendingDraft: String? = null
+    // §503 copy/share reel link: dabba dikha kar
+    // download, wahi link baar-baar nahi poochhna.
+    @Volatile private var pendingReelLink: String? = null
+    private var reelDialogShowing = false
     // Widget/shortcut/wake se awaaz: asal phone mic khulega.
     @Volatile private var pendingListen = false
     // Pending mic maang kab aayi (elapsedRealtime):
@@ -695,6 +700,7 @@ class JennaActivity : Activity() {
             deliverWakeCommand()
             deliverComposerDraftThenDraft()
             maybeStartListening()
+            maybeOfferReelDownload()
             syncChatFromDb()
         }
     }
@@ -736,7 +742,18 @@ class JennaActivity : Activity() {
                 intent.action = null
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.removeExtra(Intent.EXTRA_SUBJECT)
-                if (caption.isNotEmpty()) pendingDraft = caption
+                if (caption.isNotEmpty()) {
+                    // §503 share me reel link hai toh
+                    // download wala dabba pehle; mana
+                    // kare toh draft waisa hi jayega.
+                    val reel = ReelDownloader.extractLink(caption)
+                    if (reel != null) {
+                        pendingReelLink = reel
+                        pendingDraft = caption
+                    } else {
+                        pendingDraft = caption
+                    }
+                }
                 return
             }
             val command =
@@ -2584,6 +2601,73 @@ class JennaActivity : Activity() {
         }
     }
 
+
+    /**
+     * §503 Reel download dabba: share se aaya link, ya
+     * copy kiya hua link (app saamne aane par clipboard
+     * padha jata hai — Android peeche se padhne nahi
+     * deta). Wahi link ek baar poochha jayega, yaad
+     * rakha jata hai. Tala laga ho toh dabba nahi.
+     */
+    private fun maybeOfferReelDownload() {
+        try {
+            if (reelDialogShowing || isFinishing || isDestroyed) return
+            if (AppLock.isLocked(this)) return
+            var link = pendingReelLink
+            if (link == null) {
+                val cm = getSystemService(
+                    android.content.Context.CLIPBOARD_SERVICE
+                ) as? android.content.ClipboardManager
+                val clip = cm?.primaryClip
+                val text = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0)?.coerceToText(this)?.toString()
+                } else null
+                link = ReelDownloader.extractLink(text)
+            }
+            if (link == null) return
+            val prefs = getSharedPreferences(
+                "kiwi_reel", android.content.Context.MODE_PRIVATE
+            )
+            if (pendingReelLink == null &&
+                prefs.getString("last_asked", null) == link
+            ) return
+            prefs.edit().putString("last_asked", link).apply()
+            pendingReelLink = null
+            reelDialogShowing = true
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle("Reel download karun? 🎬")
+                .setMessage(
+                    "Link mil gaya. Full quality me " +
+                        "download karke Download/Kiwi me " +
+                        "rakh dungi."
+                )
+                .setPositiveButton("Download karo") { _, _ ->
+                    reelDialogShowing = false
+                    pendingDraft = null
+                    android.widget.Toast.makeText(
+                        this,
+                        "Download shuru kar diya ⏳ khabar me dikhega",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    ReelDownloader.download(this, link) { _, _ -> }
+                }
+                .setNegativeButton("Nahi") { _, _ ->
+                    reelDialogShowing = false
+                    deliverComposerDraftThenDraft()
+                }
+                .setOnCancelListener {
+                    reelDialogShowing = false
+                    deliverComposerDraftThenDraft()
+                }
+                .create()
+            dialog.window?.decorView
+                .guardTouchesWhenObscured()
+            dialog.show()
+        } catch (ignored: Throwable) {
+            reelDialogShowing = false
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -2711,6 +2795,7 @@ class JennaActivity : Activity() {
             deliverRendererGoneNote()
         }
         maybeStartListening()
+        maybeOfferReelDownload()
         // Peeche aaye naye bulbule + ghanti taaza.
         syncChatFromDb()
         try {

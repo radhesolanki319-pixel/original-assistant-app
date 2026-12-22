@@ -26938,3 +26938,23 @@ chat/data bachega. Phone proof install ke baad:
 Settings me FreeLLMAPI preset + key, fir chat me
 asal jawab; bina key imaandar hint. 'Ho gaya'
 proof se pehle nahi.
+
+## §503 Reel download Kiwi app ke andar (2026-12-22)
+User order: full quality wala banao, Jenna/Kiwi ke
+andar banao, link copy karun toh direct download.
+Server (kiwi-reel-downloader, Render) full quality
+pakka: sabse badi resolution/fps/bitrate, 500M tak,
+push 39d3f15. App me ReelDownloader: share (ACTION_
+SEND) me Instagram/YouTube link ho ya copy kiya link
+app saamne aane par clipboard me mile, toh chhota
+dabba "Reel download karun?" — Download dabane par
+peeche full quality download, khabar me haalat,
+file Download/Kiwi me, khabar dabane par video
+khulega. Wahi copy link baar-baar nahi poochha
+jayega. Mana kare toh share draft waisa hi jayega.
+Design achhuta, stored provider/key achhuta.
+Version 198/0.198.0, wahi mohar, chat/data bachega.
+Phone proof install ke baad: reel link copy karke
+Kiwi kholo -> dabba -> Download -> file Download/
+Kiwi me full quality; share se bhi wahi. 'Ho gaya'
+proof se pehle nahi.
