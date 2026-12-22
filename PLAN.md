@@ -26958,3 +26958,29 @@ Phone proof install ke baad: reel link copy karke
 Kiwi kholo -> dabba -> Download -> file Download/
 Kiwi me full quality; share se bhi wahi. 'Ho gaya'
 proof se pehle nahi.
+
+## §504 FreeLLMAPI key darwaze se (2026-12-22)
+User order: FreeLLMAPI key woh khud Settings me
+nahi daal payega — "tum daal do". Key chat me
+kabhi nahi jayegi, APK/repo me bake bhi nahi
+(repo public hai). Isliye MuseDoorServer me naya
+chaabi-authenticated darwaza POST /muse/provider-
+key {url, model, key} — maujooda chaabi jaanch,
+gate aur rate-limit ke andar, /muse/call jaisa.
+Seema pakki: sirf https://freellmapi-backup.
+onrender.com host (path /v1) allow, galat host/
+khaali key par saaf error; model khaali ho toh
+claude-sonnet-5.5. Save Settings wale hi raaste
+se (saveProviderProfile): key Android Keystore
+tijori me, pata/model/prakar ek hi taale me.
+Pehle se koi key set ho toh overwrite kabhi nahi
+— {ok:true, alreadySet:true, keySet:true} jawab
+(stored provider/key niyam). Jawab/error/log me
+key kabhi nahi, sirf keySet/host/model. Design/
+boli/stored settings achhute. Version 199/
+0.199.0, wahi mohar, chat/data bachega. Asal
+key-push v199 phone par lagne ke baad relay se
+hoga. Phone proof install ke baad: key-push par
+keySet jawab, fir chat me asal jawab. 'Ho gaya'
+proof se pehle nahi. Jaanch: 113 Kotlin file
+standalone kotlinc exit 0 (1565 class, 0 error).

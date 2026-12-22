@@ -75,6 +75,10 @@ import java.nio.charset.StandardCharsets
  *   install system installer kholta hai (user tap),
  *   update naya release APK peeche download karta hai
  * - POST /muse/message       {text} Kiwi ko bolo, jawab lo
+ * - POST /muse/provider-key  {url, model, key}
+ *   FreeLLMAPI key tijori me (§504); sirf wahi host,
+ *   pehle se key ho toh overwrite nahi, key jawab/
+ *   log me kabhi nahi.
  * - POST /muse/call          {action:ring, reason?}
  *   Kiwi khud call kare: ghanti + incoming screen,
  *   uthane par awaaz me baat (§501). Wajah tala/
@@ -155,6 +159,11 @@ object MuseDoorServer {
     // Galat chaabi ki rok: ek pate se lagatar galti ho
     // toh kuch der jawab hi nahi (chaabi andaza rok).
     private val authFails = mutableMapOf<String, Pair<Int, Long>>()
+
+    // §504 provider-key jaanch+save ek hi taale me:
+    // do maang ek saath aayein toh dusri pehli ki
+    // rakhi key ko overwrite na kare.
+    private val providerKeyLock = Any()
 
     // Seedha darwaza idempotency (X-Idempotency-Key):
     // relay raaste par dedup MuseRelayClient ki
@@ -1045,7 +1054,8 @@ object MuseDoorServer {
             setOf(
                 "/muse/music", "/muse/open-app",
                 "/muse/message", "/muse/screen",
-                "/muse/file", "/muse/call"
+                "/muse/file", "/muse/call",
+                "/muse/provider-key"
             )
         val idemKey = idempotencyKey.trim()
         if (idemKey.length > 200) {
@@ -1303,6 +1313,8 @@ object MuseDoorServer {
                 DispatchResult(
                     200, call(context, body).toString()
                 )
+            method == "POST" && path == "/muse/provider-key" ->
+                providerKey(context, body)
             method == "POST" && path == "/muse/screen" ->
                 screen(
                     body, epoch, deadlineMs, isCancelled
@@ -1319,6 +1331,7 @@ object MuseDoorServer {
                         "GET /muse/files, GET/POST /muse/file, " +
                         "POST /muse/message, " +
                         "POST /muse/call, " +
+                        "POST /muse/provider-key, " +
                         "POST /muse/screen."
                 )
             )
@@ -1493,6 +1506,130 @@ object MuseDoorServer {
             else -> JSONObject().put("ok", false)
                 .put("call", "failed")
                 .put("error", "Ghanti nahi lagi.")
+        }
+    }
+
+    /**
+     * §504 FreeLLMAPI key darwaze se (user order
+     * 2026-12-22: key woh khud nahi daal payega,
+     * "tum daal do"). Key sirf chaabi-authenticated
+     * darwaze/relay se aayegi — chat, APK, repo me
+     * kabhi nahi, aur jawab/error/log me bhi kabhi
+     * nahi; sirf keySet/host/model batega. Sirf
+     * FreeLLMAPI host allow hai, pata hamesha pakka
+     * canonical roop me save hoga. Pehle se koi key
+     * set ho toh overwrite kabhi nahi (stored
+     * provider/key niyam) — alreadySet jawab.
+     * Save Settings wale hi raaste se
+     * (saveProviderProfile): key Android Keystore
+     * tijori me, pata/model/prakar ek hi taale me.
+     */
+    private fun providerKey(
+        context: Context,
+        body: String
+    ): DispatchResult {
+        val parsed = try {
+            if (jsonTooDeep(body)) {
+                throw IllegalArgumentException()
+            }
+            JSONObject(body)
+        } catch (ignored: Throwable) {
+            return DispatchResult(
+                400,
+                errorJson("Body sahi JSON nahi hai.")
+            )
+        }
+        val canonicalUrl =
+            "https://freellmapi-backup.onrender.com/v1"
+        val rawUrl = parsed.optString("url").trim()
+        if (rawUrl.isNotBlank()) {
+            val uri = try {
+                java.net.URI(rawUrl)
+            } catch (ignored: Throwable) {
+                null
+            }
+            val pathOk = uri?.path in
+                setOf("", "/", "/v1", "/v1/")
+            if (uri == null ||
+                uri.scheme?.lowercase() != "https" ||
+                uri.host?.lowercase() !=
+                    "freellmapi-backup.onrender.com" ||
+                uri.userInfo != null ||
+                (uri.port != -1 && uri.port != 443) ||
+                !pathOk || uri.query != null ||
+                uri.fragment != null
+            ) {
+                return DispatchResult(
+                    400,
+                    errorJson(
+                        "Sirf FreeLLMAPI wala pata " +
+                            "chalega: " + canonicalUrl
+                    )
+                )
+            }
+        }
+        val model = parsed.optString("model").trim()
+            .ifBlank { "claude-sonnet-5.5" }
+        val key = parsed.optString("key").trim()
+        if (key.isBlank()) {
+            return DispatchResult(
+                400, errorJson("Key khaali hai.")
+            )
+        }
+        if (key.length > 4096) {
+            return DispatchResult(
+                400, errorJson("Key bahut lambi hai.")
+            )
+        }
+        val settings = try {
+            AssistantApp.from(context).settings
+        } catch (ignored: Throwable) {
+            null
+        } ?: return DispatchResult(
+            500,
+            errorJson("Settings nahi mili, phir try karo.")
+        )
+        synchronized(providerKeyLock) {
+            if (settings.apiKey.isNotBlank()) {
+                return DispatchResult(
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put("alreadySet", true)
+                        .put("keySet", true)
+                        .toString()
+                )
+            }
+            val saved = settings.saveProviderProfile(
+                url = canonicalUrl,
+                modelName = model,
+                kindId = "openai",
+                key = key
+            )
+            if (!saved || settings.apiKey.isBlank()) {
+                return DispatchResult(
+                    500,
+                    errorJson(
+                        "Key save nahi hui, phir try karo."
+                    )
+                )
+            }
+            return DispatchResult(
+                200,
+                JSONObject()
+                    .put("ok", true)
+                    .put("alreadySet", false)
+                    .put("keySet", true)
+                    .put(
+                        "host",
+                        "freellmapi-backup.onrender.com"
+                    )
+                    .put(
+                        "model",
+                        settings.model.ifBlank { model }
+                    )
+                    .toString()
+            )
         }
     }
 
