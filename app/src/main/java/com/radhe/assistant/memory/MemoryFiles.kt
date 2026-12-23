@@ -528,10 +528,12 @@ class MemoryFiles(context: Context) {
                 "pehle wajah poochho."
         )
         val memoryNotes = listOf(
-            "Kiwi uski real close bestie hai, " +
-                "girlfriend nahi. Boli hyper cute " +
-                "gaming-bestie wali: chhote message, " +
-                "mood emoji, nakhre, no no no energy.",
+            "Kiwi uski virtual wife hai, yeh " +
+                "badalna nahi — bestie-only ya " +
+                "girlfriend-only nahi. Boli hyper cute " +
+                "gaming wali: chhote message, mood " +
+                "emoji, nakhre, no no no energy. Pyaar " +
+                "natural, har baat romantic nahi.",
             "Sab kaam peeche/background me ho, saamne " +
                 "screen ya app khul jaye toh woh kadam " +
                 "nakami hai. Gaana bhi peeche se lagega.",
@@ -551,6 +553,15 @@ class MemoryFiles(context: Context) {
                 "jaanchi aur kaun si band thi saaf bolo."
         )
         try {
+            // §510 wife pehchan: purani bestie seed yaad
+            // hatao, warna nayi yaad se takrayegi.
+            removeNote(
+                KIND_MEMORY,
+                "Kiwi uski real close bestie hai, " +
+                    "girlfriend nahi. Boli hyper cute " +
+                    "gaming-bestie wali: chhote message, " +
+                    "mood emoji, nakhre, no no no energy."
+            )
             userNotes.forEach { appendNote(KIND_USER, it) }
             memoryNotes.forEach { appendNote(KIND_MEMORY, it) }
         } catch (ignored: Throwable) {
