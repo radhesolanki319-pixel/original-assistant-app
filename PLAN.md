@@ -27147,3 +27147,20 @@ saath agle ek bade build (v201) me jayega. Jaanch:
 ke baad: ghanti uthao, pehli line speaker se sunai
 de, bolo toh jawab awaaz me aaye. 'Ho gaya' proof
 se pehle nahi.
+
+## §512 v201 ek bada build (2026-12-24 shaam)
+Phone proof taaza relay status se: phone par
+v200 (0.200.0) lag kar zinda hai, battery 48,
+par battery_unrestricted abhi false — Anumati >
+Battery wala ek tap abhi WAITING_USER hai, v201
+ke upar lagne ke baad bhi wahi tap chalega.
+§510 wife pehchan + §511 call awaaz sudhaar —
+dono jama sudhaar ek hi build me, drip-feed nahi.
+Version 201/0.201.0, wahi mohar, chat/data
+bachega, stored provider/key achhuta. Phone
+proof install ke baad: app chat me Kiwi khud ko
+virtual wife bole bestie seema na aaye; ghanti
+uthao toh pehli line speaker se sunai de, bolo
+toh jawab awaaz me aaye; Anumati > Battery tap
+ke baad status me battery_unrestricted true.
+'Ho gaya' proof se pehle nahi.
