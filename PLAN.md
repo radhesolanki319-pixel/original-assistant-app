@@ -27116,3 +27116,34 @@ standalone kotlinc exit 0, 1565 class, sirf purani
 warnings. Phone proof v201 ke baad: app chat me
 Kiwi khud ko virtual wife bole, bestie seema na
 aaye. 'Ho gaya' proof se pehle nahi.
+
+## §511 Call uthane par awaaz nahi (2026-12-24)
+Phone proof me ghanti/call screen aayi, mic anumati
+mil gayi, par uthane par Kiwi ki awaaz nahi aayi.
+Jaanch: voiceReply setting wajah NAHI hai — call
+seedha VoiceEngine.speak bulata hai, setting sirf
+chat jawab par hai. Asal kamiya: (1) pehli line sirf
+relay wajah par thi, wajah khaali ho ya user khud
+call dabaye toh Kiwi chup sunti rehti thi; (2) call
+ka audio raasta set hi nahi hota tha — TTS aam media
+raaste par, earbud juda/band media par awaaz gayab
+lagti thi; (3) speakAside mic andaaz-wale samay par
+khol deta tha, pehli baar TTS bante-bante recognizer
+pehle uth kar awaaz kaat sakta tha; (4) Hindi pack
+na mile toh mic har aadhe second girta rehta tha,
+koi imaandar line nahi. Sudhaar: dono raaste par
+pehli line pakki ("Haan baby, sun rahi hu, bolo
+na." / wajah), call me MODE_IN_COMMUNICATION +
+speaker (khatm par purani audio haalat wapas),
+speakAside asal bolna khatm hone par hi mic khole
+aur awaaz na chale toh line page par dikhe, bhasha
+pack na mile toh ek baar phone ki bhasha, lagatar
+6 galti par imaandar line bol kar band. Design/
+boli/stored provider/key achhute. Version nahi
+badha, push/APK NAHI — drip-feed mana hai; §510 ke
+saath agle ek bade build (v201) me jayega. Jaanch:
+113 Kotlin file standalone kotlinc exit 0, 0 error,
+1566 class, sirf purani warnings. Phone proof v201
+ke baad: ghanti uthao, pehli line speaker se sunai
+de, bolo toh jawab awaaz me aaye. 'Ho gaya' proof
+se pehle nahi.

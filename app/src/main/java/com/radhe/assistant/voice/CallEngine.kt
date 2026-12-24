@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -63,6 +64,16 @@ object CallEngine {
     private var micWanted = false
     private var speakPoll: Runnable? = null
     private var tickPoll: Runnable? = null
+    // §511: call se pehle ki audio haalat, khatm par
+    // wapas wahi. -1 matlab kuch badla hi nahi tha.
+    private var savedAudioMode = -1
+    private var savedSpeakerOn: Boolean? = null
+    // Sunne wali seva lagatar gire toh call chup-chaap
+    // latki na rahe: bhasha-pack na mile toh ek baar
+    // phone ki apni bhasha, phir bhi gire toh imaandar
+    // line bol kar band.
+    private var micErrorStreak = 0
+    private var languageFallback = false
 
     val active: Boolean get() = session?.active == true
     val incoming: Boolean get() = session?.incoming == true
@@ -219,6 +230,30 @@ object CallEngine {
         this.listener = listener
         session = CallSession()
         generation++
+        micErrorStreak = 0
+        languageFallback = false
+        // §511: call ki awaaz speaker se aaye. Pehle
+        // audio raasta set hi nahi hota tha — TTS aam
+        // media raaste par tha, earbud case me juda ho
+        // ya media awaaz band ho toh uthane par Kiwi
+        // chup lagti thi (2026-12-24 phone par yahi
+        // hua). Call wala mode + speaker, khatm par
+        // purani haalat wapas.
+        try {
+            val audio = ctx.getSystemService(
+                AudioManager::class.java
+            )
+            if (audio != null) {
+                savedAudioMode = audio.mode
+                @Suppress("DEPRECATION")
+                savedSpeakerOn = audio.isSpeakerphoneOn
+                audio.mode =
+                    AudioManager.MODE_IN_COMMUNICATION
+                @Suppress("DEPRECATION")
+                audio.isSpeakerphoneOn = true
+            }
+        } catch (ignored: Throwable) {
+        }
         // Wake mic chhode, call wala mic ek hi rahe.
         try {
             WakeWordEngine.pauseMic(micOwner, 10 * 60_000L)
@@ -287,7 +322,16 @@ object CallEngine {
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    // §511: Hindi pack phone par na ho toh
+                    // dusri koshish phone ki apni bhasha
+                    // par (languageFallback) — warna mic
+                    // har aadhe second girta rehta tha.
+                    if (!languageFallback) {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE,
+                            "hi-IN"
+                        )
+                    }
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -327,6 +371,7 @@ object CallEngine {
             override fun onResults(results: Bundle?) {
                 try {
                     if (gen != generation) return
+                    micErrorStreak = 0
                     val text = results
                         ?.getStringArrayList(
                             SpeechRecognizer.RESULTS_RECOGNITION
@@ -370,9 +415,44 @@ object CallEngine {
                                 "Mic ki anumati do na, " +
                                     "phir baat karte hain."
                             )
+                        // §511: bhasha pack nahi hai —
+                        // ek baar phone ki apni bhasha
+                        // par gir kar phir suno.
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
+                            if (!languageFallback) {
+                                languageFallback = true
+                                micErrorStreak = 0
+                                scheduleMicRestart(400L)
+                            } else {
+                                end(
+                                    "Sunne wali seva is " +
+                                        "phone par atki hai, " +
+                                        "call abhi nahi lagegi."
+                                )
+                            }
+                        }
                         // Chuppi / samajh nahi aaya: call
-                        // band nahi, phir sunna shuru.
-                        else -> scheduleMicRestart(500L)
+                        // band nahi, phir sunna shuru. Par
+                        // lagatar girna chuppi nahi hai —
+                        // kuch baar ke baad imaandar line.
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                            micErrorStreak = 0
+                            scheduleMicRestart(500L)
+                        }
+                        else -> {
+                            micErrorStreak++
+                            if (micErrorStreak >= 6) {
+                                end(
+                                    "Sunne wali seva atki " +
+                                        "hai, ek baar phir " +
+                                        "call karo na."
+                                )
+                            } else {
+                                scheduleMicRestart(700L)
+                            }
+                        }
                     }
                 } catch (ignored: Throwable) {
                 }
@@ -518,20 +598,49 @@ object CallEngine {
         val ctx = appContext ?: return
         val gen = generation
         stopMic()
-        try {
+        // §511: pehli line par TTS pehli baar banta hai,
+        // der lagti hai. Pehle mic andaaz-wale samay par
+        // khul jata tha — recognizer TTS se pehle uth
+        // kar awaaz kaat/sun sakta tha aur uthane par
+        // Kiwi chup lagti thi. Ab asal bolna khatm hone
+        // par hi mic khulega (speakThenListen jaisa),
+        // andaaz sirf aakhri seema hai. Awaaz na chale
+        // toh line page par dikhegi, chup call nahi.
+        val result = try {
             VoiceEngine.speak(ctx, line)
         } catch (ignored: Throwable) {
+            ""
         }
-        main.postDelayed({
+        if (result.contains("nahi chali") ||
+            result.contains("tala kholo")
+        ) {
             try {
-                if (gen != generation) return@postDelayed
-                val s = session ?: return@postDelayed
-                if (s.state == CallState.LISTENING && !s.muted) {
-                    startMic()
-                }
+                listener?.onReply(line)
             } catch (ignored: Throwable) {
             }
-        }, VoiceEngine.estimateSpeakMs(line) + 600L)
+        }
+        cancelSpeakPoll()
+        val deadline = now() +
+            VoiceEngine.estimateSpeakMs(line) + 8_000L
+        val poll = object : Runnable {
+            override fun run() {
+                try {
+                    if (gen != generation) return
+                    val s = session ?: return
+                    if (s.state != CallState.LISTENING) return
+                    if (!VoiceEngine.isSpeaking() ||
+                        now() > deadline
+                    ) {
+                        if (!s.muted) startMic()
+                        return
+                    }
+                    main.postDelayed(this, 300L)
+                } catch (ignored: Throwable) {
+                }
+            }
+        }
+        speakPoll = poll
+        main.postDelayed(poll, 900L)
     }
 
     private fun finish(line: String?) {
@@ -564,6 +673,25 @@ object CallEngine {
             WakeWordEngine.resumeMic(micOwner, 300L)
         } catch (ignored: Throwable) {
         }
+        // §511: audio haalat call se pehle wali wapas.
+        try {
+            val ctx = appContext
+            if (ctx != null && savedAudioMode >= 0) {
+                val audio = ctx.getSystemService(
+                    AudioManager::class.java
+                )
+                if (audio != null) {
+                    savedSpeakerOn?.let { wasOn ->
+                        @Suppress("DEPRECATION")
+                        audio.isSpeakerphoneOn = wasOn
+                    }
+                    audio.mode = savedAudioMode
+                }
+            }
+        } catch (ignored: Throwable) {
+        }
+        savedAudioMode = -1
+        savedSpeakerOn = null
         session = null
         listener = null
         appContext = null

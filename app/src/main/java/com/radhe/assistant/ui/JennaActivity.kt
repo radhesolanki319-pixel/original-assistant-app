@@ -6104,10 +6104,16 @@ class JennaActivity : Activity() {
             } catch (ignored: Throwable) {
                 ""
             }
-            if (reason.isNotBlank() &&
-                CallEngine.state == CallState.LISTENING
-            ) {
-                CallEngine.speakLine(reason)
+            // §511: wajah khaali ho toh bhi pehli line
+            // pakki — uthane par chuppi matlab user ko
+            // call mari hui lagti hai. Call ki awaaz
+            // voiceReply setting par nahi rukti.
+            if (CallEngine.state == CallState.LISTENING) {
+                CallEngine.speakLine(
+                    reason.ifBlank {
+                        "Haan baby, sun rahi hu, bolo na."
+                    }
+                )
             }
             true
         } catch (ignored: Throwable) {
@@ -6125,6 +6131,16 @@ class JennaActivity : Activity() {
                     android.os.SystemClock.elapsedRealtime()
             }
             val ok = CallEngine.startOutgoing(this, callListener)
+            // §511: khud dabayi call par bhi Kiwi pehle
+            // bole — pehle woh chup sunti rehti thi aur
+            // user ko awaaz aayi hi nahi lagta tha.
+            if (ok &&
+                CallEngine.state == CallState.LISTENING
+            ) {
+                CallEngine.speakLine(
+                    "Haan baby, sun rahi hu, bolo na."
+                )
+            }
             if (!ok && callStartedAtMs != 0L &&
                 !CallEngine.active
             ) {
